@@ -1,0 +1,43 @@
+{
+  "id": "c6a00941-5ef2-49f9-9c8c-de3ec35b431d",
+  "steps": [
+    {
+      "id": "architecture",
+      "role": "architect",
+      "prompt": "Define the architecture contract, interfaces, and objective acceptance criteria."
+    },
+    {
+      "id": "analysis",
+      "role": "analyst",
+      "prompt": "Review requirements, data evidence, and alternatives. Cite uncertainty.",
+      "depends_on": [
+        "architecture"
+      ]
+    },
+    {
+      "id": "backend",
+      "role": "backend",
+      "prompt": "Implement the accepted backend contract, record tests and commit references.",
+      "depends_on": [
+        "analysis"
+      ]
+    },
+    {
+      "id": "frontend",
+      "role": "frontend",
+      "prompt": "Implement the accepted frontend contract; coordinate interface changes with the backend.",
+      "depends_on": [
+        "analysis"
+      ]
+    },
+    {
+      "id": "audit",
+      "role": "auditor",
+      "prompt": "Independently review both implementations and accepted criteria; identify P0/P1 issues without modifying code.",
+      "depends_on": [
+        "backend",
+        "frontend"
+      ]
+    }
+  ]
+}

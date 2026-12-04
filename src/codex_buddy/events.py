@@ -1,6 +1,6 @@
 """Strict event projection; no tool arguments, environment or transcript paths."""
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID, uuid7
 
 HOOKS = frozenset({"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse",
     "PostToolUse", "SubagentStart", "SubagentStop", "Stop", "Interrupt",
@@ -11,7 +11,7 @@ TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
 def project_hook(raw, capture_text=False, event_id=None):
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")
-    event = {"id": str(UUID(event_id)) if event_id else str(uuid4()),
+    event = {"id": str(UUID(event_id)) if event_id else str(uuid7()),
              "source": "hook", "kind": raw["hook_event_name"],
              "at": datetime.now(UTC).isoformat()}
     for key in FIELDS:

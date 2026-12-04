@@ -2,6 +2,7 @@
 import asyncio
 import hmac
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from beeapi import AsyncApp, HTTPError
 from cells import json
 from .config import Config
@@ -10,6 +11,7 @@ from .store import Store, encode
 from .jobs import Jobs, render_prompt
 from .rpc import supervise
 from .scheduler import prepare, schedule_service
+from .team import submit_team
 
 def matches(actual, expected):
     return isinstance(actual, str) and hmac.compare_digest(actual.encode(), expected.encode())
@@ -34,7 +36,7 @@ def create_app(config=None):
 
     @app.get("/health")
     async def health(request):
-        return {"status": "ok", "mode": "write-enabled" if cfg.enable_write else "read-only", "managed_thread": cfg.thread_id or None}
+        return {"status": "ok", "mode": "write-enabled" if cfg.enable_write else "read-only", "managed_threads": list(cfg.managed_threads)}
 
     @app.post("/api/v1/hooks")
     async def hook(request):
@@ -65,13 +67,26 @@ def create_app(config=None):
             if not isinstance(data,dict):
                 raise ValueError()
             if data.get("transport","app-server")=="app-server":
-                if not cfg.thread_id or data.get("session")!=cfg.thread_id:
+                if data.get("session") not in cfg.managed_threads:
                     raise ValueError()
-            elif data.get("session")==cfg.thread_id:
+                role_thread=dict(cfg.role_threads).get(data.get("role","operator"))
+                if role_thread and data.get("session")!=role_thread:
+                    raise ValueError()
+            elif data.get("session") in cfg.managed_threads:
                 raise ValueError()
+            if "workflow" in data:
+                raise ValueError("Use the team endpoint")
             return jobs.enqueue(data)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400,"Invalid job or target") from None
+
+    @app.post("/api/v1/teams")
+    async def teams(request):
+        operator(request)
+        try:
+            return {"jobs":submit_team(jobs,cfg.role_threads,await request.json())}
+        except (ValueError,TypeError,KeyError,AttributeError):
+            raise HTTPError(400,"Invalid team workflow") from None
 
     @app.post("/api/v1/jobs/{job_id}/review")
     async def review(request):
@@ -92,19 +107,23 @@ def create_app(config=None):
             event=validate_hook(await request.json(),False)
         except (ValueError,TypeError):
             raise HTTPError(400,"Invalid stop event") from None
-        if event["kind"]!="Stop" or event.get("stop_hook_active") or not event.get("turn_id") or event["session_id"]==cfg.thread_id:
+        if event["kind"]!="Stop" or event.get("stop_hook_active") or not event.get("turn_id") or event["session_id"] in cfg.managed_threads:
             return {}
         job=jobs.claim(event["session_id"],"hook",event["turn_id"])
         if not job:
             return {}
         # A hook response is not a runtime ACK; resolve manually.
         jobs.uncertain(job["id"])
-        return {"decision":"block","reason":render_prompt(job)}
+        return {"decision":"block","reason":render_prompt(job,jobs.handoff(job))}
 
-    if cfg.app_server_url:
-        @app.service("codex",depends_on=("events",))
+    def register_thread(index,thread):
+        owned=replace(cfg,thread_id=thread)
+        @app.service(f"codex-{index}",depends_on=("events",))
         async def codex(ctx,status):
-            await supervise(ctx,status,cfg,store,jobs)
+            await supervise(ctx,status,owned,store,jobs)
+
+    for index,thread in enumerate(cfg.managed_threads):
+        register_thread(index,thread)
 
     if schedules:
         @app.service("scheduler",depends_on=("events",))

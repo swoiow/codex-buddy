@@ -16,6 +16,7 @@ class Config:
     app_server_url: str = ""
     thread_id: str = ""
     schedules: tuple = ()
+    role_threads: tuple[tuple[str,str], ...] = ()
 
     @classmethod
     def load(cls):
@@ -34,7 +35,12 @@ class Config:
                    tuple(x.strip() for x in str(setting("origins","http://127.0.0.1:5173")).split(",")),
                    flag("capture_text"), flag("enable_write"),
                    str(setting("operator_token","")),str(setting("app_server_url","")),
-                   str(setting("thread_id","")),tuple(doc.get("schedules",[]))).validated()
+                   str(setting("thread_id","")),tuple(doc.get("schedules",[])),
+                   tuple(doc.get("role_threads",{}).items())).validated()
+
+    @property
+    def managed_threads(self):
+        return tuple(dict.fromkeys(t for t in (self.thread_id, *(v for _,v in self.role_threads)) if t))
 
     def validated(self):
         if min(len(self.hook_token),len(self.read_token))<32 or self.hook_token==self.read_token:
@@ -47,4 +53,14 @@ class Config:
             url=urlsplit(self.app_server_url)
             if url.scheme!="ws" or url.hostname not in ("127.0.0.1","::1","localhost") or url.username or url.password:
                 raise ValueError("App Server must be a local WS endpoint")
+        if self.role_threads:
+            from .jobs import ROLES
+            if not self.app_server_url:
+                raise ValueError("Role threads require App Server")
+            keys=[k for k,v in self.role_threads]
+            values=[v for k,v in self.role_threads]
+            if (len(keys)!=len(set(keys)) or any(k not in ROLES for k in keys)
+                    or any(not isinstance(v,str) or not 0<len(v)<=256 for v in values)
+                    or len(values)!=len(set(values))):
+                raise ValueError("Configure distinct, valid role threads")
         return self

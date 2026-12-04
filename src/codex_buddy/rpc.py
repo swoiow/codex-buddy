@@ -2,6 +2,7 @@
 import asyncio
 from uuid import uuid4
 from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
 from cells import json
 from .store import encode
 from .jobs import render_prompt, utcnow
@@ -101,7 +102,7 @@ async def run_connection(ctx, cfg, store, jobs):
                     if job:
                         rpc.busy=True
                         try:
-                            result=await rpc.request("turn/start",{"threadId":cfg.thread_id,"input":[{"type":"text","text":render_prompt(job)}]})
+                            result=await rpc.request("turn/start",{"threadId":cfg.thread_id,"input":[{"type":"text","text":render_prompt(job,jobs.handoff(job))}]})
                             jobs.bind(job["id"],result["turn"]["id"])
                         except Exception:
                             jobs.uncertain(job["id"])
@@ -110,14 +111,14 @@ async def run_connection(ctx, cfg, store, jobs):
         finally:
             reader.cancel()
             await asyncio.gather(reader,return_exceptions=True)
-            jobs.recover("app-server")
+            jobs.recover("app-server",cfg.thread_id)
 
 async def supervise(ctx, status, cfg, store, jobs):
     status.started(None)
     while not ctx.stopping:
         try:
             await run_connection(ctx,cfg,store,jobs)
-        except (OSError,RuntimeError,ValueError,TimeoutError,ConnectionError,KeyError):
+        except (WebSocketException,OSError,RuntimeError,ValueError,TimeoutError,ConnectionError,KeyError):
             pass
         # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.
         await ctx.wait_or_stop(3)

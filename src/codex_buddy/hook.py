@@ -43,7 +43,7 @@ def report(raw):
             path.unlink(missing_ok=True)
         else:
             return
-        for pending in sorted(outbox.glob("*.json"))[:4]:
+        for pending in sorted(outbox.glob("*.json"))[:1]:
             if send(json.loads(pending.read_text(encoding="utf-8"))):
                 pending.unlink(missing_ok=True)
     except Exception:

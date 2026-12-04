@@ -14,3 +14,11 @@ enable_write = false
 # timezone = "Asia/Shanghai"
 # role = "auditor"
 # prompt = "Review recent changes; report findings, do not modify code."
+
+# Optional independent thread ownership per role; all IDs must be different.
+# [role_threads]
+# architect = "ARCHITECT_THREAD"
+# analyst = "ANALYST_THREAD"
+# backend = "BACKEND_THREAD"
+# frontend = "FRONTEND_THREAD"
+# auditor = "AUDITOR_THREAD"
