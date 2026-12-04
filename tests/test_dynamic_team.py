@@ -22,7 +22,9 @@ def test_dynamic_parallel_steps_share_job_ledger():
                     {"id": "left", "role": "analyst", "prompt": "left"},
                     {"id": "right", "role": "analyst", "prompt": "right"},
                     {
-                        "id": "join", "role": "auditor", "prompt": "join",
+                        "id": "join",
+                        "role": "auditor",
+                        "prompt": "join",
                         "depends_on": ["left", "right"],
                     },
                 ],

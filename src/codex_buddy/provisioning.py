@@ -39,9 +39,7 @@ class ThreadProvisioning:
                 "(SELECT workflow FROM thread_provisions WHERE state='creating')",
                 (utcnow(),),
             )
-            self.db.execute(
-                "UPDATE thread_provisions SET state='uncertain' WHERE state='creating'"
-            )
+            self.db.execute("UPDATE thread_provisions SET state='uncertain' WHERE state='creating'")
 
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
             raise ValueError("Static and dynamic thread ownership overlap")
@@ -78,14 +76,16 @@ class ThreadProvisioning:
             isinstance(thread_id, str)
             and self.db.execute(
                 "SELECT 1 FROM thread_provisions WHERE thread_id=?", (thread_id,)
-            ).fetchone() is not None
+            ).fetchone()
+            is not None
         )
 
     def active_threads(self, workspace=None):
         """Find submitted allocations still requiring the existing job supervisor."""
         return [
             row["thread_id"]
-            for row in self.db.execute("""
+            for row in self.db.execute(
+                """
                 SELECT DISTINCT p.thread_id FROM thread_provisions p
                 JOIN dynamic_workflows w ON w.id=p.workflow
                 JOIN jobs j ON j.workflow=w.id AND j.session=p.thread_id
@@ -98,7 +98,9 @@ class ThreadProvisioning:
                         AND e.state='queued'
                     )
                 )
-            """, (workspace, workspace))
+            """,
+                (workspace, workspace),
+            )
         ]
 
     def enqueue(self, data, workspace):
@@ -113,9 +115,7 @@ class ThreadProvisioning:
                 if (existing["manifest"], existing["workspace"]) != (manifest, workspace):
                     raise ValueError("Dynamic workflow idempotency conflict")
                 return self.get(workflow)
-            if self.db.execute(
-                "SELECT 1 FROM jobs WHERE workflow=?", (workflow,)
-            ).fetchone():
+            if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
                 raise ValueError("Workflow ID already used by a submitted team")
             preparing = self.db.execute("""
                 SELECT COUNT(*) FROM thread_provisions p
@@ -196,8 +196,7 @@ class ThreadProvisioning:
         assignments = {
             entry["step"]: entry["thread_id"]
             for entry in self.db.execute(
-                "SELECT step,thread_id FROM thread_provisions "
-                "WHERE workflow=? AND state='ready'",
+                "SELECT step,thread_id FROM thread_provisions WHERE workflow=? AND state='ready'",
                 (workflow,),
             )
         }
@@ -243,7 +242,13 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
                 owned = replace(cfg, thread_id=thread_id)
                 tasks[thread_id] = asyncio.create_task(
                     supervise_connection(
-                        ctx, owned, store, jobs, connections, None, evidence,
+                        ctx,
+                        owned,
+                        store,
+                        jobs,
+                        connections,
+                        None,
+                        evidence,
                         readonly_thread=True,
                     )
                 )

@@ -273,11 +273,13 @@ async def run_connection(
             # Opt-in dedicated thread only; never resume an independently active TUI.
             params = {"threadId": cfg.thread_id}
             if readonly_thread:
-                params.update({
-                    "cwd": cfg.dynamic_workspace,
-                    "sandbox": "read-only",
-                    "approvalPolicy": "never",
-                })
+                params.update(
+                    {
+                        "cwd": cfg.dynamic_workspace,
+                        "sandbox": "read-only",
+                        "approvalPolicy": "never",
+                    }
+                )
             resumed = await rpc.request("thread/resume", params)
             thread = (
                 verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
@@ -307,14 +309,16 @@ async def run_connection(
                                 ],
                             }
                             if readonly_thread:
-                                params.update({
-                                    "cwd": cfg.dynamic_workspace,
-                                    "approvalPolicy": "never",
-                                    "sandboxPolicy": {
-                                        "type": "readOnly",
-                                        "networkAccess": False,
-                                    },
-                                })
+                                params.update(
+                                    {
+                                        "cwd": cfg.dynamic_workspace,
+                                        "approvalPolicy": "never",
+                                        "sandboxPolicy": {
+                                            "type": "readOnly",
+                                            "networkAccess": False,
+                                        },
+                                    }
+                                )
                             result = await rpc.request("turn/start", params)
                             turn_id = result["turn"]["id"]
                             jobs.bind(job["id"], turn_id)
@@ -337,9 +341,7 @@ async def run_connection(
             jobs.recover("app-server", cfg.thread_id)
 
 
-async def supervise(
-    ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None
-):
+async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None):
     """Start the Bee-ASGI managed service for one configured thread."""
     status.started(None)
     await supervise_connection(ctx, cfg, store, jobs, connections, approvals, evidence)
@@ -352,7 +354,13 @@ async def supervise_connection(
     while not ctx.stopping:
         try:
             await run_connection(
-                ctx, cfg, store, jobs, connections, approvals, evidence,
+                ctx,
+                cfg,
+                store,
+                jobs,
+                connections,
+                approvals,
+                evidence,
                 readonly_thread=readonly_thread,
             )
         except (

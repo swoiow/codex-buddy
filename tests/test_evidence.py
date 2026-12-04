@@ -28,8 +28,10 @@ def test_paginated_final_answer_and_capture_policy():
                     {
                         "turnId": "turn",
                         "item": {
-                            "id": "two", "type": "agentMessage",
-                            "text": "answer", "phase": "final_answer",
+                            "id": "two",
+                            "type": "agentMessage",
+                            "text": "answer",
+                            "phase": "final_answer",
                         },
                     },
                     {

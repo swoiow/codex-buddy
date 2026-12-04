@@ -153,9 +153,8 @@ def create_app(config=None):
                 role_thread = dict(cfg.role_threads).get(data.get("role", "operator"))
                 if role_thread and data.get("session") != role_thread:
                     raise ValueError()
-            elif (
-                data.get("session") in cfg.managed_threads
-                or provisioning.owns(data.get("session"))
+            elif data.get("session") in cfg.managed_threads or provisioning.owns(
+                data.get("session")
             ):
                 raise ValueError()
             if "workflow" in data:
