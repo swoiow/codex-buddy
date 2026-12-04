@@ -1,0 +1,123 @@
+"""App Server WS transport; one reader, correlated requests, no approval bypass."""
+import asyncio
+from uuid import uuid4
+from websockets.asyncio.client import connect
+from cells import json
+from .store import encode
+from .jobs import render_prompt, utcnow
+
+class Rpc:
+    def __init__(self, ws, store, jobs, capture_text):
+        self.ws, self.store, self.jobs = ws, store, jobs
+        self.capture_text = capture_text
+        self.pending = {}
+        self.next_id = 0
+        self.busy = True
+        self.thread = None
+
+    async def request(self, method, params):
+        self.next_id += 1
+        key = self.next_id
+        future = asyncio.get_running_loop().create_future()
+        self.pending[key] = future
+        try:
+            await self.ws.send(encode({"id":key,"method":method,"params":params}))
+            return await asyncio.wait_for(future, 15)
+        finally:
+            self.pending.pop(key,None)
+
+    async def notify(self, method, params):
+        await self.ws.send(encode({"method":method,"params":params}))
+
+    async def read(self):
+        try:
+            async for frame in self.ws:
+                msg = json.loads(frame)
+                method = msg.get("method")
+                if "id" in msg and method:
+                    # Explicitly decline unsupported server requests, never auto-approve.
+                    await self.ws.send(encode({"id":msg["id"],"error":{"code":-32601,"message":"Codex Buddy does not handle server requests"}}))
+                    continue
+                if "id" in msg:
+                    f = self.pending.get(msg["id"])
+                    if f and not f.done():
+                        if "error" in msg:
+                            f.set_exception(RuntimeError("App Server rejected request"))
+                        else:
+                            f.set_result(msg.get("result",{}))
+                    continue
+                p = msg.get("params") or {}
+                if not isinstance(p,dict) or not isinstance(method,str):
+                    continue
+                thread = p.get("threadId")
+                if not isinstance(thread,str) or thread!=self.thread:
+                    continue
+                turn = p.get("turn") or {}
+                if not isinstance(turn,dict):
+                    turn = {}
+                turn_id = p.get("turnId") or turn.get("id")
+                event = {"id":str(uuid4()),"source":"app-server","kind":method[:128],
+                         "session_id":thread,"at":utcnow()}
+                if isinstance(turn_id,str): event["turn_id"]=turn_id[:256]
+                if isinstance(turn.get("status"),str): event["status"]=turn["status"][:64]
+                item = p.get("item")
+                if isinstance(item,dict):
+                    for k in ("id","type"):
+                        if isinstance(item.get(k),str): event["item_"+k]=item[k][:256]
+                if self.capture_text and method=="item/agentMessage/delta" and isinstance(p.get("delta"),str):
+                    event["delta"]=p["delta"][:16000]
+                if method=="turn/started":
+                    self.busy=True
+                if method=="turn/completed" and isinstance(turn_id,str):
+                    self.jobs.completed(thread,turn_id,turn.get("status"))
+                    self.busy=False
+                self.store.append(event)
+        finally:
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_exception(ConnectionError("App Server disconnected"))
+
+async def run_connection(ctx, cfg, store, jobs):
+    async with connect(cfg.app_server_url,open_timeout=5,max_size=4*1024*1024) as ws:
+        rpc=Rpc(ws,store,jobs,cfg.capture_text)
+        rpc.thread=cfg.thread_id
+        reader=asyncio.create_task(rpc.read())
+        try:
+            await rpc.request("initialize",{"clientInfo":{"name":"codex_buddy","title":"Codex Buddy","version":"0.5.0-dev"}})
+            await rpc.notify("initialized",{})
+            # Opt-in dedicated thread only; never resume an independently active TUI.
+            resumed=await rpc.request("thread/resume",{"threadId":cfg.thread_id})
+            thread=resumed.get("thread",{})
+            if thread.get("id")!=cfg.thread_id:
+                raise RuntimeError("unexpected thread")
+            status=thread.get("status",{})
+            rpc.busy=not isinstance(status,dict) or status.get("type")!="idle"
+            while not ctx.stopping:
+                if reader.done():
+                    await reader
+                    return
+                if cfg.enable_write and not rpc.busy:
+                    job=jobs.claim(cfg.thread_id,"app-server")
+                    if job:
+                        rpc.busy=True
+                        try:
+                            result=await rpc.request("turn/start",{"threadId":cfg.thread_id,"input":[{"type":"text","text":render_prompt(job)}]})
+                            jobs.bind(job["id"],result["turn"]["id"])
+                        except Exception:
+                            jobs.uncertain(job["id"])
+                            raise
+                await ctx.wait_or_stop(0.5)
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader,return_exceptions=True)
+            jobs.recover("app-server")
+
+async def supervise(ctx, status, cfg, store, jobs):
+    status.started(None)
+    while not ctx.stopping:
+        try:
+            await run_connection(ctx,cfg,store,jobs)
+        except (OSError,RuntimeError,ValueError,TimeoutError,ConnectionError,KeyError):
+            pass
+        # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.
+        await ctx.wait_or_stop(3)
