@@ -1,0 +1,47 @@
+{
+  "description": "Submit in order with POST /api/v1/jobs; change session to your dedicated thread; each predecessor requires human evidence-based acceptance.",
+  "jobs": [
+    {
+      "id": "f44286d0-0a1f-4f0b-b9ed-000000000001",
+      "session": "DEDICATED_THREAD_ID",
+      "role": "architect",
+      "prompt": "Establish architecture contract and acceptance criteria."
+    },
+    {
+      "id": "f44286d0-0a1f-4f0b-b9ed-000000000002",
+      "session": "DEDICATED_THREAD_ID",
+      "role": "analyst",
+      "prompt": "Review requirements and evidence.",
+      "depends_on": [
+        "f44286d0-0a1f-4f0b-b9ed-000000000001"
+      ]
+    },
+    {
+      "id": "f44286d0-0a1f-4f0b-b9ed-000000000003",
+      "session": "DEDICATED_THREAD_ID",
+      "role": "backend",
+      "prompt": "Implement accepted backend contract and test.",
+      "depends_on": [
+        "f44286d0-0a1f-4f0b-b9ed-000000000002"
+      ]
+    },
+    {
+      "id": "f44286d0-0a1f-4f0b-b9ed-000000000004",
+      "session": "DEDICATED_THREAD_ID",
+      "role": "frontend",
+      "prompt": "Implement frontend against accepted API contract.",
+      "depends_on": [
+        "f44286d0-0a1f-4f0b-b9ed-000000000003"
+      ]
+    },
+    {
+      "id": "f44286d0-0a1f-4f0b-b9ed-000000000005",
+      "session": "DEDICATED_THREAD_ID",
+      "role": "auditor",
+      "prompt": "Independently audit contract, implementation and test evidence.",
+      "depends_on": [
+        "f44286d0-0a1f-4f0b-b9ed-000000000004"
+      ]
+    }
+  ]
+}

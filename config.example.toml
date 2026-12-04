@@ -2,4 +2,15 @@
 database = "data/buddy.sqlite3"
 origins = "http://127.0.0.1:5173"
 capture_text = false
-# Set BUDDY_HOOK_TOKEN and BUDDY_READ_TOKEN in the environment.
+enable_write = false
+# Set distinct BUDDY_HOOK_TOKEN, BUDDY_READ_TOKEN and (write mode) BUDDY_OPERATOR_TOKEN.
+# app_server_url = "ws://127.0.0.1:32008"
+# thread_id = "DEDICATED_THREAD_ID"
+
+# Optional, only active in write mode. Pre-authorize the prompt locally.
+# [[schedules]]
+# id = "daily-review"
+# cron = "0 2 * * *"
+# timezone = "Asia/Shanghai"
+# role = "auditor"
+# prompt = "Review recent changes; report findings, do not modify code."

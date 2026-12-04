@@ -1,34 +1,43 @@
-# Codex Buddy
+# Codex Buddy · 0.5.0 development candidate
 
-A local-first Codex execution control plane using Bee-ASGI, Python 3.14, SQLite and Vue 3. The first milestone is read-only: Codex hook subprocess → authenticated HTTP → durable event log → browser WebSocket.
+Local-first Codex control plane using Bee-ASGI, Python 3.14, SQLite and Vue 3. Default remains read-only.
 
-## Start
+## Install and observe
 
-Install Bee-ASGI 0.5 from an authorized wheel/index first if it is not available on your configured package index. No private framework source is bundled.
+Install Bee-ASGI 0.5 from an authorized wheel/index first if it is not available on your configured index. No private framework source is bundled.
 
     python -m pip install -e ".[test]"
     python -m uvicorn codex_buddy.app:create_app --factory --host 127.0.0.1 --port 32009 --workers 1 --lifespan on
 
-Before starting, set BUDDY_HOOK_TOKEN and BUDDY_READ_TOKEN to distinct random values (at least 32 characters) in the server environment. Set BUDDY_CONFIG to config.example.toml or a local copy if needed. The hook subprocess needs BUDDY_HOOK_TOKEN, BUDDY_URL (defaults to loopback), and buddy-hook on PATH. Copy/merge hooks.example.json into ~/.codex/hooks.json and use /hooks to inspect and trust the commands. On Windows use the absolute path to buddy-hook.exe when needed. Do not overwrite other hooks.
+Before starting, set BUDDY_HOOK_TOKEN and BUDDY_READ_TOKEN to distinct random values (at least 32 characters) in the server environment. Set BUDDY_CONFIG to config.example.toml or a local copy if needed. Environment overrides TOML. The hook subprocess needs BUDDY_HOOK_TOKEN, BUDDY_URL (defaults to loopback), and buddy-hook on PATH. Copy/merge hooks.example.json into ~/.codex/hooks.json and use /hooks to inspect and trust commands. On Windows use an absolute path to buddy-hook.exe if necessary. Do not overwrite unrelated hooks.
 
     cd web
     npm install
     npm run dev
 
-Open http://127.0.0.1:5173 and enter the read token. Vite proxies the API and WS locally. For remote use, serve the compiled UI with a trusted TLS reverse proxy on the same origin, configure BUDDY_ORIGINS exactly, and restrict access with a private network. Never expose the upstream Codex listener.
+Open http://127.0.0.1:5173 and enter the read token. Vite proxies API and WS locally. For remote use, serve the compiled UI via a trusted TLS reverse proxy on the same origin; configure BUDDY_ORIGINS exactly and restrict access with a private network. Never expose upstream Codex directly. No OIDC browser integration yet.
 
-## Boundaries
+## Optional App Server observer and operator
 
-Metadata only by default; text capture requires explicit opt-in on both hook and server. Text may contain secrets; no automatic secret scanner is promised. No tool arguments, tool output, environment, transcript paths or working directories are sent. Hook outbox is local and retried on later events; no guaranteed delivery if the hook dies before writing. Protect and periodically prune local event DB/outbox. WS replay uses committed cursor; it is not an execution ACK. Single ASGI worker only. No remote input in this milestone.
+Use a dedicated thread, with no simultaneous TUI or other writer:
 
-## Roadmap
+    codex app-server --listen ws://127.0.0.1:32008
 
-- 0.1 Hook observer
-- 0.2 App Server observer
-- 0.3 Remote input and Stop continuation
-- 0.4 Durable scheduler and approval
-- 0.5 Role-based team orchestration with external fact adapters
+Configure BUDDY_APP_SERVER_URL and BUDDY_THREAD_ID with an existing dedicated thread ID. Buddy resumes that thread and observes its notifications. App Server transport is experimental; verify installed schemas with codex app-server generate-json-schema --out schemas. No automatic discovery or creation of threads yet. Explicitly set BUDDY_ENABLE_WRITE=1 and a distinct BUDDY_OPERATOR_TOKEN to enable the operator API. The queue supports role prompts, dependencies, one-shot due times and manual evidence-based review. A successful runtime turn becomes verifying, not accepted. A transport failure becomes uncertain and blocks further dispatch in that session. No automatic retry or approval bypass.
 
-Run python -m pytest and npm run build in web. Live Codex/Bee integration must be verified against the installed versions before release.
+For ordinary TUI sessions, optionally add a second synchronous Stop command, buddy-stop, to the existing Stop matcher in hooks.json and set BUDDY_STOP_WRITE=1 in Codex's environment. Queue a hook job with its exact session and predecessor turn ID. Only the matched Stop can claim it, and stop_hook_active prevents continuation loops. The decision is marked uncertain immediately because delivery is not proven by HTTP success; review actual execution before accepting. An already idle CLI cannot be awakened through hooks. Do not use Hook and App Server dispatch for the same session.
+
+## Schedule and team
+
+Enable write mode and configure a dedicated App Server thread. Define five-field cron schedules in the explicitly selected TOML file; timezone defaults to UTC. One occurrence per UTC minute, no missed-run catch-up, no implicit retries. Review queues to avoid accumulation. One-shot due times must be ISO-8601 with timezone. Enqueue dependencies in topological order; examples/team-workflow.json demonstrates five roles. Role prompts are sequential handoffs in one dedicated thread, not independent Codex subagent spawning. Plan-X, Codatlas and gad-mem can be referenced by the operator in prompts/evidence; native connectors are not implemented. Review decisions are operator attestation, not cryptographic proof or automated validation.
+
+## Security and limitations
+
+Metadata only by default; text capture requires explicit opt-in (both hook and server for hook text). Captured content and prompts may contain secrets; no automatic secret scanner is promised. No tool arguments, tool output, environment, transcript paths or working directories are sent by hooks. Hook outbox is local and retried on later events; no guarantee if the process dies before writing. Protect and periodically prune local event DB/outbox. WS replay uses a committed cursor; it is not an execution ACK. Browser token stays in memory. Single ASGI worker only; do not run multiple instances against one DB. Unsupported App Server server requests receive an error, not approval. Keep normal Codex sandbox and approval configuration. Only loopback development or trusted TLS deployments are supported. This is development code: real Bee-ASGI/Codex end-to-end validation and frontend build must pass before release.
+
+## Tests
+
+    python -m pytest
+    cd web && npm run build
 
 Official contracts: https://learn.chatgpt.com/docs/hooks and https://learn.chatgpt.com/docs/app-server.

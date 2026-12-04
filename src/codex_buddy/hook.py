@@ -2,23 +2,31 @@
 import os
 import sys
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlsplit
 from cells import json
 from .events import project_hook
 from .store import encode
 
-def send(event):
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+def request(event, endpoint):
+    """Do not forward bearer credentials through redirects."""
     url = os.getenv("BUDDY_URL", "http://127.0.0.1:32009")
     target = urlsplit(url)
     if target.scheme not in ("http", "https") or (target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")):
         raise ValueError("Use HTTPS outside loopback")
-    req = Request(url.rstrip("/") + "/api/v1/hooks", data=encode(event).encode(),
+    req = Request(url.rstrip("/") + endpoint, data=encode(event).encode(),
                   headers={"Content-Type": "application/json",
                            "Authorization": "Bearer " + os.environ["BUDDY_HOOK_TOKEN"]},
                   method="POST")
-    with urlopen(req, timeout=0.5) as response:
-        return response.status == 200
+    with build_opener(NoRedirect()).open(req, timeout=0.5) as response:
+        return json.loads(response.read(128001))
+
+def send(event):
+    return isinstance(request(event,"/api/v1/hooks").get("seq"),int)
 
 def report(raw):
     event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
