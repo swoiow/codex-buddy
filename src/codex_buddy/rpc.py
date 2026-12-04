@@ -7,15 +7,36 @@ from cells import json
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from .approval import APPROVAL_METHODS, approval_response
 from .jobs import render_prompt, utcnow
 from .protocol import require_request
 from .store import encode
 
 
+class RpcError(RuntimeError):
+    """A structured server rejection; callers must not log its raw payload."""
+
+    def __init__(self, error):
+        """Retain the error code and original server error."""
+        self.code = error.get("code") if isinstance(error, dict) else None
+        self.error = error
+        super().__init__("App Server rejected request")
+
+
 class Rpc:
     """Own correlated requests and incoming notifications for one thread."""
 
-    def __init__(self, ws, store, jobs, capture_text, *, write_enabled=False):
+    def __init__(
+        self,
+        ws,
+        store,
+        jobs,
+        capture_text,
+        *,
+        write_enabled=False,
+        approval_broker=None,
+        request_timeout=15,
+    ):
         """Initialize the transport state and request correlation ledger."""
         self.ws, self.store, self.jobs = ws, store, jobs
         self.capture_text = capture_text
@@ -24,6 +45,10 @@ class Rpc:
         self.next_id = 0
         self.busy = True
         self.thread = None
+        self.active_turn = None
+        self.approval_broker = approval_broker
+        self.request_timeout = request_timeout
+        self.approval_tasks = {}
 
     async def request(self, method, params):
         """Send an allowed request and await its correlated response."""
@@ -34,13 +59,60 @@ class Rpc:
         self.pending[key] = future
         try:
             await self.ws.send(encode({"id": key, "method": method, "params": params}))
-            return await asyncio.wait_for(future, 15)
+            return await asyncio.wait_for(future, self.request_timeout)
         finally:
             self.pending.pop(key, None)
 
     async def notify(self, method, params):
         """Send a protocol notification without allocating a request ID."""
         await self.ws.send(encode({"method": method, "params": params}))
+
+    async def _server_request(self, msg):
+        method, key = msg["method"], msg["id"]
+        params = msg.get("params")
+        if type(key) not in (str, int) or key in self.approval_tasks:
+            raise ValueError("Invalid or duplicate server request ID")
+        if (
+            method not in APPROVAL_METHODS
+            or not isinstance(params, dict)
+            or params.get("threadId") != self.thread
+        ):
+            await self.ws.send(
+                encode({"id": key, "error": {"code": -32601, "message": "Unsupported request"}})
+            )
+            return
+        broker = self.approval_broker
+        item = None
+        if self.write_enabled and broker and len(self.approval_tasks) < 16:
+            item = broker.register(method, params, self.thread)
+        if item is None:
+            await self.ws.send(
+                encode({"id": key, "result": approval_response(method, params, "decline")})
+            )
+            return
+
+        async def send(result):
+            await asyncio.wait_for(self.ws.send(encode({"id": key, "result": result})), 5)
+
+        async def respond():
+            try:
+                await broker.respond(item, send)
+            except Exception:
+                # Never repeat a possibly transmitted decision.
+                await self.ws.close()
+
+        task = asyncio.create_task(respond())
+        self.approval_tasks[key] = (task, item)
+
+        def finished(done):
+            broker.abandon(item)
+            self.approval_tasks.pop(key, None)
+            if not done.cancelled() and done.exception() is not None:
+                # Retrieve exceptions to avoid an unobserved task failure.
+                # The ledger marks this request disconnected or uncertain.
+                pass
+
+        task.add_done_callback(finished)
 
     async def read(self):
         """Route responses and thread notifications through the single reader."""
@@ -51,24 +123,13 @@ class Rpc:
                     raise ValueError("Invalid RPC envelope")
                 method = msg.get("method")
                 if "id" in msg and method:
-                    # Explicitly decline unsupported server requests, never auto-approve.
-                    await self.ws.send(
-                        encode(
-                            {
-                                "id": msg["id"],
-                                "error": {
-                                    "code": -32601,
-                                    "message": "Codex Buddy does not handle server requests",
-                                },
-                            }
-                        )
-                    )
+                    await self._server_request(msg)
                     continue
                 if "id" in msg:
                     f = self.pending.get(msg["id"])
                     if f and not f.done():
                         if "error" in msg:
-                            f.set_exception(RuntimeError("App Server rejected request"))
+                            f.set_exception(RpcError(msg["error"]))
                         else:
                             f.set_result(msg.get("result", {}))
                     continue
@@ -106,20 +167,37 @@ class Rpc:
                     event["delta"] = p["delta"][:16000]
                 if method == "turn/started":
                     self.busy = True
+                    self.active_turn = turn_id if isinstance(turn_id, str) else None
                 if method == "turn/completed" and isinstance(turn_id, str):
                     self.jobs.completed(thread, turn_id, turn.get("status") or "unknown")
-                    self.busy = False
+                    if self.active_turn in (None, turn_id):
+                        self.busy = False
+                        self.active_turn = None
                 self.store.append(event)
         finally:
+            tasks = tuple(task for task, _ in self.approval_tasks.values())
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for _, item in tuple(self.approval_tasks.values()):
+                self.approval_broker.abandon(item)
             for future in self.pending.values():
                 if not future.done():
                     future.set_exception(ConnectionError("App Server disconnected"))
 
 
-async def run_connection(ctx, cfg, store, jobs):
+async def run_connection(ctx, cfg, store, jobs, connections=None, approvals=None):
     """Initialize and operate a dedicated App Server connection."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
-        rpc = Rpc(ws, store, jobs, cfg.capture_text, write_enabled=cfg.enable_write)
+        rpc = Rpc(
+            ws,
+            store,
+            jobs,
+            cfg.capture_text,
+            write_enabled=cfg.enable_write,
+            approval_broker=approvals,
+            request_timeout=cfg.request_timeout,
+        )
         rpc.thread = cfg.thread_id
         reader = asyncio.create_task(rpc.read())
         try:
@@ -141,6 +219,8 @@ async def run_connection(ctx, cfg, store, jobs):
                 raise RuntimeError("unexpected thread")
             status = thread.get("status", {})
             rpc.busy = not isinstance(status, dict) or status.get("type") != "idle"
+            if connections is not None:
+                connections.attach(cfg.thread_id, rpc)
             while not ctx.stopping:
                 if reader.done():
                     await reader
@@ -168,17 +248,19 @@ async def run_connection(ctx, cfg, store, jobs):
                             raise
                 await ctx.wait_or_stop(0.5)
         finally:
+            if connections is not None:
+                connections.detach(cfg.thread_id, rpc)
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
             jobs.recover("app-server", cfg.thread_id)
 
 
-async def supervise(ctx, status, cfg, store, jobs):
+async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=None):
     """Reconnect the App Server adapter until application shutdown."""
     status.started(None)
     while not ctx.stopping:
         try:
-            await run_connection(ctx, cfg, store, jobs)
+            await run_connection(ctx, cfg, store, jobs, connections, approvals)
         except (
             WebSocketException,
             OSError,
