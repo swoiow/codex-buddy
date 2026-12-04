@@ -12,8 +12,15 @@ def test_request_policy():
     require_request("turn/start", write_enabled=True)
     with pytest.raises(ValueError):
         require_request("turn/start", write_enabled=False)
-    for method in ("process/spawn", "command/exec", "fs/writeFile", "account/logout",
-                   "thread/queue/add", "mcpServer/tool/call", "thread/read"):
+    for method in (
+        "process/spawn",
+        "command/exec",
+        "fs/writeFile",
+        "account/logout",
+        "thread/queue/add",
+        "mcpServer/tool/call",
+        "thread/read",
+    ):
         with pytest.raises(ValueError):
             require_request(method, write_enabled=True)
 

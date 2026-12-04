@@ -1,20 +1,41 @@
 """Strict event projection; no tool arguments, environment or transcript paths."""
+
 from datetime import UTC, datetime
 from uuid import UUID, uuid7
 
-HOOKS = frozenset({"SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse",
-    "PostToolUse", "SubagentStart", "SubagentStop", "Stop", "Interrupt",
-    "PermissionRequest", "PreCompact", "PostCompact", "PreModelRequest", "PostModelRequest"})
+
+HOOKS = frozenset(
+    {
+        "SessionStart",
+        "SessionEnd",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "SubagentStart",
+        "SubagentStop",
+        "Stop",
+        "Interrupt",
+        "PermissionRequest",
+        "PreCompact",
+        "PostCompact",
+        "PreModelRequest",
+        "PostModelRequest",
+    }
+)
 FIELDS = ("session_id", "turn_id", "agent_id", "agent_type", "tool_name", "model")
 TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
+
 
 def project_hook(raw, capture_text=False, event_id=None):
     """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")
-    event = {"id": str(UUID(event_id)) if event_id else str(uuid7()),
-             "source": "hook", "kind": raw["hook_event_name"],
-             "at": datetime.now(UTC).isoformat()}
+    event = {
+        "id": str(UUID(event_id)) if event_id else str(uuid7()),
+        "source": "hook",
+        "kind": raw["hook_event_name"],
+        "at": datetime.now(UTC).isoformat(),
+    }
     for key in FIELDS:
         value = raw.get(key)
         if isinstance(value, str):
@@ -28,6 +49,7 @@ def project_hook(raw, capture_text=False, event_id=None):
     if raw.get("stop_hook_active") is True:
         event["stop_hook_active"] = True
     return event
+
 
 def validate_hook(event, capture_text=False):
     """Validate an incoming hook envelope and reapply capture policy."""

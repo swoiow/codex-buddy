@@ -1,22 +1,27 @@
 """Bee-ASGI control plane; write routes disabled by default."""
+
 import asyncio
 import hmac
 from contextlib import asynccontextmanager
 from dataclasses import replace
+
 from beeapi import AsyncApp, HTTPError
 from cells import json
+
 from .config import Config
 from .events import validate_hook
-from .store import Store, encode
+from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
 from .rpc import supervise
 from .scheduler import prepare, schedule_service
+from .store import Store, encode
 from .team import submit_team
-from .facts import prepare_providers, retrieve
+
 
 def matches(actual, expected):
     """Compare supplied and expected credentials in constant time."""
     return isinstance(actual, str) and hmac.compare_digest(actual.encode(), expected.encode())
+
 
 def create_app(config=None):
     """Construct the Bee-ASGI application with configured lifecycle and routes."""
@@ -41,7 +46,11 @@ def create_app(config=None):
 
     @app.get("/health")
     async def health(request):
-        return {"status": "ok", "mode": "write-enabled" if cfg.enable_write else "read-only", "managed_threads": list(cfg.managed_threads)}
+        return {
+            "status": "ok",
+            "mode": "write-enabled" if cfg.enable_write else "read-only",
+            "managed_threads": list(cfg.managed_threads),
+        }
 
     @app.post("/api/v1/hooks")
     async def hook(request):
@@ -62,20 +71,20 @@ def create_app(config=None):
     @app.get("/api/v1/jobs")
     async def list_jobs(request):
         operator(request)
-        return {"jobs":jobs.list()}
+        return {"jobs": jobs.list()}
 
     @app.post("/api/v1/jobs")
     async def enqueue(request):
         operator(request)
         data = await request.json()
         try:
-            if not isinstance(data,dict):
+            if not isinstance(data, dict):
                 raise ValueError()
-            if data.get("transport","app-server")=="app-server":
+            if data.get("transport", "app-server") == "app-server":
                 if data.get("session") not in cfg.managed_threads:
                     raise ValueError()
-                role_thread=dict(cfg.role_threads).get(data.get("role","operator"))
-                if role_thread and data.get("session")!=role_thread:
+                role_thread = dict(cfg.role_threads).get(data.get("role", "operator"))
+                if role_thread and data.get("session") != role_thread:
                     raise ValueError()
             elif data.get("session") in cfg.managed_threads:
                 raise ValueError()
@@ -83,93 +92,106 @@ def create_app(config=None):
                 raise ValueError("Use the team endpoint")
             return jobs.enqueue(data)
         except (ValueError, TypeError, KeyError, AttributeError):
-            raise HTTPError(400,"Invalid job or target") from None
+            raise HTTPError(400, "Invalid job or target") from None
 
     @app.get("/api/v1/facts")
     async def facts(request):
         operator(request)
-        return {"providers":[{"name":name,"tool":spec["tool"]} for name,spec in providers.items()]}
+        return {
+            "providers": [{"name": name, "tool": spec["tool"]} for name, spec in providers.items()]
+        }
 
     @app.post("/api/v1/facts/{provider}")
     async def fact(request):
         operator(request)
-        name=request.params["provider"]
-        spec=providers.get(name)
+        name = request.params["provider"]
+        spec = providers.get(name)
         if not spec:
-            raise HTTPError(404,"Unknown fact provider")
-        arguments=await request.json()
-        if not isinstance(arguments,dict):
-            raise HTTPError(400,"Invalid arguments")
+            raise HTTPError(404, "Unknown fact provider")
+        arguments = await request.json()
+        if not isinstance(arguments, dict):
+            raise HTTPError(400, "Invalid arguments")
         if fact_slots.locked():
-            raise HTTPError(429,"Fact retrieval busy")
+            raise HTTPError(429, "Fact retrieval busy")
         async with fact_slots:
             try:
-                return await retrieve(name,spec,arguments)
+                return await retrieve(name, spec, arguments)
             except ImportError:
-                raise HTTPError(503,"Install the optional facts extra") from None
+                raise HTTPError(503, "Install the optional facts extra") from None
             except Exception:
-                raise HTTPError(502,"Fact retrieval failed; check local configuration and provider") from None
+                raise HTTPError(
+                    502, "Fact retrieval failed; check local configuration and provider"
+                ) from None
 
     @app.post("/api/v1/teams")
     async def teams(request):
         operator(request)
         try:
-            return {"jobs":submit_team(jobs,cfg.role_threads,await request.json())}
-        except (ValueError,TypeError,KeyError,AttributeError):
-            raise HTTPError(400,"Invalid team workflow") from None
+            return {"jobs": submit_team(jobs, cfg.role_threads, await request.json())}
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid team workflow") from None
 
     @app.post("/api/v1/jobs/{job_id}/review")
     async def review(request):
         operator(request)
-        data=await request.json()
+        data = await request.json()
         try:
-            return jobs.review(request.params["job_id"],data["decision"],data["evidence"])
-        except (ValueError,TypeError,KeyError,AttributeError):
-            raise HTTPError(400,"Invalid review") from None
+            return jobs.review(request.params["job_id"], data["decision"], data["evidence"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid review") from None
 
     @app.post("/api/v1/stop")
     async def stop(request):
         if not cfg.enable_write:
             return {}
-        if not matches(request.headers.get("authorization"),"Bearer "+cfg.hook_token):
-            raise HTTPError(401,"Unauthorized")
+        if not matches(request.headers.get("authorization"), "Bearer " + cfg.hook_token):
+            raise HTTPError(401, "Unauthorized")
         try:
-            event=validate_hook(await request.json(),False)
-        except (ValueError,TypeError):
-            raise HTTPError(400,"Invalid stop event") from None
-        if event["kind"]!="Stop" or event.get("stop_hook_active") or not event.get("turn_id") or event["session_id"] in cfg.managed_threads:
+            event = validate_hook(await request.json(), False)
+        except (ValueError, TypeError):
+            raise HTTPError(400, "Invalid stop event") from None
+        if (
+            event["kind"] != "Stop"
+            or event.get("stop_hook_active")
+            or not event.get("turn_id")
+            or event["session_id"] in cfg.managed_threads
+        ):
             return {}
-        job=jobs.claim(event["session_id"],"hook",event["turn_id"])
+        job = jobs.claim(event["session_id"], "hook", event["turn_id"])
         if not job:
             return {}
         # A hook response is not a runtime ACK; resolve manually.
         jobs.uncertain(job["id"])
-        return {"decision":"block","reason":render_prompt(job,jobs.handoff(job))}
+        return {"decision": "block", "reason": render_prompt(job, jobs.handoff(job))}
 
-    def register_thread(index,thread):
-        owned=replace(cfg,thread_id=thread)
-        @app.service(f"codex-{index}",depends_on=("events",))
-        async def codex(ctx,status):
-            await supervise(ctx,status,owned,store,jobs)
+    def register_thread(index, thread):
+        owned = replace(cfg, thread_id=thread)
 
-    for index,thread in enumerate(cfg.managed_threads):
-        register_thread(index,thread)
+        @app.service(f"codex-{index}", depends_on=("events",))
+        async def codex(ctx, status):
+            await supervise(ctx, status, owned, store, jobs)
+
+    for index, thread in enumerate(cfg.managed_threads):
+        register_thread(index, thread)
 
     if schedules:
-        @app.service("scheduler",depends_on=("events",))
-        async def scheduler(ctx,status):
-            await schedule_service(ctx,status,cfg,jobs,schedules)
+
+        @app.service("scheduler", depends_on=("events",))
+        async def scheduler(ctx, status):
+            await schedule_service(ctx, status, cfg, jobs, schedules)
 
     @app.websocket("/ws/v1/events")
     async def stream(ws):
-        origins = [v.decode("latin1") for k,v in ws.scope.get("headers", []) if k.lower() == b"origin"]
+        origins = [
+            v.decode("latin1") for k, v in ws.scope.get("headers", []) if k.lower() == b"origin"
+        ]
         if len(origins) != 1 or origins[0] not in cfg.origins:
             await ws.close(code=1008)
             return
         await ws.accept()
         try:
             first = await asyncio.wait_for(ws.receive_text(), 5)
-            if len(first)>4096:
+            if len(first) > 4096:
                 await ws.close(code=1008)
                 return
             auth = json.loads(first)
@@ -177,7 +199,7 @@ def create_app(config=None):
                 await ws.close(code=1008)
                 return
             after = auth.get("after", 0)
-            if type(after) is not int or after < 0 or after > 2**63-1:
+            if type(after) is not int or after < 0 or after > 2**63 - 1:
                 await ws.close(code=1008)
                 return
         except (ValueError, TypeError, TimeoutError):

@@ -1,9 +1,13 @@
 """Durable dispatch ledger. All writes are single-owner SQLite transactions."""
-from datetime import UTC, datetime
+
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from uuid import UUID
-from .store import encode
+
 from cells import json
+
+from .store import encode
+
 
 ROLES = {
     "architect": "Define contracts, boundaries, dependencies and acceptance criteria; do not implement.",
@@ -14,12 +18,16 @@ ROLES = {
     "operator": "Execute the explicitly authorized task and report evidence.",
 }
 ACTIVE = ("dispatching", "running", "verifying", "uncertain")
+
+
 def utcnow():
     """Return an offset-aware UTC timestamp for durable records."""
     return datetime.now(UTC).isoformat()
 
+
 class Jobs:
     """Manage job dependencies, dispatch ownership and execution evidence."""
+
     def __init__(self, store):
         """Initialize and migrate the job ledger, then recover uncertain work."""
         self.db = store.db
@@ -33,18 +41,25 @@ class Jobs:
           session TEXT NOT NULL, turn TEXT NOT NULL, status TEXT NOT NULL,
           PRIMARY KEY(session,turn));
         """)
-        if 'workflow' not in {r['name'] for r in self.db.execute('PRAGMA table_info(jobs)')}:
-            self.db.execute('ALTER TABLE jobs ADD COLUMN workflow TEXT')
+        if "workflow" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN workflow TEXT")
             self.db.commit()
-        if 'completion_policy' not in {r['name'] for r in self.db.execute('PRAGMA table_info(jobs)')}:
-            self.db.execute("ALTER TABLE jobs ADD COLUMN completion_policy TEXT NOT NULL DEFAULT 'manual'")
+        if "completion_policy" not in {
+            r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")
+        }:
+            self.db.execute(
+                "ALTER TABLE jobs ADD COLUMN completion_policy TEXT NOT NULL DEFAULT 'manual'"
+            )
             self.db.commit()
         self.recover()
 
     def recover(self, transport=None, session=None):
         """Mark interrupted dispatches uncertain instead of repeating them."""
         with self.db:
-            self.db.execute("UPDATE jobs SET state='uncertain' WHERE state IN ('dispatching','running') AND (? IS NULL OR transport=?) AND (? IS NULL OR session=?)", (transport,transport,session,session))
+            self.db.execute(
+                "UPDATE jobs SET state='uncertain' WHERE state IN ('dispatching','running') AND (? IS NULL OR transport=?) AND (? IS NULL OR session=?)",
+                (transport, transport, session, session),
+            )
 
     def get(self, key):
         """Read a single job by stable identifier."""
@@ -53,7 +68,9 @@ class Jobs:
 
     def list(self):
         """Return a bounded queue snapshot ordered by creation time."""
-        return [dict(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 200")]
+        return [
+            dict(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 200")
+        ]
 
     def enqueue(self, data, *, commit=True):
         """Validate and insert an idempotent, dependency-bound job."""
@@ -63,19 +80,30 @@ class Jobs:
         deps = data.get("depends_on", [])
         after_turn = data.get("after_turn")
         workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
-        policy = data.get("completion_policy","manual")
-        if policy not in ("manual","runtime_completed") or (policy=="runtime_completed" and (role!="operator" or transport!="app-server" or workflow)):
-            raise ValueError("Runtime-only completion is limited to explicitly authorized standalone operator jobs")
-        if not isinstance(session,str) or not 0 < len(session) <= 256 or transport not in ("hook", "app-server"):
+        policy = data.get("completion_policy", "manual")
+        if policy not in ("manual", "runtime_completed") or (
+            policy == "runtime_completed"
+            and (role != "operator" or transport != "app-server" or workflow)
+        ):
+            raise ValueError(
+                "Runtime-only completion is limited to explicitly authorized standalone operator jobs"
+            )
+        if (
+            not isinstance(session, str)
+            or not 0 < len(session) <= 256
+            or transport not in ("hook", "app-server")
+        ):
             raise ValueError("invalid target")
-        if role not in ROLES or not isinstance(prompt,str) or not 0 < len(prompt.strip()) <= 16000:
+        if role not in ROLES or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 16000:
             raise ValueError("invalid role or prompt")
-        if not isinstance(deps,list) or len(deps)>32 or len(set(deps))!=len(deps):
+        if not isinstance(deps, list) or len(deps) > 32 or len(set(deps)) != len(deps):
             raise ValueError("invalid dependencies")
         deps = [str(UUID(x)) for x in deps]
-        if transport=="hook" and (not isinstance(after_turn,str) or not after_turn or len(after_turn)>256):
+        if transport == "hook" and (
+            not isinstance(after_turn, str) or not after_turn or len(after_turn) > 256
+        ):
             raise ValueError("Hook job needs exact predecessor turn")
-        if transport=="app-server" and after_turn is not None:
+        if transport == "app-server" and after_turn is not None:
             raise ValueError("Use depends_on for App Server")
         due = data.get("due")
         if due is None:
@@ -87,38 +115,83 @@ class Jobs:
             due = dt.astimezone(UTC).isoformat()
         old = self.get(key)
         if old:
-            if (old["session"],old["transport"],old["role"],old["prompt"],old["dependencies"],old["after_turn"],old["workflow"],old["completion_policy"]) != (session,transport,role,prompt,encode(deps),after_turn,workflow,policy) or ("due" in data and old["due"]!=due):
+            if (
+                old["session"],
+                old["transport"],
+                old["role"],
+                old["prompt"],
+                old["dependencies"],
+                old["after_turn"],
+                old["workflow"],
+                old["completion_policy"],
+            ) != (session, transport, role, prompt, encode(deps), after_turn, workflow, policy) or (
+                "due" in data and old["due"] != due
+            ):
                 raise ValueError("idempotency conflict")
             return old
-        if len(set(deps))!=len(deps):
+        if len(set(deps)) != len(deps):
             raise ValueError("duplicate normalized dependency")
         for d in deps:
             previous = self.get(d)
-            if not previous or (previous["session"]!=session and not workflow) or (workflow and previous["workflow"]!=workflow):
+            if (
+                not previous
+                or (previous["session"] != session and not workflow)
+                or (workflow and previous["workflow"] != workflow)
+            ):
                 raise ValueError("dependency must belong to the same workflow or session")
-        with (self.db if commit else nullcontext()):
-            self.db.execute("INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,after_turn,state,turn,evidence,created,workflow,completion_policy) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (key,session,transport,role,prompt,due,encode(deps),after_turn,"queued",None,None,utcnow(),workflow,policy))
+        with self.db if commit else nullcontext():
+            self.db.execute(
+                "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,after_turn,state,turn,evidence,created,workflow,completion_policy) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    key,
+                    session,
+                    transport,
+                    role,
+                    prompt,
+                    due,
+                    encode(deps),
+                    after_turn,
+                    "queued",
+                    None,
+                    None,
+                    utcnow(),
+                    workflow,
+                    policy,
+                ),
+            )
         return self.get(key)
 
     def handoff(self, job):
         """Return accepted predecessor evidence for a dependent job."""
-        return [{"job_id":d,"role":self.get(d)["role"],"evidence":self.get(d)["evidence"]}
-                for d in json.loads(job["dependencies"])]
+        return [
+            {"job_id": d, "role": self.get(d)["role"], "evidence": self.get(d)["evidence"]}
+            for d in json.loads(job["dependencies"])
+        ]
 
     def claim(self, session, transport, after_turn=None):
         """Claim the next eligible job for a session and transport."""
         # @AI: No await inside this transaction. A claim precedes any external side effect.
         with self.db:
-            if self.db.execute("SELECT 1 FROM jobs WHERE session=? AND state IN ('dispatching','running','verifying','uncertain')", (session,)).fetchone():
+            if self.db.execute(
+                "SELECT 1 FROM jobs WHERE session=? AND state IN ('dispatching','running','verifying','uncertain')",
+                (session,),
+            ).fetchone():
                 return None
             # Never run the same stop predecessor twice, even after an operator resolves it.
-            if transport=="hook" and self.db.execute("SELECT 1 FROM jobs WHERE session=? AND transport='hook' AND after_turn=? AND state NOT IN ('queued','cancelled')", (session,after_turn)).fetchone():
+            if (
+                transport == "hook"
+                and self.db.execute(
+                    "SELECT 1 FROM jobs WHERE session=? AND transport='hook' AND after_turn=? AND state NOT IN ('queued','cancelled')",
+                    (session, after_turn),
+                ).fetchone()
+            ):
                 return None
-            rows = self.db.execute("SELECT * FROM jobs WHERE session=? AND transport=? AND state='queued' AND due<=? AND after_turn IS ? ORDER BY due,created",
-                                   (session,transport,utcnow(),after_turn)).fetchall()
+            rows = self.db.execute(
+                "SELECT * FROM jobs WHERE session=? AND transport=? AND state='queued' AND due<=? AND after_turn IS ? ORDER BY due,created",
+                (session, transport, utcnow(), after_turn),
+            ).fetchall()
             for row in rows:
-                if all(self.get(d)["state"]=="accepted" for d in json.loads(row["dependencies"])):
+                if all(self.get(d)["state"] == "accepted" for d in json.loads(row["dependencies"])):
                     self.db.execute("UPDATE jobs SET state='dispatching' WHERE id=?", (row["id"],))
                     return self.get(row["id"])
         return None
@@ -126,44 +199,75 @@ class Jobs:
     def uncertain(self, key):
         """Mark a possibly delivered job as requiring reconciliation."""
         with self.db:
-            self.db.execute("UPDATE jobs SET state='uncertain' WHERE id=? AND state IN ('dispatching','running')", (key,))
+            self.db.execute(
+                "UPDATE jobs SET state='uncertain' WHERE id=? AND state IN ('dispatching','running')",
+                (key,),
+            )
 
     def bind(self, key, turn):
         """Associate a claimed job with the returned runtime turn ID."""
-        if not isinstance(turn,str) or not turn:
+        if not isinstance(turn, str) or not turn:
             raise ValueError("missing turn id")
         with self.db:
-            self.db.execute("UPDATE jobs SET state='running',turn=? WHERE id=? AND state='dispatching'", (turn,key))
+            self.db.execute(
+                "UPDATE jobs SET state='running',turn=? WHERE id=? AND state='dispatching'",
+                (turn, key),
+            )
             row = self.get(key)
-            result = self.db.execute("SELECT status FROM turn_results WHERE session=? AND turn=?", (row["session"],turn)).fetchone()
+            result = self.db.execute(
+                "SELECT status FROM turn_results WHERE session=? AND turn=?", (row["session"], turn)
+            ).fetchone()
             if result:
-                self._finish(row["session"],turn,result["status"])
+                self._finish(row["session"], turn, result["status"])
 
     def _finish(self, session, turn, status):
-        state = {"completed":"verifying","failed":"failed","interrupted":"failed"}.get(status,"uncertain")
-        if status=="completed":
-            self.db.execute("UPDATE jobs SET state='accepted',evidence=? WHERE session=? AND turn=? AND state='running' AND completion_policy='runtime_completed'",
-                            ("Runtime completed under explicit operator policy; no business acceptance or artifact verification.",session,turn))
-        self.db.execute("UPDATE jobs SET state=? WHERE session=? AND turn=? AND state='running'", (state,session,turn))
+        state = {"completed": "verifying", "failed": "failed", "interrupted": "failed"}.get(
+            status, "uncertain"
+        )
+        if status == "completed":
+            self.db.execute(
+                "UPDATE jobs SET state='accepted',evidence=? WHERE session=? AND turn=? AND state='running' AND completion_policy='runtime_completed'",
+                (
+                    "Runtime completed under explicit operator policy; no business acceptance or artifact verification.",
+                    session,
+                    turn,
+                ),
+            )
+        self.db.execute(
+            "UPDATE jobs SET state=? WHERE session=? AND turn=? AND state='running'",
+            (state, session, turn),
+        )
 
     def completed(self, session, turn, status):
         """Record a terminal runtime notification and apply its completion policy."""
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO turn_results VALUES(?,?,?)", (session,turn,status if isinstance(status,str) else "unknown"))
-            result = self.db.execute("SELECT status FROM turn_results WHERE session=? AND turn=?", (session,turn)).fetchone()
-            self._finish(session,turn,result["status"])
+            self.db.execute(
+                "INSERT OR IGNORE INTO turn_results VALUES(?,?,?)",
+                (session, turn, status if isinstance(status, str) else "unknown"),
+            )
+            result = self.db.execute(
+                "SELECT status FROM turn_results WHERE session=? AND turn=?", (session, turn)
+            ).fetchone()
+            self._finish(session, turn, result["status"])
 
     def review(self, key, decision, evidence):
         """Apply an explicit operator decision supported by evidence."""
         row = self.get(key)
-        if not row or decision not in ("accepted","failed","cancelled"):
+        if not row or decision not in ("accepted", "failed", "cancelled"):
             raise ValueError("invalid decision")
-        permitted = (row["state"]=="verifying" and decision in ("accepted","failed")) or (row["state"]=="uncertain" and decision in ("accepted","failed")) or (row["state"]=="queued" and decision=="cancelled")
-        if not permitted or not isinstance(evidence,str) or not 0<len(evidence.strip())<=4000:
+        permitted = (
+            (row["state"] == "verifying" and decision in ("accepted", "failed"))
+            or (row["state"] == "uncertain" and decision in ("accepted", "failed"))
+            or (row["state"] == "queued" and decision == "cancelled")
+        )
+        if not permitted or not isinstance(evidence, str) or not 0 < len(evidence.strip()) <= 4000:
             raise ValueError("review requires valid state and evidence")
         with self.db:
-            self.db.execute("UPDATE jobs SET state=?,evidence=? WHERE id=?", (decision,evidence,key))
+            self.db.execute(
+                "UPDATE jobs SET state=?,evidence=? WHERE id=?", (decision, evidence, key)
+            )
         return self.get(key)
+
 
 def render_prompt(job, handoff=()):
     """Compose the authorized role prompt and accepted predecessor evidence."""

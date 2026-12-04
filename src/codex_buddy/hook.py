@@ -1,35 +1,50 @@
 """Short-lived hook reporter. No control output in observer mode."""
+
 import os
 import sys
 from pathlib import Path
-from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
 from cells import json
+
 from .events import project_hook
 from .store import encode
 
+
 class NoRedirect(HTTPRedirectHandler):
     """Reject HTTP redirects to keep hook credentials on their intended origin."""
+
     def redirect_request(self, *args, **kwargs):
         """Decline all redirect requests."""
         return None
+
 
 def request(event, endpoint):
     """Do not forward bearer credentials through redirects."""
     url = os.getenv("BUDDY_URL", "http://127.0.0.1:32009")
     target = urlsplit(url)
-    if target.scheme not in ("http", "https") or (target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")):
+    if target.scheme not in ("http", "https") or (
+        target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")
+    ):
         raise ValueError("Use HTTPS outside loopback")
-    req = Request(url.rstrip("/") + endpoint, data=encode(event).encode(),
-                  headers={"Content-Type": "application/json",
-                           "Authorization": "Bearer " + os.environ["BUDDY_HOOK_TOKEN"]},
-                  method="POST")
+    req = Request(
+        url.rstrip("/") + endpoint,
+        data=encode(event).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + os.environ["BUDDY_HOOK_TOKEN"],
+        },
+        method="POST",
+    )
     with build_opener(NoRedirect()).open(req, timeout=0.5) as response:
         return json.loads(response.read(128001))
 
+
 def send(event):
     """Submit an event and check the durable ingress acknowledgment."""
-    return isinstance(request(event,"/api/v1/hooks").get("seq"),int)
+    return isinstance(request(event, "/api/v1/hooks").get("seq"), int)
+
 
 def report(raw):
     """Persist and deliver a projected event, retaining failed deliveries."""
@@ -54,6 +69,7 @@ def report(raw):
         # @AI: Delivery failure must never steer Codex or print secrets.
         return
 
+
 def main():
     """Read one hook payload from standard input without steering Codex."""
     try:
@@ -61,6 +77,7 @@ def main():
         report(raw)
     except Exception:
         pass
+
 
 if __name__ == "__main__":
     main()

@@ -1,15 +1,20 @@
 """Single-process durable event log. A cursor is a committed sequence."""
+
 import sqlite3
 from pathlib import Path
+
 from cells import json
+
 
 def encode(value):
     """Serialize a JSON value as text using the configured Cells adapter."""
     result = json.dumps(value)
     return result.decode() if isinstance(result, bytes) else result
 
+
 class Store:
     """Persist events in SQLite with a committed replay cursor."""
+
     def __init__(self, path):
         """Open the SQLite connection and initialize the event schema."""
         if path != ":memory:":
@@ -31,13 +36,19 @@ class Store:
         """Commit an event idempotently and return its assigned sequence."""
         body = encode(event)
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?)",
-                            (event["id"], event["session_id"], body))
-            row = self.db.execute("SELECT seq,body FROM events WHERE id=?", (event["id"],)).fetchone()
+            self.db.execute(
+                "INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?)",
+                (event["id"], event["session_id"], body),
+            )
+            row = self.db.execute(
+                "SELECT seq,body FROM events WHERE id=?", (event["id"],)
+            ).fetchone()
         return {"seq": row["seq"], **json.loads(row["body"])}
 
     def read(self, after=0, limit=200):
         """Read a bounded ordered page after a committed cursor."""
-        rows = self.db.execute("SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT ?",
-                               (after, min(max(limit, 1), 500)))
+        rows = self.db.execute(
+            "SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT ?",
+            (after, min(max(limit, 1), 500)),
+        )
         return [{"seq": r["seq"], **json.loads(r["body"])} for r in rows]

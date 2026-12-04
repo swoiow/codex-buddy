@@ -1,4 +1,5 @@
 """Environment overrides explicit TOML overrides defaults."""
+
 import os
 import tomllib
 from dataclasses import dataclass
@@ -6,9 +7,11 @@ from urllib.parse import urlsplit
 
 from .jobs import ROLES
 
+
 @dataclass(frozen=True)
 class Config:
     """Represent the immutable server and execution configuration."""
+
     database: str
     hook_token: str
     read_token: str
@@ -19,7 +22,7 @@ class Config:
     app_server_url: str = ""
     thread_id: str = ""
     schedules: tuple = ()
-    role_threads: tuple[tuple[str,str], ...] = ()
+    role_threads: tuple[tuple[str, str], ...] = ()
     fact_providers: tuple = ()
 
     @classmethod
@@ -31,42 +34,68 @@ class Config:
             with open(path, "rb") as f:
                 doc = tomllib.load(f)
         settings = doc.get("server", {})
+
         def setting(key, default):
             return os.getenv("BUDDY_" + key.upper(), settings.get(key, default))
+
         def flag(key):
-            return str(setting(key,"false")).lower() in ("true","1")
-        return cls(str(setting("database", "data/buddy.sqlite3")),
-                   str(setting("hook_token","")), str(setting("read_token","")),
-                   tuple(x.strip() for x in str(setting("origins","http://127.0.0.1:5173")).split(",")),
-                   flag("capture_text"), flag("enable_write"),
-                   str(setting("operator_token","")),str(setting("app_server_url","")),
-                   str(setting("thread_id","")),tuple(doc.get("schedules",[])),
-                   tuple(doc.get("role_threads",{}).items()),tuple(doc.get("facts",{}).items())).validated()
+            return str(setting(key, "false")).lower() in ("true", "1")
+
+        return cls(
+            str(setting("database", "data/buddy.sqlite3")),
+            str(setting("hook_token", "")),
+            str(setting("read_token", "")),
+            tuple(x.strip() for x in str(setting("origins", "http://127.0.0.1:5173")).split(",")),
+            flag("capture_text"),
+            flag("enable_write"),
+            str(setting("operator_token", "")),
+            str(setting("app_server_url", "")),
+            str(setting("thread_id", "")),
+            tuple(doc.get("schedules", [])),
+            tuple(doc.get("role_threads", {}).items()),
+            tuple(doc.get("facts", {}).items()),
+        ).validated()
 
     @property
     def managed_threads(self):
         """Return the unique thread IDs owned by this control plane."""
-        return tuple(dict.fromkeys(t for t in (self.thread_id, *(v for _,v in self.role_threads)) if t))
+        return tuple(
+            dict.fromkeys(t for t in (self.thread_id, *(v for _, v in self.role_threads)) if t)
+        )
 
     def validated(self):
         """Validate authentication and thread ownership before startup."""
-        if min(len(self.hook_token),len(self.read_token))<32 or self.hook_token==self.read_token:
+        if (
+            min(len(self.hook_token), len(self.read_token)) < 32
+            or self.hook_token == self.read_token
+        ):
             raise ValueError("Configure distinct hook/read tokens of at least 32 characters")
-        if self.enable_write and (len(self.operator_token)<32 or self.operator_token in (self.hook_token,self.read_token)):
+        if self.enable_write and (
+            len(self.operator_token) < 32
+            or self.operator_token in (self.hook_token, self.read_token)
+        ):
             raise ValueError("Write mode needs a distinct operator token")
-        if bool(self.app_server_url)!=bool(self.thread_id):
+        if bool(self.app_server_url) != bool(self.thread_id):
             raise ValueError("Configure both App Server URL and dedicated thread ID")
         if self.app_server_url:
-            url=urlsplit(self.app_server_url)
-            if url.scheme!="ws" or url.hostname not in ("127.0.0.1","::1","localhost") or url.username or url.password:
+            url = urlsplit(self.app_server_url)
+            if (
+                url.scheme != "ws"
+                or url.hostname not in ("127.0.0.1", "::1", "localhost")
+                or url.username
+                or url.password
+            ):
                 raise ValueError("App Server must be a local WS endpoint")
         if self.role_threads:
             if not self.app_server_url:
                 raise ValueError("Role threads require App Server")
-            keys=[k for k,v in self.role_threads]
-            values=[v for k,v in self.role_threads]
-            if (len(keys)!=len(set(keys)) or any(k not in ROLES for k in keys)
-                    or any(not isinstance(v,str) or not 0<len(v)<=256 for v in values)
-                    or len(values)!=len(set(values))):
+            keys = [k for k, v in self.role_threads]
+            values = [v for k, v in self.role_threads]
+            if (
+                len(keys) != len(set(keys))
+                or any(k not in ROLES for k in keys)
+                or any(not isinstance(v, str) or not 0 < len(v) <= 256 for v in values)
+                or len(values) != len(set(values))
+            ):
                 raise ValueError("Configure distinct, valid role threads")
         return self

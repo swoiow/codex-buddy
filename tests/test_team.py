@@ -1,40 +1,58 @@
 from uuid import uuid4
+
 import pytest
-from codex_buddy.store import Store
+
 from codex_buddy.jobs import Jobs
+from codex_buddy.store import Store
 from codex_buddy.team import submit_team
 
+
 def test_independent_threads_and_join():
-    store=Store(":memory:")
-    jobs=Jobs(store)
-    bindings=(("architect","a"),("backend","b"),("frontend","f"),("auditor","q"))
-    workflow={"id":str(uuid4()),"steps":[
-        {"id":"a","role":"architect","prompt":"contract"},
-        {"id":"b","role":"backend","prompt":"backend","depends_on":["a"]},
-        {"id":"f","role":"frontend","prompt":"frontend","depends_on":["a"]},
-        {"id":"q","role":"auditor","prompt":"audit","depends_on":["b","f"]}]}
-    a,b,f,q=submit_team(jobs,bindings,workflow)
-    assert len(submit_team(jobs,bindings,workflow))==4
-    assert jobs.claim("b","app-server") is None
-    def accept(item,turn):
-        assert jobs.claim(item["session"],"app-server")["id"]==item["id"]
-        jobs.bind(item["id"],turn)
-        jobs.completed(item["session"],turn,"completed")
-        jobs.review(item["id"],"accepted","artifact digest")
-    accept(a,"ta")
-    accept(b,"tb")
-    assert jobs.claim("q","app-server") is None
-    accept(f,"tf")
-    assert jobs.claim("q","app-server")["id"]==q["id"]
-    assert len(jobs.handoff(q))==2
+    store = Store(":memory:")
+    jobs = Jobs(store)
+    bindings = (("architect", "a"), ("backend", "b"), ("frontend", "f"), ("auditor", "q"))
+    workflow = {
+        "id": str(uuid4()),
+        "steps": [
+            {"id": "a", "role": "architect", "prompt": "contract"},
+            {"id": "b", "role": "backend", "prompt": "backend", "depends_on": ["a"]},
+            {"id": "f", "role": "frontend", "prompt": "frontend", "depends_on": ["a"]},
+            {"id": "q", "role": "auditor", "prompt": "audit", "depends_on": ["b", "f"]},
+        ],
+    }
+    a, b, f, q = submit_team(jobs, bindings, workflow)
+    assert len(submit_team(jobs, bindings, workflow)) == 4
+    assert jobs.claim("b", "app-server") is None
+
+    def accept(item, turn):
+        assert jobs.claim(item["session"], "app-server")["id"] == item["id"]
+        jobs.bind(item["id"], turn)
+        jobs.completed(item["session"], turn, "completed")
+        jobs.review(item["id"], "accepted", "artifact digest")
+
+    accept(a, "ta")
+    accept(b, "tb")
+    assert jobs.claim("q", "app-server") is None
+    accept(f, "tf")
+    assert jobs.claim("q", "app-server")["id"] == q["id"]
+    assert len(jobs.handoff(q)) == 2
     store.close()
 
+
 def test_atomic_rollback():
-    store=Store(":memory:")
-    jobs=Jobs(store)
+    store = Store(":memory:")
+    jobs = Jobs(store)
     with pytest.raises(ValueError):
-        submit_team(jobs,(("backend","b"),),{"id":str(uuid4()),"steps":[
-            {"id":"first","role":"backend","prompt":"valid"},
-            {"id":"second","role":"backend","prompt":"","depends_on":["first"]}]})
-    assert jobs.list()==[]
+        submit_team(
+            jobs,
+            (("backend", "b"),),
+            {
+                "id": str(uuid4()),
+                "steps": [
+                    {"id": "first", "role": "backend", "prompt": "valid"},
+                    {"id": "second", "role": "backend", "prompt": "", "depends_on": ["first"]},
+                ],
+            },
+        )
+    assert jobs.list() == []
     store.close()

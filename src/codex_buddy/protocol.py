@@ -4,18 +4,20 @@
 # A stable protocol method is not automatically an authorized Buddy capability.
 SESSION_REQUESTS = frozenset({"initialize", "thread/resume"})
 WRITE_REQUESTS = frozenset({"turn/start"})
-READ_CANDIDATES = frozenset({
-    "server/diagnostics",
-    "thread/list",
-    "thread/loaded/list",
-    "thread/read",
-    "thread/turns/list",
-    "thread/items/list",
-    "thread/goal/get",
-    "hooks/list",
-    "model/list",
-    "mcpServerStatus/list",
-})
+READ_CANDIDATES = frozenset(
+    {
+        "server/diagnostics",
+        "thread/list",
+        "thread/loaded/list",
+        "thread/read",
+        "thread/turns/list",
+        "thread/items/list",
+        "thread/goal/get",
+        "hooks/list",
+        "model/list",
+        "mcpServerStatus/list",
+    }
+)
 
 
 def require_request(method: str, *, write_enabled: bool) -> None:
