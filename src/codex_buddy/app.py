@@ -14,10 +14,11 @@ from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
+from .provisioning import ThreadProvisioning, provision_teams
 from .rpc import supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
-from .team import submit_team
+from .team import submit_team, validate_workflow
 from .turns import ThreadConnections, control_turn
 
 
@@ -37,17 +38,19 @@ def create_app(config=None):
     jobs = None
     approvals = None
     evidence = None
+    provisioning = None
     connections = ThreadConnections()
 
     @app.resource("events")
     @asynccontextmanager
     async def events_resource(resources):
-        nonlocal store, jobs, approvals, evidence
+        nonlocal store, jobs, approvals, evidence, provisioning
         store = Store(cfg.database)
         try:
             jobs = Jobs(store)
             approvals = ApprovalBroker(store, cfg.approval_timeout)
             evidence = TurnEvidence(store)
+            provisioning = ThreadProvisioning(store, jobs, cfg.managed_threads)
             yield store
         finally:
             store.close()
@@ -106,7 +109,9 @@ def create_app(config=None):
         if not isinstance(data, dict):
             raise HTTPError(400, "Invalid evidence lookup")
         thread_id, turn_id = data.get("thread_id"), data.get("turn_id")
-        if thread_id not in cfg.managed_threads or not isinstance(turn_id, str):
+        if (thread_id not in cfg.managed_threads and not provisioning.owns(thread_id)) or (
+            not isinstance(turn_id, str)
+        ):
             raise HTTPError(400, "Invalid evidence target")
         result = evidence.get(thread_id, turn_id, capture_text=cfg.capture_text)
         if result is None:
@@ -148,7 +153,10 @@ def create_app(config=None):
                 role_thread = dict(cfg.role_threads).get(data.get("role", "operator"))
                 if role_thread and data.get("session") != role_thread:
                     raise ValueError()
-            elif data.get("session") in cfg.managed_threads:
+            elif (
+                data.get("session") in cfg.managed_threads
+                or provisioning.owns(data.get("session"))
+            ):
                 raise ValueError()
             if "workflow" in data:
                 raise ValueError("Use the team endpoint")
@@ -185,11 +193,30 @@ def create_app(config=None):
                     502, "Fact retrieval failed; check local configuration and provider"
                 ) from None
 
+    @app.get("/api/v1/teams/dynamic")
+    async def dynamic_teams(request):
+        operator(request)
+        return {"enabled": bool(cfg.dynamic_workspace), "workflows": provisioning.list()}
+
+    @app.post("/api/v1/teams/dynamic")
+    async def dynamic_team(request):
+        operator(request)
+        if not cfg.dynamic_workspace:
+            raise HTTPError(403, "Dynamic teams are not enabled")
+        try:
+            return provisioning.enqueue(await request.json(), cfg.dynamic_workspace)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
+
     @app.post("/api/v1/teams")
     async def teams(request):
         operator(request)
         try:
-            return {"jobs": submit_team(jobs, cfg.role_threads, await request.json())}
+            data = await request.json()
+            workflow, _ = validate_workflow(data)
+            if provisioning.get(workflow):
+                raise ValueError("Workflow ID already used for dynamic provisioning")
+            return {"jobs": submit_team(jobs, cfg.role_threads, data)}
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid team workflow") from None
 
@@ -217,6 +244,7 @@ def create_app(config=None):
             or event.get("stop_hook_active")
             or not event.get("turn_id")
             or event["session_id"] in cfg.managed_threads
+            or provisioning.owns(event["session_id"])
         ):
             return {}
         job = jobs.claim(event["session_id"], "hook", event["turn_id"])
@@ -244,6 +272,14 @@ def create_app(config=None):
 
     for index, thread in enumerate(cfg.managed_threads):
         register_thread(index, thread)
+
+    if cfg.dynamic_workspace:
+
+        @app.service("dynamic-team-provisioning", depends_on=("events",))
+        async def dynamic_team_service(ctx, status):
+            await provision_teams(
+                ctx, status, cfg, store, jobs, connections, evidence, provisioning
+            )
 
     if schedules:
 

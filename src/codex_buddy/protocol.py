@@ -4,7 +4,7 @@
 # A stable protocol method is not automatically an authorized Buddy capability.
 SESSION_REQUESTS = frozenset({"initialize", "thread/resume"})
 READ_REQUESTS = frozenset({"thread/items/list"})
-WRITE_REQUESTS = frozenset({"turn/start", "turn/steer", "turn/interrupt"})
+WRITE_REQUESTS = frozenset({"thread/start", "turn/start", "turn/steer", "turn/interrupt"})
 READ_CANDIDATES = frozenset(
     {
         "server/diagnostics",
@@ -28,3 +28,19 @@ def require_request(method: str, *, write_enabled: bool) -> None:
     if write_enabled and method in WRITE_REQUESTS:
         return
     raise ValueError("App Server request is not enabled by Buddy policy")
+
+
+def verify_readonly_thread(response):
+    """Require the App Server to report the requested restricted execution posture."""
+    sandbox = response.get("sandbox")
+    if (
+        response.get("approvalPolicy") != "never"
+        or not isinstance(sandbox, dict)
+        or sandbox.get("type") != "readOnly"
+        or sandbox.get("networkAccess") is not False
+    ):
+        raise ValueError("App Server did not confirm read-only/no-escalation policy")
+    thread = response.get("thread")
+    if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
+        raise ValueError("Missing thread identifier")
+    return thread

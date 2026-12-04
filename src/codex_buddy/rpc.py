@@ -10,7 +10,7 @@ from websockets.exceptions import WebSocketException
 from .approval import APPROVAL_METHODS, approval_response
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
-from .protocol import require_request
+from .protocol import require_request, verify_readonly_thread
 from .store import encode
 
 
@@ -209,8 +209,45 @@ class Rpc:
                     future.set_exception(ConnectionError("App Server disconnected"))
 
 
+async def initialize_connection(rpc):
+    """Initialize a connection without requesting experimental capabilities."""
+    await rpc.request(
+        "initialize",
+        {
+            "clientInfo": {
+                "name": "codex_buddy",
+                "title": "Codex Buddy",
+                "version": "0.5.0-dev",
+            }
+        },
+    )
+    await rpc.notify("initialized", {})
+
+
+async def create_readonly_thread(cfg):
+    """Create one persistent thread, with no implicit turn or permission escalation."""
+    async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
+        rpc = Rpc(ws, None, None, False, write_enabled=True, request_timeout=cfg.request_timeout)
+        reader = asyncio.create_task(rpc.read())
+        try:
+            await initialize_connection(rpc)
+            result = await rpc.request(
+                "thread/start",
+                {
+                    "cwd": cfg.dynamic_workspace,
+                    "sandbox": "read-only",
+                    "approvalPolicy": "never",
+                    "ephemeral": False,
+                },
+            )
+            return verify_readonly_thread(result)["id"]
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+
+
 async def run_connection(
-    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None
+    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *, readonly_thread=False
 ):
     """Initialize and operate a dedicated App Server connection."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
@@ -232,20 +269,13 @@ async def run_connection(
                 project_completed_turns(rpc, evidence, rpc.evidence_queue)
             )
         try:
-            await rpc.request(
-                "initialize",
-                {
-                    "clientInfo": {
-                        "name": "codex_buddy",
-                        "title": "Codex Buddy",
-                        "version": "0.5.0-dev",
-                    }
-                },
-            )
-            await rpc.notify("initialized", {})
+            await initialize_connection(rpc)
             # Opt-in dedicated thread only; never resume an independently active TUI.
-            resumed = await rpc.request("thread/resume", {"threadId": cfg.thread_id})
-            thread = resumed.get("thread", {})
+            params = {"threadId": cfg.thread_id}
+            if readonly_thread:
+                params.update({"sandbox": "read-only", "approvalPolicy": "never"})
+            resumed = await rpc.request("thread/resume", params)
+            thread = verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
             if thread.get("id") != cfg.thread_id:
                 raise RuntimeError("unexpected thread")
             status = thread.get("status", {})
@@ -261,18 +291,24 @@ async def run_connection(
                     if job:
                         rpc.busy = True
                         try:
-                            result = await rpc.request(
-                                "turn/start",
-                                {
-                                    "threadId": cfg.thread_id,
-                                    "input": [
-                                        {
-                                            "type": "text",
-                                            "text": render_prompt(job, jobs.handoff(job)),
-                                        }
-                                    ],
-                                },
-                            )
+                            params = {
+                                "threadId": cfg.thread_id,
+                                "input": [
+                                    {
+                                        "type": "text",
+                                        "text": render_prompt(job, jobs.handoff(job)),
+                                    }
+                                ],
+                            }
+                            if readonly_thread:
+                                params.update({
+                                    "approvalPolicy": "never",
+                                    "sandboxPolicy": {
+                                        "type": "readOnly",
+                                        "networkAccess": False,
+                                    },
+                                })
+                            result = await rpc.request("turn/start", params)
                             turn_id = result["turn"]["id"]
                             jobs.bind(job["id"], turn_id)
                             if jobs.get(job["id"])["state"] == "running" and rpc.busy:
@@ -297,11 +333,21 @@ async def run_connection(
 async def supervise(
     ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None
 ):
-    """Reconnect the App Server adapter until application shutdown."""
+    """Start the Bee-ASGI managed service for one configured thread."""
     status.started(None)
+    await supervise_connection(ctx, cfg, store, jobs, connections, approvals, evidence)
+
+
+async def supervise_connection(
+    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *, readonly_thread=False
+):
+    """Reconnect an owned thread; provisioning and static teams use the same loop."""
     while not ctx.stopping:
         try:
-            await run_connection(ctx, cfg, store, jobs, connections, approvals, evidence)
+            await run_connection(
+                ctx, cfg, store, jobs, connections, approvals, evidence,
+                readonly_thread=readonly_thread,
+            )
         except (
             WebSocketException,
             OSError,

@@ -43,6 +43,9 @@ class ThreadProvisioning:
                 "UPDATE thread_provisions SET state='uncertain' WHERE state='creating'"
             )
 
+        if any(self.owns(thread_id) for thread_id in self.reserved_threads):
+            raise ValueError("Static and dynamic thread ownership overlap")
+
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(

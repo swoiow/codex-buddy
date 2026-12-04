@@ -1,0 +1,13 @@
+{
+  "id": "e600c65e-23e3-4ef7-951b-031ee715fc78",
+  "steps": [
+    {"id": "architecture", "role": "analyst", "prompt": "Review architecture, read only."},
+    {"id": "risk", "role": "analyst", "prompt": "Review operational risks, read only."},
+    {
+      "id": "audit",
+      "role": "auditor",
+      "prompt": "Review accepted predecessor evidence and report limitations.",
+      "depends_on": ["architecture", "risk"]
+    }
+  ]
+}

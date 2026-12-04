@@ -3,6 +3,7 @@
 import os
 import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .jobs import ROLES
@@ -27,6 +28,7 @@ class Config:
     enable_approvals: bool = False
     approval_timeout: int = 120
     request_timeout: int = 15
+    dynamic_workspace: str = ""
 
     @classmethod
     def load(cls):
@@ -60,6 +62,7 @@ class Config:
             flag("enable_approvals"),
             int(setting("approval_timeout", 120)),
             int(setting("request_timeout", 15)),
+            str(setting("dynamic_workspace", "")),
         ).validated()
 
     @property
@@ -85,6 +88,13 @@ class Config:
             raise ValueError("Manual approvals require App Server write mode")
         if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
             raise ValueError("Invalid RPC or approval timeout")
+        if self.dynamic_workspace and (
+            not self.enable_write
+            or not self.app_server_url
+            or not Path(self.dynamic_workspace).is_absolute()
+            or not Path(self.dynamic_workspace).is_dir()
+        ):
+            raise ValueError("Dynamic teams need an explicit local workspace and write mode")
         if bool(self.app_server_url) != bool(self.thread_id):
             raise ValueError("Configure both App Server URL and dedicated thread ID")
         if self.app_server_url:

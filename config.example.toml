@@ -6,6 +6,8 @@ enable_write = false
 enable_approvals = false
 approval_timeout = 120
 request_timeout = 15
+# Dynamic teams are opt-in, using a local read-only workspace and no approval escalation.
+# dynamic_workspace = "/absolute/path/to/project"
 # Set distinct BUDDY_HOOK_TOKEN, BUDDY_READ_TOKEN and (write mode) BUDDY_OPERATOR_TOKEN.
 # app_server_url = "ws://127.0.0.1:32008"
 # thread_id = "DEDICATED_THREAD_ID"
