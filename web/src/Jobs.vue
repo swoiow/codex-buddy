@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {ref} from 'vue'
 type Job={id:string;session:string;role:string;state:string;transport:string;prompt:string;turn?:string;evidence?:string}
+const runtimeOnly=ref(false)
 const team=ref(''), provider=ref(''), args=ref('{}'), fact=ref(''), providers=ref<{name:string;tool:string}[]>([])
 const token=ref(''), session=ref(''), prompt=ref(''), role=ref('operator'), transport=ref('app-server'), after=ref(''), dependency=ref(''), due=ref(''), evidence=ref(''), error=ref(''), rows=ref<Job[]>([])
 async function api(path:string,body?:object){
@@ -11,7 +12,7 @@ async function api(path:string,body?:object){
 async function refresh(){try{rows.value=(await api('jobs')).jobs;providers.value=(await api('facts')).providers;error.value=''}catch(e){error.value=String(e)}}
 async function enqueue(){try{
  const id=crypto.randomUUID()
- await api('jobs',{id,session:session.value,role:role.value,prompt:prompt.value,transport:transport.value,...(transport.value==='hook'?{after_turn:after.value}:{}),...(dependency.value?{depends_on:[dependency.value]}:{}),...(due.value?{due:new Date(due.value).toISOString()}:{})})
+ await api('jobs',{id,session:session.value,role:role.value,prompt:prompt.value,transport:transport.value,...(runtimeOnly.value&&role.value==='operator'&&transport.value==='app-server'?{completion_policy:'runtime_completed'}:{}),...(transport.value==='hook'?{after_turn:after.value}:{}),...(dependency.value?{depends_on:[dependency.value]}:{}),...(due.value?{due:new Date(due.value).toISOString()}:{})})
  prompt.value='';await refresh()
 }catch(e){error.value=String(e)}}
 async function submitTeam(){try{const data=JSON.parse(team.value);await api('teams',data);await refresh()}catch(e){error.value=String(e)}}
@@ -30,7 +31,7 @@ async function review(job:Job,decision:string){try{if(!evidence.value.trim())thr
 <label>Depends on accepted job ID<input v-model="dependency"></label>
 <label>Not before (local time, optional)<input v-model="due" type="datetime-local"></label>
 <label>Authorized user input<textarea v-model="prompt" required maxlength="16000"></textarea></label>
-<button type="submit">Queue authorized input</button></form>
+<label v-if="role==='operator'&&transport==='app-server'"><span><input type="checkbox" v-model="runtimeOnly"> Authorize runtime-only completion (no artifact validation)</span></label><button type="submit">Queue authorized input</button></form>
 <details><summary>Submit independent role team</summary><p>Paste the team DAG JSON with a new workflow UUID. Submitting authorizes its queued prompts.</p><label>Team DAG<textarea v-model="team" placeholder="Paste examples/team-dag.json"></textarea></label><button @click="submitTeam" :disabled="!team.trim()">Queue team</button></details>
 <details v-if="providers.length"><summary>External facts · manual review</summary><label>Provider<select v-model="provider"><option value="">Select</option><option v-for="p in providers" :key="p.name" :value="p.name">{{p.name}} · {{p.tool}}</option></select></label><label>Tool arguments (JSON)<textarea v-model="args"></textarea></label><button @click="lookupFact" :disabled="!provider">Read fact</button><pre v-if="fact">{{fact}}</pre><p>Inspect the data and cite its reference or digest in review evidence. No automatic acceptance.</p></details>
 <label>Review evidence<textarea v-model="evidence" placeholder="Test result, artifact or independent review"></textarea></label>

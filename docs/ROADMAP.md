@@ -9,3 +9,5 @@
 | v0.5 Team | Role-bound independent threads, transactional DAG, evidence handoff and operator review | Generic optional MCP fact adapter exists; real multi-thread concurrency, native subagents, and provider-specific status mappings/compatibility remain open |
 
 Do not tag stable v0.5.0 until these gates are closed. The package version is a development candidate, not a verified release.
+
+Standalone operator jobs may explicitly opt into runtime-only completion chains; team steps remain evidence-gated. See SMOKE.md for live acceptance checks.

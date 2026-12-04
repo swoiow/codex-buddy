@@ -33,6 +33,9 @@ class Jobs:
         if 'workflow' not in {r['name'] for r in self.db.execute('PRAGMA table_info(jobs)')}:
             self.db.execute('ALTER TABLE jobs ADD COLUMN workflow TEXT')
             self.db.commit()
+        if 'completion_policy' not in {r['name'] for r in self.db.execute('PRAGMA table_info(jobs)')}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN completion_policy TEXT NOT NULL DEFAULT 'manual'")
+            self.db.commit()
         self.recover()
 
     def recover(self, transport=None, session=None):
@@ -53,6 +56,9 @@ class Jobs:
         deps = data.get("depends_on", [])
         after_turn = data.get("after_turn")
         workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
+        policy = data.get("completion_policy","manual")
+        if policy not in ("manual","runtime_completed") or (policy=="runtime_completed" and (role!="operator" or transport!="app-server" or workflow)):
+            raise ValueError("Runtime-only completion is limited to explicitly authorized standalone operator jobs")
         if not isinstance(session,str) or not 0 < len(session) <= 256 or transport not in ("hook", "app-server"):
             raise ValueError("invalid target")
         if role not in ROLES or not isinstance(prompt,str) or not 0 < len(prompt.strip()) <= 16000:
@@ -74,7 +80,7 @@ class Jobs:
             due = dt.astimezone(UTC).isoformat()
         old = self.get(key)
         if old:
-            if (old["session"],old["transport"],old["role"],old["prompt"],old["dependencies"],old["after_turn"],old["workflow"]) != (session,transport,role,prompt,encode(deps),after_turn,workflow) or ("due" in data and old["due"]!=due):
+            if (old["session"],old["transport"],old["role"],old["prompt"],old["dependencies"],old["after_turn"],old["workflow"],old["completion_policy"]) != (session,transport,role,prompt,encode(deps),after_turn,workflow,policy) or ("due" in data and old["due"]!=due):
                 raise ValueError("idempotency conflict")
             return old
         if len(set(deps))!=len(deps):
@@ -84,8 +90,8 @@ class Jobs:
             if not previous or (previous["session"]!=session and not workflow) or (workflow and previous["workflow"]!=workflow):
                 raise ValueError("dependency must belong to the same workflow or session")
         with (self.db if commit else nullcontext()):
-            self.db.execute("INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,after_turn,state,turn,evidence,created,workflow) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (key,session,transport,role,prompt,due,encode(deps),after_turn,"queued",None,None,utcnow(),workflow))
+            self.db.execute("INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,after_turn,state,turn,evidence,created,workflow,completion_policy) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (key,session,transport,role,prompt,due,encode(deps),after_turn,"queued",None,None,utcnow(),workflow,policy))
         return self.get(key)
 
     def handoff(self, job):
@@ -124,6 +130,9 @@ class Jobs:
 
     def _finish(self, session, turn, status):
         state = {"completed":"verifying","failed":"failed","interrupted":"failed"}.get(status,"uncertain")
+        if status=="completed":
+            self.db.execute("UPDATE jobs SET state='accepted',evidence=? WHERE session=? AND turn=? AND state='running' AND completion_policy='runtime_completed'",
+                            ("Runtime completed under explicit operator policy; no business acceptance or artifact verification.",session,turn))
         self.db.execute("UPDATE jobs SET state=? WHERE session=? AND turn=? AND state='running'", (state,session,turn))
 
     def completed(self, session, turn, status):
