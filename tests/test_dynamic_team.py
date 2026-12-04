@@ -1,0 +1,86 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+
+from codex_buddy.evidence import TurnEvidence
+from codex_buddy.jobs import Jobs
+from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.store import Store
+
+
+def test_dynamic_parallel_steps_share_job_ledger():
+    async def scenario():
+        store = Store(":memory:")
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provisioning = ThreadProvisioning(store, jobs)
+            workflow = {
+                "id": str(uuid4()),
+                "steps": [
+                    {"id": "left", "role": "analyst", "prompt": "left"},
+                    {"id": "right", "role": "analyst", "prompt": "right"},
+                    {
+                        "id": "join", "role": "auditor", "prompt": "join",
+                        "depends_on": ["left", "right"],
+                    },
+                ],
+            }
+            initial = provisioning.enqueue(workflow, "/workspace")
+            assert provisioning.enqueue(workflow, "/workspace") == initial
+            ids = iter(["thread-a", "thread-b", "thread-c"])
+
+            async def create():
+                return next(ids)
+
+            for _ in range(3):
+                await provisioning.advance("/workspace", create)
+                assert not jobs.list()
+            await provisioning.advance("/workspace", create)
+            assert provisioning.get(workflow["id"])["state"] == "submitted"
+            assert len(provisioning.active_threads()) == 3
+            assert jobs.claim("thread-c", "app-server") is None
+            for thread in ("thread-a", "thread-b"):
+                item = jobs.claim(thread, "app-server")
+                jobs.bind(item["id"], "turn-" + thread)
+                jobs.completed(thread, "turn-" + thread, "completed")
+                jobs.review(item["id"], "accepted", "verified")
+            assert jobs.claim("thread-c", "app-server") is not None
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_ambiguous_creation_is_not_replayed():
+    async def scenario():
+        store = Store(":memory:")
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provisioning = ThreadProvisioning(store, jobs)
+            workflow = {
+                "id": str(uuid4()),
+                "steps": [{"id": "one", "role": "analyst", "prompt": "work"}],
+            }
+            provisioning.enqueue(workflow, "/workspace")
+            calls = 0
+
+            async def create():
+                nonlocal calls
+                calls += 1
+                raise TimeoutError()
+
+            await provisioning.advance("/workspace", create)
+            await provisioning.advance("/workspace", create)
+            assert calls == 1
+            assert provisioning.get(workflow["id"])["state"] == "uncertain"
+            assert not jobs.list()
+            workflow["steps"][0]["prompt"] = "different"
+            with pytest.raises(ValueError):
+                provisioning.enqueue(workflow, "/workspace")
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

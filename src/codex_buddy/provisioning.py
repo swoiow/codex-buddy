@@ -1,0 +1,246 @@
+"""Persist dynamic team thread allocation; execution stays in Jobs and Team."""
+
+import asyncio
+from dataclasses import replace
+
+from cells import json
+
+from .jobs import utcnow
+from .rpc import create_readonly_thread, supervise_connection
+from .store import encode
+from .team import submit_team, validate_workflow
+
+
+MAX_DYNAMIC_STEPS = 8
+MAX_PENDING_THREADS = 16
+
+
+class ThreadProvisioning:
+    """Persist workflow preparation and never replay ambiguous thread creation."""
+
+    def __init__(self, store, jobs, reserved_threads=()):
+        """Recover durable allocations without repeating external side effects."""
+        self.db = store.db
+        self.jobs = jobs
+        self.reserved_threads = frozenset(reserved_threads)
+        with self.db:
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS dynamic_workflows (
+                    id TEXT PRIMARY KEY, manifest TEXT NOT NULL, workspace TEXT NOT NULL,
+                    state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS thread_provisions (
+                    workflow TEXT NOT NULL, step TEXT NOT NULL, state TEXT NOT NULL,
+                    thread_id TEXT UNIQUE, PRIMARY KEY(workflow,step)
+                );
+            """)
+            self.db.execute(
+                "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id IN "
+                "(SELECT workflow FROM thread_provisions WHERE state='creating')",
+                (utcnow(),),
+            )
+            self.db.execute(
+                "UPDATE thread_provisions SET state='uncertain' WHERE state='creating'"
+            )
+
+    def get(self, workflow):
+        """Return preparation state and step assignments without prompt content."""
+        row = self.db.execute(
+            "SELECT id,state,created,updated FROM dynamic_workflows WHERE id=?", (workflow,)
+        ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["threads"] = [
+            dict(item)
+            for item in self.db.execute(
+                "SELECT step,state,thread_id FROM thread_provisions WHERE workflow=?",
+                (workflow,),
+            )
+        ]
+        return result
+
+    def list(self):
+        """Return a bounded list of dynamic workflows."""
+        return [
+            self.get(row["id"])
+            for row in self.db.execute(
+                "SELECT id FROM dynamic_workflows ORDER BY created DESC LIMIT 50"
+            )
+        ]
+
+    def owns(self, thread_id):
+        """Identify persistently allocated threads, including inactive workflows."""
+        return (
+            isinstance(thread_id, str)
+            and self.db.execute(
+                "SELECT 1 FROM thread_provisions WHERE thread_id=?", (thread_id,)
+            ).fetchone() is not None
+        )
+
+    def active_threads(self):
+        """Find submitted allocations still requiring the existing job supervisor."""
+        return [
+            row["thread_id"]
+            for row in self.db.execute("""
+                SELECT DISTINCT p.thread_id FROM thread_provisions p
+                JOIN dynamic_workflows w ON w.id=p.workflow
+                JOIN jobs j ON j.workflow=w.id AND j.session=p.thread_id
+                WHERE w.state='submitted' AND p.state='ready'
+                AND (
+                    j.state NOT IN ('accepted','failed','cancelled')
+                    OR EXISTS (
+                        SELECT 1 FROM turn_evidence e WHERE e.thread_id=p.thread_id
+                        AND e.state='queued'
+                    )
+                )
+            """)
+        ]
+
+    def enqueue(self, data, workspace):
+        """Validate and persist an immutable workflow before creating any thread."""
+        workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
+        manifest = encode({"id": workflow, "steps": steps})
+        with self.db:
+            existing = self.db.execute(
+                "SELECT manifest,workspace FROM dynamic_workflows WHERE id=?", (workflow,)
+            ).fetchone()
+            if existing:
+                if (existing["manifest"], existing["workspace"]) != (manifest, workspace):
+                    raise ValueError("Dynamic workflow idempotency conflict")
+                return self.get(workflow)
+            if self.db.execute(
+                "SELECT 1 FROM jobs WHERE workflow=?", (workflow,)
+            ).fetchone():
+                raise ValueError("Workflow ID already used by a submitted team")
+            preparing = self.db.execute("""
+                SELECT COUNT(*) FROM thread_provisions p
+                JOIN dynamic_workflows w ON w.id=p.workflow WHERE w.state='queued'
+            """).fetchone()[0]
+            if preparing + len(self.active_threads()) + len(steps) > MAX_PENDING_THREADS:
+                raise ValueError("Dynamic thread capacity exceeded")
+            now = utcnow()
+            self.db.execute(
+                "INSERT INTO dynamic_workflows VALUES(?,?,?,'queued',?,?)",
+                (workflow, manifest, workspace, now, now),
+            )
+            self.db.executemany(
+                "INSERT INTO thread_provisions VALUES(?,?,'queued',NULL)",
+                [(workflow, step["id"]) for step in steps],
+            )
+        return self.get(workflow)
+
+    async def advance(self, workspace, create):
+        """Create at most one thread or atomically submit one prepared workflow."""
+        row = self.db.execute(
+            "SELECT * FROM dynamic_workflows WHERE state='queued' ORDER BY created LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return
+        workflow = row["id"]
+        if row["workspace"] != workspace:
+            with self.db:
+                self.db.execute(
+                    "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id=?",
+                    (utcnow(), workflow),
+                )
+            return
+        item = self.db.execute(
+            "SELECT step FROM thread_provisions WHERE workflow=? AND state='queued' LIMIT 1",
+            (workflow,),
+        ).fetchone()
+        if item:
+            step = item["step"]
+            with self.db:
+                self.db.execute(
+                    "UPDATE thread_provisions SET state='creating' WHERE workflow=? AND step=?",
+                    (workflow, step),
+                )
+            try:
+                thread_id = await create()
+                if (
+                    not isinstance(thread_id, str)
+                    or not 0 < len(thread_id) <= 256
+                    or thread_id in self.reserved_threads
+                    or self.owns(thread_id)
+                ):
+                    raise ValueError("Invalid or duplicate provisioned thread")
+                with self.db:
+                    self.db.execute(
+                        "UPDATE thread_provisions SET state='ready',thread_id=? "
+                        "WHERE workflow=? AND step=?",
+                        (thread_id, workflow, step),
+                    )
+            except (asyncio.CancelledError, Exception) as exc:
+                with self.db:
+                    self.db.execute(
+                        "UPDATE thread_provisions SET state='uncertain' "
+                        "WHERE workflow=? AND step=?",
+                        (workflow, step),
+                    )
+                    self.db.execute(
+                        "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id=?",
+                        (utcnow(), workflow),
+                    )
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+            return
+        assignments = {
+            entry["step"]: entry["thread_id"]
+            for entry in self.db.execute(
+                "SELECT step,thread_id FROM thread_provisions "
+                "WHERE workflow=? AND state='ready'",
+                (workflow,),
+            )
+        }
+        try:
+            with self.db:
+                submit_team(
+                    self.jobs,
+                    (),
+                    json.loads(row["manifest"]),
+                    step_threads=assignments,
+                    commit=False,
+                )
+                self.db.execute(
+                    "UPDATE dynamic_workflows SET state='submitted',updated=? WHERE id=?",
+                    (utcnow(), workflow),
+                )
+        except (ValueError, TypeError, KeyError):
+            with self.db:
+                self.db.execute(
+                    "UPDATE dynamic_workflows SET state='failed',updated=? WHERE id=?",
+                    (utcnow(), workflow),
+                )
+
+
+async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, provisioning):
+    """Prepare threads and supervise allocated jobs using the same connection loop."""
+    tasks = {}
+    status.started(None)
+
+    async def create():
+        return await create_readonly_thread(cfg)
+
+    try:
+        while not ctx.stopping:
+            await provisioning.advance(cfg.dynamic_workspace, create)
+            active = set(provisioning.active_threads())
+            for thread_id, task in tuple(tasks.items()):
+                if thread_id not in active or task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    tasks.pop(thread_id)
+            for thread_id in active - tasks.keys():
+                owned = replace(cfg, thread_id=thread_id)
+                tasks[thread_id] = asyncio.create_task(
+                    supervise_connection(
+                        ctx, owned, store, jobs, connections, None, evidence,
+                        readonly_thread=True,
+                    )
+                )
+            await ctx.wait_or_stop(0.5)
+    finally:
+        for task in tasks.values():
+            task.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)

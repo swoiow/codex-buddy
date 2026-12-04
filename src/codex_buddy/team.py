@@ -1,37 +1,44 @@
-"""Transactional multi-thread DAG creation with stable job IDs and role ownership."""
+"""Validate team workflows and enqueue their jobs through the existing ledger."""
 
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from uuid import UUID, uuid5
 
 from .jobs import ROLES
 
 
-def submit_team(jobs, role_threads, data):
-    """Validate and atomically enqueue a role-bound workflow DAG."""
-    workflow = UUID(data["id"])
+def validate_workflow(data, *, max_steps=32):
+    """Return a normalized workflow ID and dependency-ordered steps."""
+    workflow = str(UUID(data["id"]))
     steps = data["steps"]
-    if not isinstance(steps, list) or not 1 <= len(steps) <= 32:
-        raise ValueError("A team requires 1–32 steps")
-    bindings = dict(role_threads)
+    if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
+        raise ValueError("Invalid team size")
     by_id = {}
     for step in steps:
-        name = step["id"]
-        role = step["role"]
+        name, role, prompt = step["id"], step["role"], step["prompt"]
         deps = step.get("depends_on", [])
         if (
             not isinstance(name, str)
             or not 0 < len(name) <= 80
             or name in by_id
             or role not in ROLES
-            or role not in bindings
+            or not isinstance(prompt, str)
+            or not 0 < len(prompt.strip()) <= 16000
         ):
-            raise ValueError("Invalid step identity or unbound role")
+            raise ValueError("Invalid step identity, role or prompt")
         if (
             not isinstance(deps, list)
-            or any(not isinstance(d, str) for d in deps)
+            or any(not isinstance(dep, str) for dep in deps)
             or len(set(deps)) != len(deps)
         ):
             raise ValueError("Invalid dependency list")
-        by_id[name] = step
+        item = {"id": name, "role": role, "prompt": prompt, "depends_on": deps}
+        if "due" in step:
+            due = datetime.fromisoformat(step["due"])
+            if due.tzinfo is None:
+                raise ValueError("Timezone required")
+            item["due"] = due.astimezone(UTC).isoformat()
+        by_id[name] = item
     order = []
     visiting = set()
     done = set()
@@ -42,27 +49,48 @@ def submit_team(jobs, role_threads, data):
         if name in done:
             return
         visiting.add(name)
-        for dep in by_id[name].get("depends_on", []):
+        for dep in by_id[name]["depends_on"]:
             visit(dep)
         visiting.remove(name)
         done.add(name)
-        order.append(name)
+        order.append(by_id[name])
 
     for name in by_id:
         visit(name)
-    ids = {name: str(uuid5(workflow, name)) for name in by_id}
+    return workflow, order
+
+
+def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True):
+    """Enqueue a static-role or explicitly provisioned per-step DAG atomically."""
+    workflow, steps = validate_workflow(data)
+    bindings = dict(role_threads)
+    if step_threads is None:
+        targets = {step["id"]: bindings.get(step["role"]) for step in steps}
+    else:
+        targets = dict(step_threads)
+        if set(targets) != {step["id"] for step in steps}:
+            raise ValueError("Every step requires its own provisioned thread")
+        if len(set(targets.values())) != len(targets):
+            raise ValueError("Dynamic steps must have independent threads")
+    if any(not isinstance(t, str) or not 0 < len(t) <= 256 for t in targets.values()):
+        raise ValueError("Unbound team step")
+    ids = {step["id"]: str(uuid5(UUID(workflow), step["id"])) for step in steps}
     result = []
-    # All inserts are committed together. A failed validation rolls back the entire DAG.
-    with jobs.db:
-        for name in order:
-            step = by_id[name]
+    with jobs.db if commit else nullcontext():
+        existing = {
+            row["id"]
+            for row in jobs.db.execute("SELECT id FROM jobs WHERE workflow=?", (workflow,))
+        }
+        if existing and existing != set(ids.values()):
+            raise ValueError("A submitted workflow cannot change its step set")
+        for step in steps:
             item = {
-                "id": ids[name],
-                "workflow": str(workflow),
-                "session": bindings[step["role"]],
+                "id": ids[step["id"]],
+                "workflow": workflow,
+                "session": targets[step["id"]],
                 "role": step["role"],
                 "prompt": step["prompt"],
-                "depends_on": [ids[d] for d in step.get("depends_on", [])],
+                "depends_on": [ids[dep] for dep in step["depends_on"]],
             }
             if "due" in step:
                 item["due"] = step["due"]
