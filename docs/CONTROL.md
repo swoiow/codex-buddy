@@ -17,3 +17,14 @@ human review. SQLite stores no raw command or permission payload.
 Do not expose operator credentials or the control plane on an untrusted
 network. Verify permission response shapes against the installed Codex
 generated schema and the actual runtime before production deployment.
+
+## Runtime evidence
+
+The worker reads thread/items/list outside the receive loop, using the exact
+owned thread and terminal turn ID. It handles paginated envelopes and legacy
+bare items, deduplicates IDs and prefers a final-answer item over a last-agent
+message fallback. Capture must be enabled; a failed, disabled or bounded
+partial projection does not imply a successful result. Operator POST
+/api/v1/turns/evidence takes thread_id and turn_id. The returned digest is
+over the full selected text before its display/storage truncation. Job
+acceptance remains a separate, explicit operator decision.

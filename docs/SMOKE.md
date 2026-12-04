@@ -30,3 +30,27 @@ not been executed by the initial repository author.
    accept any task or store raw provider content.
 10. Remote deployment: use a private network/TLS, exact Origin allowlist and
     separate credentials; verify rejected unauthorized ingress and WS.
+
+11. Manual approval: enable approvals on a dedicated static thread; trigger
+    a known benign approval request. Verify exact payload/digest, decline
+    and accept-once responses, timeout, disconnect, stale request rejection,
+    and continued notification/response routing during review. Never use an
+    unsafe command merely to test approval.
+12. Active-turn control: steer a known test turn and interrupt a second test
+    turn. Verify the exact turn ID precondition and that the API acknowledgment
+    does not mark runtime completion. A stale turn must be rejected.
+13. Evidence: enable capture_text, complete a benign turn, read the stored
+    projection, compare its digest and selected item with Codex history.
+    Disable capture and verify no new text is retained. Failed turns or
+    missing output must not become accepted.
+14. Dynamic team: opt in to a local read-only test workspace and submit
+    examples/dynamic-team.json with a fresh workflow UUID. Confirm distinct
+    thread IDs for both analyst steps and the audit step. Verify the join
+    cannot start before both predecessor decisions are accepted. Interrupt
+    provisioning to verify uncertain state and no automatic recreation.
+    Check reported sandbox/approval policy on create and resume.
+15. Browser: exercise the operator workspace using the target browser or
+    local CDP: reconnect the observer, inspect approval details, issue a
+    deliberate control command, submit a dynamic workflow, and inspect
+    runtime evidence separately from manual review. A successful Vite build
+    alone does not prove these interactions.
