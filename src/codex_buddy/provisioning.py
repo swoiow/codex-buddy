@@ -81,7 +81,7 @@ class ThreadProvisioning:
             ).fetchone() is not None
         )
 
-    def active_threads(self):
+    def active_threads(self, workspace=None):
         """Find submitted allocations still requiring the existing job supervisor."""
         return [
             row["thread_id"]
@@ -90,6 +90,7 @@ class ThreadProvisioning:
                 JOIN dynamic_workflows w ON w.id=p.workflow
                 JOIN jobs j ON j.workflow=w.id AND j.session=p.thread_id
                 WHERE w.state='submitted' AND p.state='ready'
+                AND (? IS NULL OR w.workspace=?)
                 AND (
                     j.state NOT IN ('accepted','failed','cancelled')
                     OR EXISTS (
@@ -97,7 +98,7 @@ class ThreadProvisioning:
                         AND e.state='queued'
                     )
                 )
-            """)
+            """, (workspace, workspace))
         ]
 
     def enqueue(self, data, workspace):
@@ -148,12 +149,16 @@ class ThreadProvisioning:
                     (utcnow(), workflow),
                 )
             return
-        item = self.db.execute(
-            "SELECT step FROM thread_provisions WHERE workflow=? AND state='queued' LIMIT 1",
-            (workflow,),
-        ).fetchone()
-        if item:
-            step = item["step"]
+        queued = {
+            item["step"]
+            for item in self.db.execute(
+                "SELECT step FROM thread_provisions WHERE workflow=? AND state='queued'",
+                (workflow,),
+            )
+        }
+        manifest = json.loads(row["manifest"])
+        step = next((item["id"] for item in manifest["steps"] if item["id"] in queued), None)
+        if step is not None:
             with self.db:
                 self.db.execute(
                     "UPDATE thread_provisions SET state='creating' WHERE workflow=? AND step=?",
@@ -201,7 +206,7 @@ class ThreadProvisioning:
                 submit_team(
                     self.jobs,
                     (),
-                    json.loads(row["manifest"]),
+                    manifest,
                     step_threads=assignments,
                     commit=False,
                 )
@@ -228,7 +233,7 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
     try:
         while not ctx.stopping:
             await provisioning.advance(cfg.dynamic_workspace, create)
-            active = set(provisioning.active_threads())
+            active = set(provisioning.active_threads(cfg.dynamic_workspace))
             for thread_id, task in tuple(tasks.items()):
                 if thread_id not in active or task.done():
                     task.cancel()

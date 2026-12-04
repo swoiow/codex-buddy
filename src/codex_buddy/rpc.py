@@ -273,9 +273,15 @@ async def run_connection(
             # Opt-in dedicated thread only; never resume an independently active TUI.
             params = {"threadId": cfg.thread_id}
             if readonly_thread:
-                params.update({"sandbox": "read-only", "approvalPolicy": "never"})
+                params.update({
+                    "cwd": cfg.dynamic_workspace,
+                    "sandbox": "read-only",
+                    "approvalPolicy": "never",
+                })
             resumed = await rpc.request("thread/resume", params)
-            thread = verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
+            thread = (
+                verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
+            )
             if thread.get("id") != cfg.thread_id:
                 raise RuntimeError("unexpected thread")
             status = thread.get("status", {})
@@ -302,6 +308,7 @@ async def run_connection(
                             }
                             if readonly_thread:
                                 params.update({
+                                    "cwd": cfg.dynamic_workspace,
                                     "approvalPolicy": "never",
                                     "sandboxPolicy": {
                                         "type": "readOnly",

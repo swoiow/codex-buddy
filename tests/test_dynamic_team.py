@@ -40,13 +40,17 @@ def test_dynamic_parallel_steps_share_job_ledger():
             await provisioning.advance("/workspace", create)
             assert provisioning.get(workflow["id"])["state"] == "submitted"
             assert len(provisioning.active_threads()) == 3
-            assert jobs.claim("thread-c", "app-server") is None
-            for thread in ("thread-a", "thread-b"):
+            allocated = {
+                item["step"]: item["thread_id"]
+                for item in provisioning.get(workflow["id"])["threads"]
+            }
+            assert jobs.claim(allocated["join"], "app-server") is None
+            for thread in (allocated["left"], allocated["right"]):
                 item = jobs.claim(thread, "app-server")
                 jobs.bind(item["id"], "turn-" + thread)
                 jobs.completed(thread, "turn-" + thread, "completed")
                 jobs.review(item["id"], "accepted", "verified")
-            assert jobs.claim("thread-c", "app-server") is not None
+            assert jobs.claim(allocated["join"], "app-server") is not None
         finally:
             store.close()
 

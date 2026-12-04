@@ -12,7 +12,6 @@ READ_CANDIDATES = frozenset(
         "thread/loaded/list",
         "thread/read",
         "thread/turns/list",
-        "thread/items/list",
         "thread/goal/get",
         "hooks/list",
         "model/list",
