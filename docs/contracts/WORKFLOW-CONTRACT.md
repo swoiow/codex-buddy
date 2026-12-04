@@ -1,0 +1,70 @@
+# Workflow and Scheduling Contract
+
+Jobs is the durable dispatch authority. An authorized job carries a UUID,
+session, transport, role, prompt, dependencies and optional due time.
+Repeated submission with the same identity must match the existing job
+contract. The roles are operator, architect, analyst, backend, frontend
+and auditor.
+
+## Dispatch and acceptance
+
+A claim precedes external execution. One session cannot claim another job
+while dispatching, running, verifying or uncertain. A matching successful
+runtime turn enters verifying by default; failed or interrupted turns
+enter failed. Ambiguous execution is uncertain and is not blindly retried.
+An operator supplies evidence to accept or fail a verifying/uncertain
+job, or cancel a queued job. Dependent jobs require every predecessor
+to be accepted, and receive its accepted evidence as data.
+
+A standalone App Server operator job may explicitly choose
+`completion_policy=runtime_completed`. A successful matching runtime turn
+then satisfies that job's completion gate without artifact or business
+validation. Team and Hook jobs cannot use this policy.
+
+GET/POST `/api/v1/jobs` lists or queues authorized jobs; POST
+`/api/v1/jobs/{job_id}/review` records an operator review. These routes
+require write mode and operator authentication.
+
+## CLI continuation
+
+For a normal TUI session, install `buddy-stop` as a separate synchronous
+Stop hook command and set `BUDDY_STOP_WRITE=1` in Codex's environment.
+A Hook job must name the exact predecessor turn. The same predecessor
+cannot be consumed twice, and an active Stop hook cannot recursively
+continue. A claimed response is marked uncertain because delivery is
+not proven. An idle CLI cannot be awakened by this mechanism. Never use
+Hook and App Server dispatch for the same session.
+
+## Scheduling
+
+One-shot due times are timezone-aware ISO-8601 values. The scheduler
+matches five-field cron expressions in the configured timezone, with UTC
+as default, and deduplicates by schedule, session and UTC minute. Missed
+runs are not caught up. Schedules require write mode and a dedicated
+thread. Configure recurring prompts in the local TOML.
+
+## Team workflows
+
+POST `/api/v1/teams` accepts a workflow UUID and an acyclic list of up to
+32 steps with IDs, roles, prompts and predecessor IDs. Static workflows
+bind steps to preconfigured `role_threads`; use independent threads and
+isolated worktrees for concurrent writers.
+
+Dynamic mode requires write access and an explicitly configured absolute
+local `dynamic_workspace`. GET/POST `/api/v1/teams/dynamic` lists or
+queues dynamic workflows with the same DAG shape (up to 8 steps).
+Each step receives a persistent independent thread, including steps with
+the same role. The allocation service persists intent before calling
+Codex; only after all assignments are ready are jobs enqueued atomically.
+Ambiguous creation stops preparation in uncertain state; no automatic
+recreation or deletion. Preparing/active allocation capacity is 16.
+The service requests read-only Codex sandbox, no sandbox network access
+and approval policy never, verifies the posture on creation/resume, and
+applies restrictions on turn start. These are Codex execution constraints,
+not a sandbox guarantee for external tools. Dynamic writable worktrees
+and native Subagent spawning are not exposed. Both modes share the
+same job ledger and all-predecessor acceptance rule.
+
+Examples: [static DAG](../../examples/team-dag.json),
+[dynamic DAG](../../examples/dynamic-team.json),
+[sequential workflow](../../examples/team-workflow.json).

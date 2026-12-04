@@ -1,3 +1,13 @@
-# Engineering contract
+# Codex Buddy Agent Instructions
 
-Preserve existing Codex execution semantics in observer mode. Do not bypass sandbox, approvals or authentication. Keep runtime notifications separate from verified business completion. Use one dispatch owner per session, durable claims and no blind retries after ambiguous delivery. Use Bee-ASGI native lifecycle. No private source, credentials, captured transcripts or local database files in Git. Test every state transition. Document unverified integration behavior rather than claiming production readiness.
+Read the relevant source, tests and project instructions before changing the
+repository.
+
+- [Engineering policy](AGENTS.override.md)
+- [Current contracts and accepted architectural decisions](docs/README.md)
+- [CI and maintenance procedures](.github/README.md)
+- [Live acceptance procedures](tests/README.md)
+
+Use Plan-X project `codex-buddy` for constraints, work items, verification
+records and continuation. This file is an instruction index, not a second
+specification.

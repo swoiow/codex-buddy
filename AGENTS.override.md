@@ -1,0 +1,34 @@
+# Codex Buddy Engineering Policy
+
+Preserve existing Codex execution semantics in observer mode. Do not bypass sandbox, approvals or authentication. Keep runtime notifications separate from verified business completion. Use one dispatch owner per session, durable claims and no blind retries after ambiguous delivery. Use Bee-ASGI native lifecycle. No private source, credentials, captured transcripts or local database files in Git. Test every state transition. Document unverified integration behavior rather than claiming production readiness.
+
+## Design and ownership
+
+Prefer cohesive modules, explicit names, pure functions for stateless
+operations, and small stateful objects only for actual state or resource
+ownership. Preserve the existing baseline and extend it incrementally.
+Keep one task ledger and one dispatch owner per session. Do not introduce
+a competing scheduler or generic RPC forwarding API. Use native Bee-ASGI
+lifespan and services.
+
+## Documentation
+
+Assign each subject one owner. The root README is the user entry;
+[docs/README.md](docs/README.md) is navigation; versionless
+`docs/contracts/*-CONTRACT.md` defines current behavior; `docs/adr/`
+records accepted architectural rationale. Maintainer procedures live in
+[.github/README.md](.github/README.md) and [tests/README.md](tests/README.md).
+Do not put plans, drafts, development reports, CI histories, handoffs, risks
+or external research articles into formal documentation. Record them in
+Plan-X. Link to the authoritative owner instead of copying its rules.
+Check documentation against current code, configuration and tests; validate
+relative links. Do not add mechanical CI gates for incidental filenames or
+duplicate the existing lint rules.
+
+## Verification
+
+Use read-only normal CI and the explicit Ruff maintenance workflow.
+Report passed, failed, not run or unverified separately. Public unit and
+build checks are not live Codex or Bee-ASGI certification. Keep the
+runtime acceptance gates in the maintainer procedure and their observed
+results in Plan-X; do not publish a stable release until those gates pass.

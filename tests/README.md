@@ -1,8 +1,9 @@
-# Acceptance checklist
+# Live acceptance procedures
 
 Use an authorized Bee-ASGI 0.5 wheel, Python 3.14 and the installed Codex CLI.
-Run the unit suite before enabling write mode. The following live checks have
-not been executed by the initial repository author.
+Run the unit suite before enabling write mode. Record observed outcomes and installed versions in Plan-X rather than in this procedure.
+Before App Server testing, record `codex --version` and run
+`codex app-server generate-json-schema --out schemas` to check the installed protocol.
 
 1. Read-only: configure distinct random hook/read tokens, start Buddy on
    loopback, run Codex CLI with the sample hooks. Confirm SessionStart,
@@ -44,7 +45,7 @@ not been executed by the initial repository author.
     Disable capture and verify no new text is retained. Failed turns or
     missing output must not become accepted.
 14. Dynamic team: opt in to a local read-only test workspace and submit
-    examples/dynamic-team.json with a fresh workflow UUID. Confirm distinct
+    [the dynamic team example](../examples/dynamic-team.json) with a fresh workflow UUID. Confirm distinct
     thread IDs for both analyst steps and the audit step. Verify the join
     cannot start before both predecessor decisions are accepted. Interrupt
     provisioning to verify uncertain state and no automatic recreation.

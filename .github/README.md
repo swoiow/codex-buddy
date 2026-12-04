@@ -25,5 +25,5 @@ or integration artifacts to the public repository. Do not use a private
 self-hosted runner for untrusted public pull requests.
 
 Public CI passing is not equivalent to a stable v0.5.0 release. The real
-Bee integration and live Codex/MCP smoke gates in docs/SMOKE.md remain
-separate acceptance requirements.
+Bee integration and [live acceptance procedures](../tests/README.md) remain
+separate acceptance requirements. Record actual results and commit/run references in Plan-X.
