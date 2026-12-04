@@ -42,6 +42,12 @@ matches five-field cron expressions in the configured timezone, with UTC
 as default, and deduplicates by schedule, session and UTC minute. Missed
 runs are not caught up. Schedules require write mode and a dedicated
 thread. Configure recurring prompts in the local TOML.
+UTC uses the standard library `datetime.UTC` without a time zone database.
+Other IANA zones use `zoneinfo.ZoneInfo` and require available IANA data
+from the host or `PYTHONTZPATH`. Hosts without IANA data (notably Windows)
+may supply the database separately, including the optional Python `tzdata`
+package. An unavailable named zone fails configuration rather than silently
+changing the schedule to UTC. Buddy does not require the `tzdata` package.
 
 ## Team workflows
 

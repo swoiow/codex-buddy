@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, uuid5
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
 
@@ -23,7 +23,14 @@ def prepare(cfg):
         cron = s["cron"]
         if len(cron.split()) != 5 or not croniter.is_valid(cron):
             raise ValueError("Invalid five-field cron expression")
-        zone = ZoneInfo(s.get("timezone", "UTC"))
+        timezone = s.get("timezone", "UTC")
+        try:
+            zone = UTC if timezone == "UTC" else ZoneInfo(timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(
+                f"Schedule {key!r}: unavailable IANA timezone {timezone!r}; "
+                "provide system time zone data or configure PYTHONTZPATH"
+            ) from exc
         role = s.get("role", "operator")
         prompt = s["prompt"]
         if role not in ROLES or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 16000:
