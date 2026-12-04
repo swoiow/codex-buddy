@@ -59,18 +59,14 @@ def test_permission_timeout_and_disconnect():
             assert sent == [{"permissions": {}, "scope": "turn"}]
             assert broker.history()[0]["decision"] == "decline"
             broker.timeout = 60
-            second = broker.register(
-                COMMAND_APPROVAL, {"threadId": "t", "turnId": "u"}, "t"
-            )
+            second = broker.register(COMMAND_APPROVAL, {"threadId": "t", "turnId": "u"}, "t")
             task = asyncio.create_task(broker.respond(second, send))
             await asyncio.sleep(0)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
             assert not broker.pending
-            assert {row["state"] for row in broker.history()} == {
-                "responded", "disconnected"
-            }
+            assert {row["state"] for row in broker.history()} == {"responded", "disconnected"}
         finally:
             store.close()
 

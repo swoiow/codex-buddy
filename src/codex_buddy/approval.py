@@ -72,8 +72,7 @@ class ApprovalBroker:
                 (utcnow(),),
             )
             self.db.execute(
-                "UPDATE approval_requests SET state='uncertain', resolved=? "
-                "WHERE state='sending'",
+                "UPDATE approval_requests SET state='uncertain', resolved=? WHERE state='sending'",
                 (utcnow(),),
             )
 
