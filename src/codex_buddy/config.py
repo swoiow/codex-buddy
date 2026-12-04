@@ -24,6 +24,9 @@ class Config:
     schedules: tuple = ()
     role_threads: tuple[tuple[str, str], ...] = ()
     fact_providers: tuple = ()
+    enable_approvals: bool = False
+    approval_timeout: int = 120
+    request_timeout: int = 15
 
     @classmethod
     def load(cls):
@@ -54,6 +57,9 @@ class Config:
             tuple(doc.get("schedules", [])),
             tuple(doc.get("role_threads", {}).items()),
             tuple(doc.get("facts", {}).items()),
+            flag("enable_approvals"),
+            int(setting("approval_timeout", 120)),
+            int(setting("request_timeout", 15)),
         ).validated()
 
     @property
@@ -75,6 +81,10 @@ class Config:
             or self.operator_token in (self.hook_token, self.read_token)
         ):
             raise ValueError("Write mode needs a distinct operator token")
+        if self.enable_approvals and not (self.enable_write and self.app_server_url):
+            raise ValueError("Manual approvals require App Server write mode")
+        if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
+            raise ValueError("Invalid RPC or approval timeout")
         if bool(self.app_server_url) != bool(self.thread_id):
             raise ValueError("Configure both App Server URL and dedicated thread ID")
         if self.app_server_url:

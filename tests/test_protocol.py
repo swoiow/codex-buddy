@@ -10,6 +10,8 @@ def test_request_policy():
     require_request("initialize", write_enabled=False)
     require_request("thread/resume", write_enabled=False)
     require_request("turn/start", write_enabled=True)
+    require_request("turn/steer", write_enabled=True)
+    require_request("turn/interrupt", write_enabled=True)
     with pytest.raises(ValueError):
         require_request("turn/start", write_enabled=False)
     for method in (

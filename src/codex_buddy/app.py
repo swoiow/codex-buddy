@@ -8,6 +8,7 @@ from dataclasses import replace
 from beeapi import AsyncApp, HTTPError
 from cells import json
 
+from .approval import ApprovalBroker
 from .config import Config
 from .events import validate_hook
 from .facts import prepare_providers, retrieve
@@ -16,6 +17,7 @@ from .rpc import supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
 from .team import submit_team
+from .turns import ThreadConnections, control_turn
 
 
 def matches(actual, expected):
@@ -32,14 +34,17 @@ def create_app(config=None):
     app = AsyncApp(max_body_bytes=128_000)
     store = None
     jobs = None
+    approvals = None
+    connections = ThreadConnections()
 
     @app.resource("events")
     @asynccontextmanager
     async def events_resource(resources):
-        nonlocal store, jobs
+        nonlocal store, jobs, approvals
         store = Store(cfg.database)
         try:
             jobs = Jobs(store)
+            approvals = ApprovalBroker(store, cfg.approval_timeout)
             yield store
         finally:
             store.close()
@@ -67,6 +72,46 @@ def create_app(config=None):
             raise HTTPError(403, "Write mode disabled")
         if not matches(request.headers.get("authorization"), "Bearer " + cfg.operator_token):
             raise HTTPError(401, "Unauthorized")
+
+    @app.get("/api/v1/threads")
+    async def threads(request):
+        operator(request)
+        return {"threads": connections.list()}
+
+    @app.post("/api/v1/turns/control")
+    async def turn_control(request):
+        operator(request)
+        try:
+            data = await request.json()
+            await control_turn(
+                connections,
+                data["thread_id"],
+                data["turn_id"],
+                data["action"],
+                data.get("text"),
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Invalid or stale turn control") from None
+        except (RuntimeError, OSError, TimeoutError):
+            raise HTTPError(502, "Control outcome not confirmed; refresh before retry") from None
+        return {"status": "acknowledged"}
+
+    @app.get("/api/v1/approvals")
+    async def approval_list(request):
+        operator(request)
+        return {"pending": approvals.list_pending(), "history": approvals.history()}
+
+    @app.post("/api/v1/approvals/decide")
+    async def approval_decide(request):
+        operator(request)
+        if not cfg.enable_approvals:
+            raise HTTPError(403, "Manual approval mode disabled")
+        try:
+            data = await request.json()
+            approvals.decide(data["id"], data["digest"], data["decision"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPError(409, "Invalid or expired approval") from None
+        return {"status": "decision_recorded"}
 
     @app.get("/api/v1/jobs")
     async def list_jobs(request):
@@ -169,7 +214,15 @@ def create_app(config=None):
 
         @app.service(f"codex-{index}", depends_on=("events",))
         async def codex(ctx, status):
-            await supervise(ctx, status, owned, store, jobs)
+            await supervise(
+                ctx,
+                status,
+                owned,
+                store,
+                jobs,
+                connections,
+                approvals if cfg.enable_approvals else None,
+            )
 
     for index, thread in enumerate(cfg.managed_threads):
         register_thread(index, thread)
