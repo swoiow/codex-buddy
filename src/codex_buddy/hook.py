@@ -9,6 +9,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from cells import json
 
 from .events import project_hook
+from .network import hook_base_url
 from .store import encode
 
 
@@ -22,7 +23,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def request(event, endpoint):
     """Do not forward bearer credentials through redirects."""
-    url = os.getenv("BUDDY_URL", "http://127.0.0.1:32009")
+    url = hook_base_url()
     target = urlsplit(url)
     if target.scheme not in ("http", "https") or (
         target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")

@@ -18,7 +18,7 @@ least 32 characters. Optionally set `BUDDY_CONFIG` to your local copy of
 [config.example.toml](config.example.toml). Start one local worker:
 
 ```sh
-python -m uvicorn codex_buddy.app:create_app --factory --host 127.0.0.1 --port 32009 --workers 1 --lifespan on
+buddy-server
 ```
 
 In a separate terminal:
@@ -29,10 +29,21 @@ npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5173 and enter the observer token. To receive CLI
+Open http://127.0.0.1:32010 and enter the observer token. To receive CLI
 events, merge [hooks.example.json](hooks.example.json) into your Codex
 hooks configuration, set the hook token in the Codex environment and use
 `/hooks` to review the commands.
+
+## Local endpoints
+
+| Service | Default |
+| --- | --- |
+| Codex App Server | `ws://127.0.0.1:32008` |
+| Buddy API | `http://127.0.0.1:32009` |
+| Buddy frontend | `http://127.0.0.1:32010` |
+
+See the [network configuration contract](docs/contracts/OBSERVATION-CONTRACT.md)
+for port overrides, allowed Origins and connection diagnostics.
 
 ## Optional operator capabilities
 

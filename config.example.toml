@@ -1,6 +1,9 @@
 [server]
 database = "data/buddy.sqlite3"
-origins = "http://127.0.0.1:5173"
+# Local ports: App Server 32008, Buddy API 32009, frontend 32010.
+# Override Buddy ports in both launch environments: BUDDY_API_PORT, BUDDY_WEB_PORT.
+# Default origins follow BUDDY_WEB_PORT; only set an explicit list for custom ingress.
+# origins = "https://your-trusted-buddy-host.example"
 capture_text = false
 enable_write = false
 enable_approvals = false

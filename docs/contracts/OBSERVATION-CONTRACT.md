@@ -5,6 +5,32 @@ Configuration precedence is environment variables, explicitly selected TOML
 is the starting point. Run one ASGI worker per SQLite database. Bee-ASGI
 owns startup and shutdown of the event resource and supervised services.
 
+## Local network
+
+The default endpoints are App Server `127.0.0.1:32008`, Buddy API
+`127.0.0.1:32009`, and Vite frontend `127.0.0.1:32010`.
+Run `buddy-server` for the API and `npm run dev` in web/ for the
+frontend. Both bind loopback and fail if their chosen port is occupied;
+neither searches for a free port. App Server is launched separately.
+
+`BUDDY_API_PORT` and `BUDDY_WEB_PORT` are process environment settings,
+not TOML fields. Set the same values in both launch environments; propagate
+the API port to the Codex Hook environment as well. Hook/Stop default to
+the API port unless `BUDDY_URL` explicitly overrides the destination.
+The Vite proxy sends /health, /api and /ws to that API port. The browser
+uses its own origin, not a hard-coded backend address. The independently
+configured `app_server_url` must not collide with either Buddy port.
+
+Default allowed Origins are exactly `http://127.0.0.1:<web port>` and
+`http://localhost:<web port>`. Explicit `BUDDY_ORIGINS` or TOML
+`origins` replaces this list. Remove an obsolete explicit 5173 origin
+when migrating, or update it deliberately. Do not rewrite Origin in a
+proxy or use wildcard Origins. A 403 handshake can mean an Origin or
+runtime admission rejection; authentication follows the accepted handshake.
+A refused TCP connection means the destination is not accepting connections.
+Check the direct API /health endpoint and the frontend /health proxy
+before diagnosing credentials. Browser reconnect attempts are bounded.
+
 ## Access and data
 
 Hook and observer tokens must differ and have at least 32 characters.

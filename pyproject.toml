@@ -13,6 +13,7 @@ test = ["pytest>=8", "httpx>=0.28,<0.29"]
 facts = ["mcp>=2,<3"]
 
 [project.scripts]
+buddy-server = "codex_buddy.server:main"
 buddy-hook = "codex_buddy.hook:main"
 buddy-stop = "codex_buddy.stop:main"
 

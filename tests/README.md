@@ -5,52 +5,56 @@ Run the unit suite before enabling write mode. Record observed outcomes and inst
 Before App Server testing, record `codex --version` and run
 `codex app-server generate-json-schema --out schemas` to check the installed protocol.
 
-1. Read-only: configure distinct random hook/read tokens, start Buddy on
+1. Local ports: start the API with `buddy-server` and Vite with `npm run dev`.
+   Check /health directly and through the frontend; test both default local
+   Origins, a rejected foreign Origin, and a deliberate port collision.
+   Confirm custom port settings propagate to proxy, hook and Origin policy.
+2. Read-only: configure distinct random hook/read tokens, start Buddy on
    loopback, run Codex CLI with the sample hooks. Confirm SessionStart,
    UserPromptSubmit, tool and Stop events; no change to Codex output.
-2. Replay: disconnect the browser, execute another turn, reconnect from its
+3. Replay: disconnect the browser, execute another turn, reconnect from its
    last cursor; confirm no missing or duplicate sequence.
-3. Observer isolation: disable Buddy, run a Codex turn, restart Buddy, trigger
+4. Observer isolation: disable Buddy, run a Codex turn, restart Buddy, trigger
    another hook and verify the local outbox drains. No prompt or tool arguments
    should appear with capture_text disabled.
-4. App Server: generate local JSON schemas, provision a dedicated thread,
+5. App Server: generate local JSON schemas, provision a dedicated thread,
    observe a real turn, verify notification IDs/status and reconnect behavior.
-5. Writes: enable operator token and enqueue two ordinary tasks. Explicitly
+6. Writes: enable operator token and enqueue two ordinary tasks. Explicitly
    authorize runtime_completed on the first only if runtime completion is
    sufficient; verify the second dispatches exactly once after matching
    completion. Confirm default manual policy blocks until review.
-6. Stop: install buddy-stop separately, enqueue an exact predecessor turn,
+7. Stop: install buddy-stop separately, enqueue an exact predecessor turn,
    check one continuation only; simulate a lost response and verify uncertain.
-7. Crash: stop the server during dispatch and verify that the ledger blocks
+8. Crash: stop the server during dispatch and verify that the ledger blocks
    further work until explicit reconciliation. Never repeat an ambiguous job.
-8. Team: use five dedicated threads and isolated worktrees; submit the sample
+9. Team: use five dedicated threads and isolated worktrees; submit the sample
    DAG, accept architecture and analysis evidence, confirm frontend/backend
    concurrency and that the auditor waits for both accepted results.
-9. Fact adapters: configure a real read-only credential and tool per source,
+10. Fact adapters: configure a real read-only credential and tool per source,
    verify negotiated MCP protocol and digest. Confirm retrieval does not
    accept any task or store raw provider content.
-10. Remote deployment: use a private network/TLS, exact Origin allowlist and
+11. Remote deployment: use a private network/TLS, exact Origin allowlist and
     separate credentials; verify rejected unauthorized ingress and WS.
 
-11. Manual approval: enable approvals on a dedicated static thread; trigger
+12. Manual approval: enable approvals on a dedicated static thread; trigger
     a known benign approval request. Verify exact payload/digest, decline
     and accept-once responses, timeout, disconnect, stale request rejection,
     and continued notification/response routing during review. Never use an
     unsafe command merely to test approval.
-12. Active-turn control: steer a known test turn and interrupt a second test
+13. Active-turn control: steer a known test turn and interrupt a second test
     turn. Verify the exact turn ID precondition and that the API acknowledgment
     does not mark runtime completion. A stale turn must be rejected.
-13. Evidence: enable capture_text, complete a benign turn, read the stored
+14. Evidence: enable capture_text, complete a benign turn, read the stored
     projection, compare its digest and selected item with Codex history.
     Disable capture and verify no new text is retained. Failed turns or
     missing output must not become accepted.
-14. Dynamic team: opt in to a local read-only test workspace and submit
+15. Dynamic team: opt in to a local read-only test workspace and submit
     [the dynamic team example](../examples/dynamic-team.json) with a fresh workflow UUID. Confirm distinct
     thread IDs for both analyst steps and the audit step. Verify the join
     cannot start before both predecessor decisions are accepted. Interrupt
     provisioning to verify uncertain state and no automatic recreation.
     Check reported sandbox/approval policy on create and resume.
-15. Browser: exercise the operator workspace using the target browser or
+16. Browser: exercise the operator workspace using the target browser or
     local CDP: reconnect the observer, inspect approval details, issue a
     deliberate control command, submit a dynamic workflow, and inspect
     runtime evidence separately from manual review. A successful Vite build

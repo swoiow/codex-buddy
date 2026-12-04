@@ -14,6 +14,7 @@ from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
+from .network import origin_allowed
 from .provisioning import ThreadProvisioning, provision_teams
 from .rpc import supervise
 from .scheduler import prepare, schedule_service
@@ -288,10 +289,7 @@ def create_app(config=None):
 
     @app.websocket("/ws/v1/events")
     async def stream(ws):
-        origins = [
-            v.decode("latin1") for k, v in ws.scope.get("headers", []) if k.lower() == b"origin"
-        ]
-        if len(origins) != 1 or origins[0] not in cfg.origins:
+        if not origin_allowed(ws.scope.get("headers", []), cfg.origins):
             await ws.close(code=1008)
             return
         await ws.accept()

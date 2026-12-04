@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .jobs import ROLES
+from .network import default_origins, local_ports
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Config:
             with open(path, "rb") as f:
                 doc = tomllib.load(f)
         settings = doc.get("server", {})
+        api_port, web_port = local_ports()
 
         def setting(key, default):
             return os.getenv("BUDDY_" + key.upper(), settings.get(key, default))
@@ -46,11 +48,14 @@ class Config:
         def flag(key):
             return str(setting(key, "false")).lower() in ("true", "1")
 
-        return cls(
+        cfg = cls(
             str(setting("database", "data/buddy.sqlite3")),
             str(setting("hook_token", "")),
             str(setting("read_token", "")),
-            tuple(x.strip() for x in str(setting("origins", "http://127.0.0.1:5173")).split(",")),
+            tuple(
+                x.strip()
+                for x in str(setting("origins", ",".join(default_origins(web_port)))).split(",")
+            ),
             flag("capture_text"),
             flag("enable_write"),
             str(setting("operator_token", "")),
@@ -64,6 +69,9 @@ class Config:
             int(setting("request_timeout", 15)),
             str(setting("dynamic_workspace", "")),
         ).validated()
+        if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (api_port, web_port):
+            raise ValueError("App Server port conflicts with the Buddy API or frontend port")
+        return cfg
 
     @property
     def managed_threads(self):

@@ -5,18 +5,42 @@ type EventRow={seq:number;session_id:string;kind:string;at:string;turn_id?:strin
 const showJobs=ref(false)
 const token=ref(''), state=ref('Disconnected'), selected=ref(''), rows=ref<EventRow[]>([])
 let socket:WebSocket|undefined, retry:ReturnType<typeof setTimeout>|undefined, active=false, cursor=0
+let failures=0
+const maxRetries=5
 const sessions=computed(()=>[...new Set(rows.value.map(r=>r.session_id))])
 const visible=computed(()=>rows.value.filter(r=>!selected.value||r.session_id===selected.value).slice().reverse())
 function connect(){
-  if(!token.value)return
+  if(!token.value||socket)return
+  clearTimeout(retry)
+  failures=0
   active=true
-  if(socket)return
+  openSocket()
+}
+function openSocket(){
+  if(!active||!token.value||socket)return
   state.value='Connecting'
   const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/v1/events')
   socket=ws
-  ws.onopen=()=>{ws.send(JSON.stringify({token:token.value,after:cursor}));state.value='Authenticating'}
-  ws.onmessage=e=>{if(socket!==ws)return;state.value='Connected';const data=JSON.parse(e.data) as {events:EventRow[]};for(const r of data.events){if(r.seq>cursor){rows.value.push(r);cursor=r.seq}}if(rows.value.length>5000)rows.value.splice(0,rows.value.length-5000)}
-  ws.onclose=e=>{if(socket!==ws)return;socket=undefined;state.value='Disconnected';if(active&&e.code!==1008)retry=setTimeout(connect,1500)}
+  ws.onopen=()=>{if(socket!==ws)return;ws.send(JSON.stringify({token:token.value,after:cursor}));state.value='Authenticating'}
+  ws.onmessage=e=>{if(socket!==ws)return;state.value='Connected';failures=0;const data=JSON.parse(e.data) as {events:EventRow[]};for(const r of data.events){if(r.seq>cursor){rows.value.push(r);cursor=r.seq}}if(rows.value.length>5000)rows.value.splice(0,rows.value.length-5000)}
+  ws.onclose=e=>{
+    if(socket!==ws)return
+    socket=undefined
+    if(!active){state.value='Disconnected';return}
+    if(e.code===1008){
+      active=false
+      state.value='Authentication or policy rejected; check token and configuration'
+      return
+    }
+    if(failures>=maxRetries){
+      active=false
+      state.value='Connection unavailable; check backend health and allowed origin, then reconnect'
+      return
+    }
+    failures++
+    state.value='Reconnecting ('+failures+'/'+maxRetries+')'
+    retry=setTimeout(openSocket,Math.min(1000*2**(failures-1),10000))
+  }
 }
 function disconnect(){active=false;clearTimeout(retry);socket?.close();socket=undefined;state.value='Disconnected'}
 onUnmounted(disconnect)
