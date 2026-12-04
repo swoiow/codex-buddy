@@ -75,6 +75,7 @@ class Rpc:
         if (
             method not in APPROVAL_METHODS
             or not isinstance(params, dict)
+            or not self.thread
             or params.get("threadId") != self.thread
         ):
             await self.ws.send(
@@ -107,10 +108,8 @@ class Rpc:
         def finished(done):
             broker.abandon(item)
             self.approval_tasks.pop(key, None)
-            if not done.cancelled() and done.exception() is not None:
-                # Retrieve exceptions to avoid an unobserved task failure.
-                # The ledger marks this request disconnected or uncertain.
-                pass
+            if not done.cancelled():
+                done.exception()
 
         task.add_done_callback(finished)
 
@@ -138,6 +137,11 @@ class Rpc:
                     continue
                 thread = p.get("threadId")
                 if not isinstance(thread, str) or thread != self.thread:
+                    continue
+                if method == "serverRequest/resolved":
+                    key = p.get("requestId")
+                    if type(key) in (int, str) and key in self.approval_tasks:
+                        self.approval_tasks[key][0].cancel()
                     continue
                 turn = p.get("turn") or {}
                 if not isinstance(turn, dict):
@@ -169,6 +173,9 @@ class Rpc:
                     self.busy = True
                     self.active_turn = turn_id if isinstance(turn_id, str) else None
                 if method == "turn/completed" and isinstance(turn_id, str):
+                    for task, item in tuple(self.approval_tasks.values()):
+                        if item.turn_id == turn_id:
+                            task.cancel()
                     self.jobs.completed(thread, turn_id, turn.get("status") or "unknown")
                     if self.active_turn in (None, turn_id):
                         self.busy = False
@@ -242,7 +249,10 @@ async def run_connection(ctx, cfg, store, jobs, connections=None, approvals=None
                                     ],
                                 },
                             )
-                            jobs.bind(job["id"], result["turn"]["id"])
+                            turn_id = result["turn"]["id"]
+                            jobs.bind(job["id"], turn_id)
+                            if jobs.get(job["id"])["state"] == "running" and rpc.busy:
+                                rpc.active_turn = turn_id
                         except Exception:
                             jobs.uncertain(job["id"])
                             raise

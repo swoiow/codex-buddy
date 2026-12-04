@@ -22,6 +22,14 @@ def approval_response(method, params, decision):
     if method not in APPROVAL_METHODS or decision not in ("accept", "decline"):
         raise ValueError("Unsupported approval")
     if method != PERMISSION_APPROVAL:
+        if decision == "accept":
+            if method == FILE_APPROVAL and params.get("grantRoot") is not None:
+                raise ValueError("Session-wide file grants are not supported")
+            available = params.get("availableDecisions")
+            if available is not None and (
+                not isinstance(available, list) or "accept" not in available
+            ):
+                raise ValueError("Accept is not available for this request")
         return {"decision": decision}
     if decision == "decline":
         return {"permissions": {}, "scope": "turn"}
@@ -68,7 +76,7 @@ class ApprovalBroker:
             """)
             self.db.execute(
                 "UPDATE approval_requests SET state='disconnected', resolved=? "
-                "WHERE state='pending'",
+                "WHERE state IN ('pending','decided')",
                 (utcnow(),),
             )
             self.db.execute(
@@ -79,7 +87,9 @@ class ApprovalBroker:
     def register(self, method, params, thread_id):
         """Capture bounded exact parameters for review, or refuse the request."""
         if (
-            method not in APPROVAL_METHODS
+            not isinstance(thread_id, str)
+            or not thread_id
+            or method not in APPROVAL_METHODS
             or not isinstance(params, dict)
             or params.get("threadId") != thread_id
             or not isinstance(params.get("turnId"), str)
@@ -137,12 +147,14 @@ class ApprovalBroker:
         ):
             raise ValueError("Approval expired, changed or already decided")
         approval_response(item.method, json.loads(item.payload), decision)
+        self._record(item, "decided", decision)
         item.future.set_result(decision)
 
     def _record(self, item, state, decision=None):
         with self.db:
             self.db.execute(
-                "UPDATE approval_requests SET state=?,decision=?,resolved=? WHERE id=?",
+                "UPDATE approval_requests SET state=?,decision=COALESCE(?,decision),"
+                "resolved=? WHERE id=?",
                 (state, decision, utcnow(), item.id),
             )
 
@@ -156,6 +168,7 @@ class ApprovalBroker:
                 decision = await asyncio.wait_for(item.future, remaining)
             except TimeoutError:
                 decision = "decline"
+                self._record(item, "expired", decision)
             result = approval_response(item.method, json.loads(item.payload), decision)
             self._record(item, "sending", decision)
             sending = True

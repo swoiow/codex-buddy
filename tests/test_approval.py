@@ -27,6 +27,7 @@ def test_manual_approval_and_digest():
             with pytest.raises(ValueError):
                 broker.decide(item.id, "wrong", "accept")
             broker.decide(item.id, item.digest, "accept")
+            assert broker.history()[0]["state"] == "decided"
             with pytest.raises(ValueError):
                 broker.decide(item.id, item.digest, "accept")
             await task
