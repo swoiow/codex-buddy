@@ -1,4 +1,16 @@
-# Live acceptance procedures
+# Verification procedures
+
+## Browser behavior tests
+
+From web/, run `npm install`, `npm run build`,
+`npx playwright install chromium`, then `npm run test:browser`.
+The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
+They cover read-only gating, token failure, target selection, queue/review,
+ambiguous delivery, visual team dependencies, exact approval decisions,
+observer cursor replay and a phone viewport. These tests do not prove
+compatibility with a real Bee-ASGI or Codex runtime.
+
+## Live acceptance
 
 Use an authorized Bee-ASGI 0.5 wheel, Python 3.14 and the installed Codex CLI.
 Run the unit suite before enabling write mode. Record observed outcomes and installed versions in Plan-X rather than in this procedure.

@@ -74,6 +74,19 @@ jobs:
         run: |
           npm install --no-audit --no-fund
           npm run build
+      - name: Install Chromium for frontend behavior tests
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+      - name: Browser tests against controlled API and WS fixtures
+        working-directory: web
+        run: npm run test:browser
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-test-failures
+          path: web/test-results/
+          retention-days: 3
+          if-no-files-found: ignore
 
   wheel:
     runs-on: ubuntu-latest

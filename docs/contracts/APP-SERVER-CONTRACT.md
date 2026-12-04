@@ -24,6 +24,10 @@ Codex build must be verified using the procedure in [tests](../../tests/README.m
 All routes below require write mode and the operator bearer token.
 
 - GET `/api/v1/threads` lists connected owned threads and observed active turns.
+  The authenticated response also includes `configured_threads`,
+  `role_threads`, `default_thread`, `capture_text` and
+  `approvals_enabled` for capability-aware target selection. It does not
+  expose workspace paths, credentials or unowned threads.
 - POST `/api/v1/turns/control` takes `thread_id`, `turn_id`, `action`
   (`steer` or `interrupt`) and `text` for steering. The observed
   active turn must match. An acknowledgment is not terminal completion;

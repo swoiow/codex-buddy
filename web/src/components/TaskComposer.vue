@@ -33,8 +33,10 @@ watch([threadTargets, transport], () => {
     target.value = threadTargets.value.includes(operator.snapshot?.default_thread ?? '')
       ? operator.snapshot!.default_thread! : threadTargets.value[0] ?? ''
   }
-  if (transport.value === 'hook') { target.value = ''; hookTurn.value = '' }
 }, { immediate: true })
+watch(transport, value => {
+  if (value === 'hook') { target.value = ''; hookTurn.value = ''; predecessors.value = [] }
+}, { flush: 'sync' })
 watch(target, () => { predecessors.value = []; hookTurn.value = '' }, { flush: 'sync' })
 watch(hookTargets, events => {
   if (transport.value === 'hook' && !events.some(event => event.session_id === target.value && event.turn_id === hookTurn.value)) {
@@ -43,8 +45,7 @@ watch(hookTargets, events => {
 })
 function chooseHook(event: Event) {
   const value = (event.target as HTMLSelectElement).value
-  const index = Number(value)
-  const chosen = value === '' ? undefined : hookTargets.value[index]
+  const chosen = hookTargets.value.find(item => String(item.seq) === value)
   target.value = chosen?.session_id ?? ''
   // Set after target watcher; the watcher only clears dependencies for explicit target changes.
   hookTurn.value = chosen?.turn_id ?? ''
@@ -90,10 +91,10 @@ async function submit() {
         <template v-if="transport==='app-server'">
           <label class="field">Execution target<select v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ threadLabel(id, operator.snapshot) }}</option></select></label>
           <p v-if="!threadTargets.length" class="alert">No configured App Server thread for this role. Configure one on the backend.</p>
-          <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits for its predecessor.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
+          <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits until the session is eligible.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
         </template>
         <template v-else>
-          <label class="field">Observed CLI turn<select :value="chosenHook ? hookTargets.indexOf(chosenHook) : ''" @change="chooseHook" required><option value="">Select an observed active turn</option><option v-for="(event,index) in hookTargets" :key="event.seq" :value="index">{{ shortId(event.session_id) }} · {{ event.kind }} · {{ shortId(event.turn_id || '') }}</option></select></label>
+          <label class="field">Observed CLI turn<select :value="chosenHook ? String(chosenHook.seq) : ''" @change="chooseHook" required><option value="">Select an observed active turn</option><option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">{{ shortId(event.session_id) }} · {{ event.kind }} · {{ shortId(event.turn_id || '') }}</option></select></label>
           <p class="help">Requires an authenticated observer and an opted-in Stop hook. Only a matching future Stop can claim the task. An idle CLI cannot be awakened.</p>
         </template>
         <label class="field">Task instruction<textarea v-model="prompt" rows="6" maxlength="16000" required placeholder="Describe the objective and acceptance criteria…"></textarea><span class="help text-right">{{ prompt.length }} / 16000</span></label>

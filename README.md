@@ -29,7 +29,8 @@ npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:32010 and enter the observer token. To receive CLI
+Open http://127.0.0.1:32010. The task workspace reads backend capabilities;
+connect the observer in Settings using the observer token. To receive CLI
 events, merge [hooks.example.json](hooks.example.json) into your Codex
 hooks configuration, set the hook token in the Codex environment and use
 `/hooks` to review the commands.
@@ -55,7 +56,9 @@ codex app-server --listen ws://127.0.0.1:32008
 
 Configure its URL and an existing dedicated thread in the local TOML or
 environment. Explicitly enable write mode and set a separate operator token
-to access the operator workspace. See the contracts for ownership, approval
+to unlock the operator workspace. Tasks and teams use configured execution
+targets and a visual workflow editor; results and review evidence are separate.
+See the contracts for ownership, approval
 and deployment requirements before enabling controls.
 
 - [Static team example](examples/team-dag.json)

@@ -74,3 +74,18 @@ same job ledger and all-predecessor acceptance rule.
 Examples: [static DAG](../../examples/team-dag.json),
 [dynamic DAG](../../examples/dynamic-team.json),
 [sequential workflow](../../examples/team-workflow.json).
+
+
+## Browser workspace
+
+The task composer selects configured execution targets and observed CLI
+turns, generates job identities locally, and offers accepted predecessors
+and optional one-shot due times. The team builder emits the same workflow
+manifest as the API, with explicit predecessor steps and configured roles
+or opt-in read-only dynamic allocation. Its dependency editor permits
+earlier steps only, preventing cycles by construction. The task ledger
+groups bounded jobs by workflow and shows preparation separately from
+execution. Runtime output, review evidence and terminal job state are
+distinct. Future jobs can be inspected in Schedules; recurring cron
+configuration remains deployment-owned TOML. No arbitrary model/provider
+selection or workspace creation is implied by the UI.

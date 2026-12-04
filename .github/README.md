@@ -1,11 +1,13 @@
 # Verification workflows
 
-CI follows Bee-ASGI's source, strict unit, browser build, wheel and required
+CI follows Bee-ASGI's source, strict unit, browser verification, wheel and required
 gate pattern, but uses GitHub-hosted runners because Codex Buddy is public.
 Main/tag pushes, PRs and manual dispatch validate without private secrets.
 The public unit job deliberately excludes the real Bee smoke test, and does
 not claim full installed-package dependency verification. The wheel job only
-builds and validates distribution metadata. Ruff policy is the supplied
+builds and validates distribution metadata. The web job builds the frontend
+and exercises Chromium against controlled HTTP/WS fixtures; live runtime
+acceptance remains separate. Ruff policy is the supplied
 configuration with known-first-party changed to codex_buddy; py313 is the
 lint target, Python 3.14 is the runtime requirement.
 

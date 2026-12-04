@@ -57,3 +57,17 @@ The server sends bounded batches of committed events as
 committed sequence number. Reconnect using the last received sequence to
 replay subsequent rows. The cursor is not an execution acknowledgment.
 The browser keeps credentials in memory; it does not provide OIDC login.
+
+
+## Browser capability state
+
+The task-centered Vue workspace reads /health before protected requests.
+In read-only mode it offers observation and settings without operator
+submission controls. An operator credential is explicitly checked before
+loading protected snapshots. Authentication failure clears protected data;
+unavailable or stale snapshots cannot authorize new actions. Tokens and
+event buffers remain in memory; changing the observer token clears its
+cursor. Reconnect uses bounded retry and deduplicates committed sequences.
+A mutation is never automatically retried. Ambiguous delivery blocks new
+UI commands until the operator refreshes and explicitly acknowledges
+reconciliation; clearing the UI warning does not resolve a server job.

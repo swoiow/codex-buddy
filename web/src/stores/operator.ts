@@ -55,7 +55,7 @@ export const useOperatorStore = defineStore('operator', () => {
     await refresh()
   }
   async function refresh() {
-    if (!connection.writeEnabled || !credential || read || busy.value) return
+    if (!connection.writeEnabled || !credential || read || busy.value) return false
     const current = generation
     const controller = new AbortController()
     read = controller
@@ -64,14 +64,14 @@ export const useOperatorStore = defineStore('operator', () => {
     try {
       // Authenticate once before retrieving any additional protected snapshot.
       const threads = await get<ThreadSnapshot>('threads')
-      if (!valid() || !connection.writeEnabled) return
+      if (!valid() || !connection.writeEnabled) return false
       const [queue, facts, inbox, teams] = await Promise.all([
         get<{ jobs: Job[] }>('jobs'),
         get<{ providers: Provider[] }>('facts'),
         get<{ pending: ApprovalRequest[]; history: ApprovalRecord[] }>('approvals'),
         get<{ enabled: boolean; workflows: TeamWorkflow[] }>('teams/dynamic'),
       ])
-      if (!valid() || !connection.writeEnabled) return
+      if (!valid() || !connection.writeEnabled) return false
       snapshot.value = threads
       jobs.value = queue.jobs
       providers.value = facts.providers
@@ -82,14 +82,16 @@ export const useOperatorStore = defineStore('operator', () => {
       lastSync.value = Date.now()
       status.value = 'ready'
       error.value = ''
+      return true
     } catch (cause) {
-      if (!valid()) return
+      if (!valid()) return false
       if (cause instanceof ApiError && [401, 403].includes(cause.status)) lock(describeError(cause))
       else {
         status.value = 'stale'
         approvals.value = []
         error.value = describeError(cause)
       }
+      return false
     } finally {
       if (read === controller) read = undefined
     }
@@ -139,8 +141,10 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   async function reconcile() {
     const current = generation
-    await refresh()
-    if (current === generation && status.value === 'ready' &&
+    read?.abort()
+    read = undefined
+    const fresh = await refresh()
+    if (fresh && current === generation && status.value === 'ready' &&
       window.confirm('Have you inspected the ledger and runtime? This only clears the UI warning; it does not retry or resolve a server job.')) uncertain.value = ''
   }
   return { status, jobs, snapshot, providers, approvals, history, workflows, dynamicEnabled,

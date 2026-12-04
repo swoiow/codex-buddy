@@ -26,7 +26,7 @@ const canReview = computed(()=>['verifying','uncertain','queued'].includes(props
 const tabs = ['Result','Activity','Evidence','Details']
 const liveText = computed(()=>activity.value.slice().reverse().filter(row=>row.delta).map(row=>row.delta).join('').slice(-16000))
 function cancelRead(){reading?.abort();reading=undefined;clearTimeout(timer)}
-async function loadEvidence(){
+async function loadEvidence(attempt=0){
   cancelRead()
   evidence.value=null
   if (!terminal.value||!props.job.turn||props.job.transport!=='app-server') {outputStatus.value='Runtime output is not available for this task yet.';return}
@@ -41,14 +41,14 @@ async function loadEvidence(){
     if(reading!==controller||props.job.id!==job.id)return
     evidence.value=result
     outputStatus.value=result?.text?'':(result?.state==='queued'?'Projection pending.':'No captured assistant output.')
-    if(result?.state==='queued')timer=setTimeout(loadEvidence,1800)
+    if(result?.state==='queued'&&attempt<5)timer=setTimeout(()=>void loadEvidence(attempt+1),1800)
   }catch(cause){
     if(reading!==controller)return
     outputStatus.value=cause instanceof ApiError&&cause.status===404?'No persisted evidence for this turn yet.':describeError(cause)
   }finally{if(reading===controller)reading=undefined}
 }
 watch(()=>props.job.id,()=>{review.value='';steering.value='';tab.value='Result'})
-watch(()=>[props.job.id,props.job.turn,props.job.state,operator.status,operator.snapshot?.capture_text],()=>void loadEvidence(),{immediate:true})
+watch([()=>props.job.id,()=>props.job.turn,()=>props.job.state,()=>operator.status,()=>operator.snapshot?.capture_text],()=>void loadEvidence(),{immediate:true})
 onUnmounted(cancelRead)
 async function decide(decision:'accepted'|'failed'|'cancelled'){
   if(!canReview.value||!review.value.trim())return
@@ -74,7 +74,7 @@ async function control(action:'steer'|'interrupt'){
     <p v-if="job.state==='accepted'&&job.completion_policy==='runtime_completed'" class="alert mb-3">Runtime-only completion; no independent artifact validation.</p>
     <nav class="tabs mb-4" aria-label="Task detail" role="tablist"><button v-for="item in tabs" :key="item" class="tab" role="tab" :aria-selected="tab===item" @click="tab=item">{{item}}</button></nav>
     <div v-if="tab==='Result'" class="grid gap-3" role="tabpanel">
-      <div class="flex justify-between items-center gap-2"><h4 class="section-title">Assistant output</h4><button v-if="terminal && job.turn" class="btn text-xs" @click="loadEvidence">Refresh output</button></div>
+      <div class="flex justify-between items-center gap-2"><h4 class="section-title">Assistant output</h4><button v-if="terminal && job.turn" class="btn text-xs" @click="loadEvidence()">Refresh output</button></div>
       <div v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
       <div v-else-if="liveText" class="rounded-lg bg-canvas p-4"><p class="help mb-2">Recent streamed text · bounded, not final evidence</p><pre class="text-sm">{{liveText}}</pre></div>
       <div v-else class="empty">{{outputStatus||'Waiting for runtime output.'}}</div>
