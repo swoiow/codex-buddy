@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --color-ink: #17212d;
+  --color-muted: #5c6b7b;
+  --color-canvas: #f3f5f7;
+  --color-line: #dce2e8;
+  --color-accent: #136b66;
+}
+
+@layer base {
+  :root { color-scheme: light; }
+  body { @apply m-0 bg-canvas text-ink font-sans text-sm antialiased; }
+  button { @apply cursor-pointer; }
+  button:disabled { @apply cursor-not-allowed opacity-45; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
+  input:not([type=checkbox]), select, textarea {
+    @apply w-full min-w-0 rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink;
+  }
+  input[type=checkbox] { @apply size-4 accent-accent; }
+  textarea { @apply resize-y; }
+  pre { @apply whitespace-pre-wrap break-words font-mono text-xs; overflow-wrap:anywhere; }
+  code { overflow-wrap:anywhere; }
+}
+
+@layer components {
+  .panel { @apply min-w-0 rounded-xl border border-line bg-white p-4 sm:p-5; }
+  .btn { @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium hover:bg-canvas; }
+  .btn-primary { @apply border-accent bg-accent text-white hover:bg-accent/90; }
+  .btn-danger { @apply border-red-200 text-red-700 hover:bg-red-50; }
+  .field { @apply grid min-w-0 gap-1.5 text-sm font-medium; }
+  .help { @apply text-xs leading-relaxed text-muted; }
+  .title { @apply text-lg font-semibold tracking-tight; }
+  .section-title { @apply text-sm font-semibold; }
+  .tabs { @apply flex flex-wrap gap-1 border-b border-line; }
+  .tab { @apply px-3 py-2 text-sm text-muted border-b-2 border-transparent hover:text-ink; }
+  .tab[aria-selected=true] { @apply border-accent text-accent font-semibold; }
+  .alert { @apply rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900; }
+  .error { @apply rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800; }
+  .empty { @apply rounded-lg border border-dashed border-line p-6 text-center text-sm text-muted; }
+  .mono { @apply font-mono text-xs break-all; }
+}

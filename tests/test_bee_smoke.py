@@ -35,3 +35,38 @@ def test_read_only_http():
             await app.stop()
 
     asyncio.run(scenario())
+
+
+def test_operator_capability_projection():
+    async def scenario():
+        cfg = Config(
+            ":memory:",
+            "a" * 32,
+            "b" * 32,
+            ("http://127.0.0.1:32010",),
+            enable_write=True,
+            operator_token="c" * 32,
+        )
+        app = create_app(cfg)
+        await app.start()
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                assert (await client.get("/api/v1/threads")).status_code == 401
+                response = await client.get(
+                    "/api/v1/threads", headers={"Authorization": "Bearer " + "c" * 32}
+                )
+                assert response.status_code == 200
+                assert response.json() == {
+                    "threads": [],
+                    "configured_threads": [],
+                    "role_threads": {},
+                    "default_thread": None,
+                    "capture_text": False,
+                    "approvals_enabled": False,
+                }
+        finally:
+            await app.stop()
+
+    asyncio.run(scenario())

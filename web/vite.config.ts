@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import process from 'node:process'
 
 function port(name: string, fallback: number): number {
@@ -17,7 +18,7 @@ if (apiPort === webPort) throw new Error('BUDDY_API_PORT and BUDDY_WEB_PORT must
 
 const api = 'http://127.0.0.1:' + apiPort
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), tailwindcss()],
   server: {
     host: '127.0.0.1',
     port: webPort,

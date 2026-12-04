@@ -83,7 +83,14 @@ def create_app(config=None):
     @app.get("/api/v1/threads")
     async def threads(request):
         operator(request)
-        return {"threads": connections.list()}
+        return {
+            "threads": connections.list(),
+            "configured_threads": list(cfg.managed_threads),
+            "role_threads": dict(cfg.role_threads),
+            "default_thread": cfg.thread_id or None,
+            "capture_text": cfg.capture_text,
+            "approvals_enabled": cfg.enable_approvals,
+        }
 
     @app.post("/api/v1/turns/control")
     async def turn_control(request):
