@@ -1,0 +1,20 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useObserverStore } from '../stores/observer'
+import { formatTime, shortId } from '../domain/jobs'
+import StatusPill from './StatusPill.vue'
+const observer=useObserverStore()
+const session=ref('')
+const query=ref('')
+const rows=computed(()=>observer.events.filter(row=>(!session.value||row.session_id===session.value)&&(!query.value||row.kind.toLowerCase().includes(query.value.toLowerCase()))).slice(-200).reverse())
+</script>
+<template>
+  <section class="panel grid gap-4">
+    <div class="flex flex-wrap justify-between items-start gap-3"><div><h2 class="title">Observer</h2><p class="help">Committed event stream. Use Settings to connect the observer.</p></div><StatusPill :state="observer.status"/></div>
+    <div class="grid grid-cols-3 gap-3"><div class="rounded-lg bg-canvas p-3"><p class="help">Sessions</p><p class="text-xl font-semibold">{{observer.sessions.length}}</p></div><div class="rounded-lg bg-canvas p-3"><p class="help">Buffer</p><p class="text-xl font-semibold">{{observer.events.length}}</p></div><div class="rounded-lg bg-canvas p-3"><p class="help">Cursor</p><p class="text-xl font-semibold break-all">{{observer.cursor}}</p></div></div>
+    <div class="grid gap-3 sm:grid-cols-2"><label class="field">Session<select v-model="session"><option value="">All sessions</option><option v-for="id in observer.sessions" :key="id" :value="id">{{shortId(id)}}</option></select></label><label class="field">Event kind<input v-model="query" placeholder="Search event type"></label></div>
+    <p class="help">Showing up to 200 matching events from a 5,000-event local buffer.</p>
+    <div v-if="!rows.length" class="empty">No matching events.</div>
+    <article v-for="row in rows" :key="row.seq" class="rounded-lg border border-line p-3 grid gap-1"><div class="flex flex-wrap justify-between gap-2"><b class="break-all">{{row.kind}}</b><span class="help">#{{row.seq}} · {{formatTime(row.at)}}</span></div><p class="mono text-muted">{{row.session_id}} · {{row.turn_id||'session'}} · {{row.status||row.tool_name||row.agent_type||''}}</p><pre v-if="row.prompt||row.last_assistant_message||row.delta" class="bg-canvas rounded-lg p-2">{{row.prompt||row.last_assistant_message||row.delta}}</pre></article>
+  </section>
+</template>

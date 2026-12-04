@@ -1,0 +1,114 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useOperatorStore } from '../stores/operator'
+import { useObserverStore } from '../stores/observer'
+import { roleLabel, shortId, threadLabel, titleOf } from '../domain/jobs'
+import { roles, type Job, type NewJob, type Role } from '../types/operator'
+
+const emit = defineEmits<{ queued: [id: string] }>()
+const operator = useOperatorStore()
+const observer = useObserverStore()
+const transport = ref<Job['transport']>('app-server')
+const role = ref<Role>('operator')
+const target = ref('')
+const hookTurn = ref('')
+const prompt = ref('')
+const due = ref('')
+const predecessors = ref<string[]>([])
+const runtimeOnly = ref(false)
+const formError = ref('')
+const threadTargets = computed(() => {
+  const bound = operator.snapshot?.role_threads[role.value]
+  return bound ? [bound] : operator.snapshot?.configured_threads ?? []
+})
+const hookTargets = computed(() => observer.status === 'connected'
+  ? observer.hookTargets.filter(event => !operator.snapshot?.configured_threads.includes(event.session_id)
+    && !operator.workflows.some(workflow => workflow.threads.some(thread => thread.thread_id === event.session_id)))
+  : [])
+const chosenHook = computed(() => hookTargets.value.find(event => event.session_id === target.value && event.turn_id === hookTurn.value))
+const chosenThread = computed(() => operator.snapshot?.threads.find(thread => thread.thread_id === target.value))
+const candidates = computed(() => operator.jobs.filter(job => job.session === target.value && job.state === 'accepted'))
+watch([threadTargets, transport], () => {
+  if (transport.value === 'app-server' && !threadTargets.value.includes(target.value)) {
+    target.value = threadTargets.value.includes(operator.snapshot?.default_thread ?? '')
+      ? operator.snapshot!.default_thread! : threadTargets.value[0] ?? ''
+  }
+  if (transport.value === 'hook') { target.value = ''; hookTurn.value = '' }
+}, { immediate: true })
+watch(target, () => { predecessors.value = []; hookTurn.value = '' }, { flush: 'sync' })
+watch(hookTargets, events => {
+  if (transport.value === 'hook' && !events.some(event => event.session_id === target.value && event.turn_id === hookTurn.value)) {
+    hookTurn.value = ''
+  }
+})
+function chooseHook(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const index = Number(value)
+  const chosen = value === '' ? undefined : hookTargets.value[index]
+  target.value = chosen?.session_id ?? ''
+  // Set after target watcher; the watcher only clears dependencies for explicit target changes.
+  hookTurn.value = chosen?.turn_id ?? ''
+}
+const valid = computed(() => operator.canMutate && prompt.value.trim().length > 0 &&
+  prompt.value.trim().length <= 16000 && (transport.value === 'app-server'
+    ? threadTargets.value.includes(target.value) : Boolean(chosenHook.value)))
+async function submit() {
+  if (!valid.value) return
+  formError.value = ''
+  let iso: string | undefined
+  if (due.value) {
+    const time = new Date(due.value)
+    if (!Number.isFinite(time.getTime())) { formError.value = 'Choose a valid local date and time.'; return }
+    iso = time.toISOString()
+  }
+  const id = crypto.randomUUID()
+  const body: NewJob = {
+    id, session: target.value, transport: transport.value, role: role.value, prompt: prompt.value.trim(),
+    ...(iso ? { due: iso } : {}),
+    ...(predecessors.value.length ? { depends_on: predecessors.value.filter(id => candidates.value.some(job => job.id === id)) } : {}),
+    ...(transport.value === 'hook' ? { after_turn: chosenHook.value!.turn_id } : {}),
+    ...(transport.value === 'app-server' && role.value === 'operator' && runtimeOnly.value
+      ? { completion_policy: 'runtime_completed' as const } : {}),
+  }
+  const result = await operator.mutate<Job>('jobs', body, 'Task queued. Execution is tracked by the ledger.', 'Task ' + id)
+  if (result) {
+    prompt.value = ''; due.value = ''; predecessors.value = []; runtimeOnly.value = false
+    emit('queued', result.id)
+  }
+}
+</script>
+<template>
+  <section class="panel">
+    <div class="mb-4"><h2 class="title">New task</h2><p class="help mt-1">Describe the work. Choose an owned execution target; Buddy queues it with a durable identity.</p></div>
+    <form class="grid gap-4" @submit.prevent="submit">
+      <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
+        <div class="flex gap-1 rounded-lg bg-canvas p-1" role="group" aria-label="Execution mode">
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'" @click="transport='app-server'">App Server</button>
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='hook'?'bg-white shadow-sm':''" :aria-pressed="transport==='hook'" @click="transport='hook'">CLI continuation</button>
+        </div>
+        <label class="field">Role<select v-model="role"><option v-for="r in roles" :key="r" :value="r">{{ roleLabel[r] }}</option></select></label>
+        <template v-if="transport==='app-server'">
+          <label class="field">Execution target<select v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ threadLabel(id, operator.snapshot) }}</option></select></label>
+          <p v-if="!threadTargets.length" class="alert">No configured App Server thread for this role. Configure one on the backend.</p>
+          <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits for its predecessor.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
+        </template>
+        <template v-else>
+          <label class="field">Observed CLI turn<select :value="chosenHook ? hookTargets.indexOf(chosenHook) : ''" @change="chooseHook" required><option value="">Select an observed active turn</option><option v-for="(event,index) in hookTargets" :key="event.seq" :value="index">{{ shortId(event.session_id) }} · {{ event.kind }} · {{ shortId(event.turn_id || '') }}</option></select></label>
+          <p class="help">Requires an authenticated observer and an opted-in Stop hook. Only a matching future Stop can claim the task. An idle CLI cannot be awakened.</p>
+        </template>
+        <label class="field">Task instruction<textarea v-model="prompt" rows="6" maxlength="16000" required placeholder="Describe the objective and acceptance criteria…"></textarea><span class="help text-right">{{ prompt.length }} / 16000</span></label>
+        <details class="rounded-lg border border-line p-3"><summary class="cursor-pointer font-medium">Scheduling & dependencies</summary>
+          <div class="mt-3 grid gap-3">
+            <label class="field">Not before (local time)<input v-model="due" type="datetime-local"><span class="help">Empty means eligible immediately. The ledger stores UTC.</span></label>
+            <div v-if="candidates.length"><p class="section-title mb-2">Accepted predecessors</p>
+              <label v-for="job in candidates.slice(0,20)" :key="job.id" class="mb-2 flex items-start gap-2 text-xs"><input v-model="predecessors" type="checkbox" :value="job.id"><span class="min-w-0 break-words">{{ titleOf(job) }}</span></label>
+            </div>
+            <label v-if="role==='operator'&&transport==='app-server'" class="flex items-start gap-2 text-sm"><input v-model="runtimeOnly" type="checkbox"><span>Allow runtime-only completion<span class="help block">No independent artifact or business acceptance; disabled by default.</span></span></label>
+          </div>
+        </details>
+        <p v-if="formError" role="alert" class="error">{{ formError }}</p>
+        <button class="btn btn-primary w-full" type="submit" :disabled="!valid">{{ operator.busy ? 'Submitting…' : 'Queue task' }}</button>
+      </fieldset>
+    </form>
+  </section>
+</template>

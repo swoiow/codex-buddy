@@ -1,57 +1,104 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
-import Jobs from './Jobs.vue'
-type EventRow={seq:number;session_id:string;kind:string;at:string;turn_id?:string;agent_id?:string;agent_type?:string;tool_name?:string;status?:string;item_type?:string;prompt?:string;last_assistant_message?:string;delta?:string}
-const showJobs=ref(false)
-const token=ref(''), state=ref('Disconnected'), selected=ref(''), rows=ref<EventRow[]>([])
-let socket:WebSocket|undefined, retry:ReturnType<typeof setTimeout>|undefined, active=false, cursor=0
-let failures=0
-const maxRetries=5
-const sessions=computed(()=>[...new Set(rows.value.map(r=>r.session_id))])
-const visible=computed(()=>rows.value.filter(r=>!selected.value||r.session_id===selected.value).slice().reverse())
-function connect(){
-  if(!token.value||socket)return
-  clearTimeout(retry)
-  failures=0
-  active=true
-  openSocket()
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useConnectionStore } from './stores/connection'
+import { useOperatorStore } from './stores/operator'
+import { useObserverStore } from './stores/observer'
+import { formatTime, titleOf } from './domain/jobs'
+import StatusPill from './components/StatusPill.vue'
+import TaskComposer from './components/TaskComposer.vue'
+import TaskWorkspace from './components/TaskWorkspace.vue'
+import TeamBuilder from './components/TeamBuilder.vue'
+import ApprovalInbox from './components/ApprovalInbox.vue'
+import ObserverView from './components/ObserverView.vue'
+import SettingsView from './components/SettingsView.vue'
+
+const connection=useConnectionStore()
+const operator=useOperatorStore()
+const observer=useObserverStore()
+const pages=['Tasks','Teams','Schedules','Approvals','Observer','Settings'] as const
+type Page=typeof pages[number]
+const page=ref<Page>('Tasks')
+const selected=ref('')
+const operatorToken=ref('')
+let healthTimer:ReturnType<typeof setInterval>|undefined
+let dataTimer:ReturnType<typeof setInterval>|undefined
+const protectedPage=computed(()=>!['Observer','Settings'].includes(page.value))
+const authenticated=computed(()=>operator.status==='ready'||operator.status==='stale')
+const scheduled=computed(()=>operator.jobs.filter(job=>job.state==='queued'&&new Date(job.due).getTime()>Date.now()).sort((a,b)=>a.due.localeCompare(b.due)))
+const pageHelp:Record<Page,string>={
+  Tasks:'Create authorized work, inspect progress, and review results.',
+  Teams:'Compose independent roles and acceptance-gated dependencies.',
+  Schedules:'Inspect queued future executions and configure recurring work.',
+  Approvals:'Review runtime requests that need an explicit decision.',
+  Observer:'Inspect the execution stream and diagnose transport activity.',
+  Settings:'Manage local connections and deployment capabilities.',
 }
-function openSocket(){
-  if(!active||!token.value||socket)return
-  state.value='Connecting'
-  const ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/v1/events')
-  socket=ws
-  ws.onopen=()=>{if(socket!==ws)return;ws.send(JSON.stringify({token:token.value,after:cursor}));state.value='Authenticating'}
-  ws.onmessage=e=>{if(socket!==ws)return;state.value='Connected';failures=0;const data=JSON.parse(e.data) as {events:EventRow[]};for(const r of data.events){if(r.seq>cursor){rows.value.push(r);cursor=r.seq}}if(rows.value.length>5000)rows.value.splice(0,rows.value.length-5000)}
-  ws.onclose=e=>{
-    if(socket!==ws)return
-    socket=undefined
-    if(!active){state.value='Disconnected';return}
-    if(e.code===1008){
-      active=false
-      state.value='Authentication or policy rejected; check token and configuration'
-      return
-    }
-    if(failures>=maxRetries){
-      active=false
-      state.value='Connection unavailable; check backend health and allowed origin, then reconnect'
-      return
-    }
-    failures++
-    state.value='Reconnecting ('+failures+'/'+maxRetries+')'
-    retry=setTimeout(openSocket,Math.min(1000*2**(failures-1),10000))
-  }
+function navigate(next:Page){page.value=next}
+function select(id:string){selected.value=id;page.value='Tasks'}
+async function unlock(){
+  const token=operatorToken.value
+  operatorToken.value=''
+  await operator.unlock(token)
 }
-function disconnect(){active=false;clearTimeout(retry);socket?.close();socket=undefined;state.value='Disconnected'}
-onUnmounted(disconnect)
+watch(()=>[connection.status,connection.health?.mode],()=>{
+  if(connection.status==='online'&&connection.health?.mode==='read-only'&&operator.hasSession)operator.lock('Backend switched to read-only.')
+  if(connection.writeEnabled&&operator.hasSession)void operator.refresh()
+})
+watch(()=>operator.hasSession,has=>{if(!has)selected.value=''})
+onMounted(()=>{
+  void connection.refresh()
+  healthTimer=setInterval(()=>void connection.refresh(),4000)
+  dataTimer=setInterval(()=>{if(connection.writeEnabled&&operator.hasSession)void operator.refresh()},2500)
+})
+onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.stop();operator.lock();observer.clear()})
 </script>
 <template>
-<main><header><div><h1>Codex Buddy</h1><small>Execution observer · {{state}}</small></div><button @click="showJobs=!showJobs">{{showJobs?'Hide operator':'Operator'}}</button></header>
-<section class="toolbar"><input v-model="token" type="password" placeholder="Observer token" autocomplete="off"><button @click="connect">Connect</button><button @click="disconnect">Disconnect</button><select v-model="selected"><option value="">All sessions</option><option v-for="s in sessions" :key="s">{{s}}</option></select></section>
-<section class="summary"><div><small>Sessions</small><strong>{{sessions.length}}</strong></div><div><small>Buffered events</small><strong>{{rows.length}}</strong></div><div><small>Cursor</small><strong>{{rows.at(-1)?.seq||0}}</strong></div></section>
-<h2>Timeline</h2><p v-if="!visible.length">Connect to a running observer and start Codex.</p>
-<article v-for="r in visible" :key="r.seq"><small>#{{r.seq}} · {{r.at}}</small><b>{{r.kind}}</b><small>{{r.session_id}} · {{r.turn_id||'session'}} · {{r.agent_type||r.item_type||''}} {{r.tool_name||''}} {{r.status||''}}</small><pre v-if="r.prompt||r.last_assistant_message||r.delta">{{r.prompt||r.last_assistant_message||r.delta}}</pre></article><Jobs v-if="showJobs"/></main>
+  <div class="min-h-screen">
+    <header class="border-b border-line bg-white">
+      <div class="mx-auto max-w-[1600px] px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex gap-3 items-center"><div class="grid size-10 place-items-center rounded-xl bg-accent font-semibold text-white tracking-tight">CB</div><div><p class="text-[10px] uppercase tracking-[.18em] font-semibold text-muted">Local control plane</p><h1 class="text-lg font-semibold tracking-tight leading-tight">Codex Buddy</h1></div></div>
+        <div class="flex flex-wrap items-center gap-2">
+          <StatusPill :state="connection.status" :label="'Backend · '+connection.status"/>
+          <StatusPill :state="connection.writeEnabled?'ready':'idle'" :label="connection.status==='online'?(connection.health?.mode||'Unknown'):'Mode unknown'"/>
+          <StatusPill :state="observer.status" :label="'Stream · '+observer.status"/>
+          <button class="btn text-xs" @click="navigate('Settings')">Connections</button>
+        </div>
+      </div>
+    </header>
+    <div class="mx-auto max-w-[1600px] grid lg:grid-cols-[184px_minmax(0,1fr)] min-h-[calc(100vh-65px)]">
+      <aside class="border-b lg:border-b-0 lg:border-r border-line bg-white px-3 py-3 lg:py-6 min-w-0">
+        <p class="hidden lg:block px-3 pb-3 text-[10px] uppercase tracking-widest font-semibold text-muted">Workspace</p>
+        <nav class="flex gap-1 overflow-x-auto lg:grid lg:overflow-visible" aria-label="Workspace navigation">
+          <button v-for="item in pages" :key="item" class="shrink-0 flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left font-medium text-sm" :class="page===item?'bg-emerald-50 text-accent':'text-muted hover:bg-canvas'" :aria-current="page===item?'page':undefined" @click="navigate(item)">
+            {{item}}<span v-if="item==='Approvals'&&operator.approvals.length" class="rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">{{operator.approvals.length}}</span>
+          </button>
+        </nav>
+        <div class="hidden lg:block mt-8 px-3"><p class="help">Operator</p><StatusPill class="mt-2" :state="operator.status"/><p v-if="operator.lastSync" class="help mt-3">Last sync<br>{{new Date(operator.lastSync).toLocaleTimeString()}}</p><button v-if="operator.hasSession" class="btn mt-3 w-full" @click="operator.lock()">Lock</button></div>
+      </aside>
+      <main class="min-w-0 p-4 sm:p-6 lg:p-7">
+        <div class="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-2xl font-semibold tracking-tight">{{page}}</h2><p class="text-sm text-muted mt-1">{{pageHelp[page]}}</p></div><span v-if="operator.snapshot" class="help">{{operator.snapshot.threads.length}} connected / {{operator.snapshot.configured_threads.length}} configured</span></div>
+        <p v-if="connection.status==='offline'" class="alert mb-4" role="status">Backend is unavailable. Operator commands are disabled. Check the local service and proxy.</p>
+        <p v-if="operator.error" class="error mb-4" role="alert">{{operator.error}}</p>
+        <p v-if="operator.notice" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 mb-4 text-emerald-900" role="status">{{operator.notice}}</p>
+        <div v-if="operator.uncertain" class="alert mb-4 grid gap-2" role="alert">{{operator.uncertain}}<button class="btn justify-self-start" :disabled="!connection.writeEnabled||operator.busy" @click="operator.reconcile()">Reconcile after inspection</button></div>
+        <div v-if="protectedPage && (!connection.writeEnabled || !authenticated)" class="panel max-w-xl grid gap-4">
+          <template v-if="connection.status==='online'&&!connection.writeEnabled"><h3 class="title">Read-only mode</h3><p class="text-muted">Observation is available. Enable write mode on the backend and restart it before authorizing tasks, teams or approvals.</p><div class="flex flex-wrap gap-2"><button class="btn btn-primary" @click="navigate('Settings')">Connect observer</button><button class="btn" @click="navigate('Observer')">Open observer</button></div></template>
+          <template v-else-if="connection.status!=='online'"><h3 class="title">Waiting for backend</h3><p class="text-muted">No protected requests are sent until the backend reports write-enabled mode.</p><button class="btn justify-self-start" @click="connection.refresh()">Check connection</button></template>
+          <template v-else><h3 class="title">Unlock operator</h3><p class="text-muted">Use the independent operator credential. The observer credential cannot authorize execution.</p><form class="grid gap-3" @submit.prevent="unlock"><label class="field">Operator token<input v-model="operatorToken" type="password" required autocomplete="off" placeholder="BUDDY_OPERATOR_TOKEN" :disabled="operator.status==='checking'"></label><button class="btn btn-primary" :disabled="!operatorToken.trim()||operator.status==='checking'">{{operator.status==='checking'?'Checking…':'Unlock operator'}}</button></form></template>
+        </div>
+        <template v-else>
+          <p v-if="protectedPage&&operator.status==='stale'" class="alert mb-4">Showing the last snapshot. Reconnect before issuing commands.</p>
+          <div v-if="page==='Tasks'" class="grid gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
+            <aside class="self-start grid gap-3 xl:sticky xl:top-4"><TaskComposer @queued="select"/><button class="btn" :disabled="!operator.canMutate" @click="navigate('Teams')">Build a multi-agent team</button></aside>
+            <TaskWorkspace :selected="selected" @select="select"/>
+          </div>
+          <TeamBuilder v-else-if="page==='Teams'" @queued="select"/>
+          <section v-else-if="page==='Schedules'" class="panel grid gap-4"><div><h3 class="title">Scheduled tasks</h3><p class="help mt-1">One-shot future jobs from the durable queue. Recurring cron rules are deployment-owned TOML configuration; they are not editable here.</p></div><div v-if="!scheduled.length" class="empty">No future jobs in this snapshot.</div><article v-for="job in scheduled" :key="job.id" class="flex flex-wrap items-center justify-between gap-3 border border-line rounded-lg p-3"><div class="min-w-0"><p class="font-semibold break-words">{{titleOf(job)}}</p><p class="help">{{formatTime(job.due)}}</p></div><button class="btn" @click="select(job.workflow||job.id)">View task</button></article><button class="btn btn-primary justify-self-start" @click="navigate('Tasks')">Create a scheduled task</button></section>
+          <ApprovalInbox v-else-if="page==='Approvals'"/>
+          <ObserverView v-else-if="page==='Observer'"/>
+          <SettingsView v-else/>
+        </template>
+      </main>
+    </div>
+  </div>
 </template>
-<style>
-:root{font-family:system-ui,sans-serif;color:#17212d;background:#f5f7fa}body{margin:0}main{max-width:1000px;margin:auto;padding:24px}header,.toolbar,.summary{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{margin:0;font-size:26px}h2{font-size:18px}header span{font-size:12px;font-weight:700;color:#176b65}.toolbar{margin:22px 0}input,select,button{padding:10px;border:1px solid #ccd4df;background:white;border-radius:6px;font:inherit;max-width:100%}button{cursor:pointer}.summary>div,article{background:white;border:1px solid #dce2eb;border-radius:8px;padding:14px}.summary>div{flex:1;min-width:100px}.summary strong{display:block;font-size:24px}article{margin:8px 0;display:grid;gap:5px;overflow-wrap:anywhere}small{color:#526273}pre{white-space:pre-wrap;margin:0;font:inherit}@media(max-width:600px){main{padding:12px}}
-</style>
