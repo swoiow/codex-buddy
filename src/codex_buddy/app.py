@@ -11,6 +11,7 @@ from cells import json
 from .approval import ApprovalBroker
 from .config import Config
 from .events import validate_hook
+from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
 from .rpc import supervise
@@ -35,16 +36,18 @@ def create_app(config=None):
     store = None
     jobs = None
     approvals = None
+    evidence = None
     connections = ThreadConnections()
 
     @app.resource("events")
     @asynccontextmanager
     async def events_resource(resources):
-        nonlocal store, jobs, approvals
+        nonlocal store, jobs, approvals, evidence
         store = Store(cfg.database)
         try:
             jobs = Jobs(store)
             approvals = ApprovalBroker(store, cfg.approval_timeout)
+            evidence = TurnEvidence(store)
             yield store
         finally:
             store.close()
@@ -95,6 +98,20 @@ def create_app(config=None):
         except (RuntimeError, OSError, TimeoutError):
             raise HTTPError(502, "Control outcome not confirmed; refresh before retry") from None
         return {"status": "acknowledged"}
+
+    @app.post("/api/v1/turns/evidence")
+    async def turn_evidence(request):
+        operator(request)
+        data = await request.json()
+        if not isinstance(data, dict):
+            raise HTTPError(400, "Invalid evidence lookup")
+        thread_id, turn_id = data.get("thread_id"), data.get("turn_id")
+        if thread_id not in cfg.managed_threads or not isinstance(turn_id, str):
+            raise HTTPError(400, "Invalid evidence target")
+        result = evidence.get(thread_id, turn_id, capture_text=cfg.capture_text)
+        if result is None:
+            raise HTTPError(404, "No observed terminal turn")
+        return result
 
     @app.get("/api/v1/approvals")
     async def approval_list(request):
@@ -222,6 +239,7 @@ def create_app(config=None):
                 jobs,
                 connections,
                 approvals if cfg.enable_approvals else None,
+                evidence,
             )
 
     for index, thread in enumerate(cfg.managed_threads):

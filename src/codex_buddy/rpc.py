@@ -8,6 +8,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .approval import APPROVAL_METHODS, approval_response
+from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
 from .protocol import require_request
 from .store import encode
@@ -36,6 +37,7 @@ class Rpc:
         write_enabled=False,
         approval_broker=None,
         request_timeout=15,
+        evidence=None,
     ):
         """Initialize the transport state and request correlation ledger."""
         self.ws, self.store, self.jobs = ws, store, jobs
@@ -49,10 +51,14 @@ class Rpc:
         self.approval_broker = approval_broker
         self.request_timeout = request_timeout
         self.approval_tasks = {}
+        self.evidence = evidence
+        self.evidence_queue = asyncio.Queue(maxsize=32)
 
     async def request(self, method, params):
         """Send an allowed request and await its correlated response."""
         require_request(method, write_enabled=self.write_enabled)
+        if method == "thread/items/list" and params.get("threadId") != self.thread:
+            raise ValueError("History request must target the owned thread")
         self.next_id += 1
         key = self.next_id
         future = asyncio.get_running_loop().create_future()
@@ -176,7 +182,17 @@ class Rpc:
                     for task, item in tuple(self.approval_tasks.values()):
                         if item.turn_id == turn_id:
                             task.cancel()
-                    self.jobs.completed(thread, turn_id, turn.get("status") or "unknown")
+                    status = turn.get("status")
+                    if not isinstance(status, str):
+                        status = "unknown"
+                    self.jobs.completed(thread, turn_id, status)
+                    if self.evidence and self.evidence.register(
+                        thread, turn_id, status, self.capture_text
+                    ):
+                        if self.evidence_queue.full():
+                            self.evidence.unavailable(thread, turn_id)
+                        else:
+                            self.evidence_queue.put_nowait(turn_id)
                     if self.active_turn in (None, turn_id):
                         self.busy = False
                         self.active_turn = None
@@ -193,7 +209,9 @@ class Rpc:
                     future.set_exception(ConnectionError("App Server disconnected"))
 
 
-async def run_connection(ctx, cfg, store, jobs, connections=None, approvals=None):
+async def run_connection(
+    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None
+):
     """Initialize and operate a dedicated App Server connection."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
         rpc = Rpc(
@@ -204,9 +222,15 @@ async def run_connection(ctx, cfg, store, jobs, connections=None, approvals=None
             write_enabled=cfg.enable_write,
             approval_broker=approvals,
             request_timeout=cfg.request_timeout,
+            evidence=evidence,
         )
         rpc.thread = cfg.thread_id
         reader = asyncio.create_task(rpc.read())
+        projector = None
+        if evidence is not None and cfg.capture_text:
+            projector = asyncio.create_task(
+                project_completed_turns(rpc, evidence, rpc.evidence_queue)
+            )
         try:
             await rpc.request(
                 "initialize",
@@ -261,16 +285,23 @@ async def run_connection(ctx, cfg, store, jobs, connections=None, approvals=None
             if connections is not None:
                 connections.detach(cfg.thread_id, rpc)
             reader.cancel()
+            if projector is not None:
+                projector.cancel()
+                await asyncio.gather(projector, return_exceptions=True)
             await asyncio.gather(reader, return_exceptions=True)
+            if evidence is not None:
+                evidence.disconnect(cfg.thread_id)
             jobs.recover("app-server", cfg.thread_id)
 
 
-async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=None):
+async def supervise(
+    ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None
+):
     """Reconnect the App Server adapter until application shutdown."""
     status.started(None)
     while not ctx.stopping:
         try:
-            await run_connection(ctx, cfg, store, jobs, connections, approvals)
+            await run_connection(ctx, cfg, store, jobs, connections, approvals, evidence)
         except (
             WebSocketException,
             OSError,
