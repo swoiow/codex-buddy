@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "codex-buddy"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["bee-asgi[rt-dev]>=0.5,<0.6", "cells-json>=0.3.2,<0.4"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+buddy-hook = "codex_buddy.hook:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/codex_buddy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

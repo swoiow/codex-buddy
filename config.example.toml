@@ -1,0 +1,5 @@
+[server]
+database = "data/buddy.sqlite3"
+origins = "http://127.0.0.1:5173"
+capture_text = false
+# Set BUDDY_HOOK_TOKEN and BUDDY_READ_TOKEN in the environment.
