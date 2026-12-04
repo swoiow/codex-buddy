@@ -1,0 +1,37 @@
+name: Ruff maintenance
+
+# Explicit maintenance only. No automatic code writes on normal CI.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['ruff-main']
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: python -m pip install ruff
+      - name: Generate formatting and safe lint fixes for review
+        run: |
+          ruff check --fix --config ruff.toml src tests || true
+          ruff format --config ruff.toml src tests
+          mkdir -p reports
+          git diff -- src tests > reports/ruff.patch
+          ruff check --config ruff.toml src tests
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ruff-patch
+          path: reports/ruff.patch
+          retention-days: 3
+          if-no-files-found: warn

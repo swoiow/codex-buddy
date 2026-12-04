@@ -1,0 +1,26 @@
+# Verification workflows
+
+CI follows Bee-ASGI's source, strict unit, browser build, wheel and required
+gate pattern, but uses GitHub-hosted runners because Codex Buddy is public.
+Main/tag pushes, PRs and manual dispatch validate without private secrets.
+The public unit job deliberately excludes the real Bee smoke test, and does
+not claim full installed-package dependency verification. The wheel job only
+builds and validates distribution metadata. Ruff policy is the supplied
+configuration with known-first-party changed to codex_buddy; py313 is the
+lint target, Python 3.14 is the runtime requirement.
+
+Ruff maintenance runs manually or on the ruff-main tag and uploads a patch;
+it never rewrites main automatically. Existing source may fail the full Ruff
+rules; repair it using the reported diagnostics, not blanket ignores.
+
+Bee integration is a separate main-only manual workflow. Configure the
+protected GitHub environment bee-integration with a read-only, authorized
+package index secret BEE_PIP_INDEX_URL that serves the real Bee-ASGI wheel
+and required dependencies. Restrict environment deployment to main and use
+required reviewers where supported. Never publish private source, credentials,
+or integration artifacts to the public repository. Do not use a private
+self-hosted runner for untrusted public pull requests.
+
+Public CI passing is not equivalent to a stable v0.5.0 release. The real
+Bee integration and live Codex/MCP smoke gates in docs/SMOKE.md remain
+separate acceptance requirements.

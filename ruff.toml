@@ -1,0 +1,47 @@
+# 全局基础配置
+line-length = 100
+target-version = "py313"
+extend-exclude = [
+#    "**/*.md"
+]
+
+[lint]
+ignore = ["D415"]
+# 启用基础检查、导入排序以及 Google 风格的文档字符串检查
+select = [
+    "E", # pycodestyle errors
+    "W", # pycodestyle warnings
+    "F", # Pyflakes
+    "I", # isort (导入排序)
+    "D", # pydocstyle (文档字符串检查)
+    "PLC0415", # 禁止函数内导入
+]
+
+[lint.pydocstyle]
+# Set the docstring convention to Google style
+convention = "google"
+
+[lint.isort]
+known-first-party = ["codex_buddy"]
+section-order = ["future", "standard-library", "third-party", "first-party", "local-folder"]
+lines-after-imports = 2
+order-by-type = true
+case-sensitive = true
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+docstring-code-format = true
+docstring-code-line-length = 88
+
+[lint.per-file-ignores]
+"**/*.md" = ["ALL"]
+"**/__init__.py" = ["F401", "E402", "D"]
+"**/models/**" = ["F401"]
+"**/conftest.py" = ["F401"]
+"tests/**/*.py" = ["S101", "PLR2004", "E402", "D"]
+"scripts/**/*.py" = ["T20", "D"]
+"examples/**/*.py" = ["T20", "D"]
+"**/*.py" = ["N806", "E741", "B007", "SIM108"]

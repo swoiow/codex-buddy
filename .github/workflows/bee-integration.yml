@@ -1,0 +1,33 @@
+name: Authorized Bee integration
+
+# No public PR code runs on a private runner or with private credentials.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: bee-integration
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Install authorized Bee wheel from configured package index
+        env:
+          PIP_INDEX_URL: ${{ secrets.BEE_PIP_INDEX_URL }}
+        run: |
+          test -n "$PIP_INDEX_URL" || { echo 'Configure BEE_PIP_INDEX_URL in the protected environment'; exit 1; }
+          python -m pip install -e '.[test]'
+          python -m pip check
+      - name: Require actual framework and run full strict suite
+        run: |
+          python -c 'import beeapi, httpx; print("Real framework imports OK")'
+          python -m pytest -q -W error tests

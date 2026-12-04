@@ -5,18 +5,21 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 from cells import json
 from .store import encode
+from .protocol import require_request
 from .jobs import render_prompt, utcnow
 
 class Rpc:
-    def __init__(self, ws, store, jobs, capture_text):
+    def __init__(self, ws, store, jobs, capture_text, *, write_enabled=False):
         self.ws, self.store, self.jobs = ws, store, jobs
         self.capture_text = capture_text
+        self.write_enabled = write_enabled
         self.pending = {}
         self.next_id = 0
         self.busy = True
         self.thread = None
 
     async def request(self, method, params):
+        require_request(method, write_enabled=self.write_enabled)
         self.next_id += 1
         key = self.next_id
         future = asyncio.get_running_loop().create_future()
@@ -82,7 +85,7 @@ class Rpc:
 
 async def run_connection(ctx, cfg, store, jobs):
     async with connect(cfg.app_server_url,open_timeout=5,max_size=4*1024*1024) as ws:
-        rpc=Rpc(ws,store,jobs,cfg.capture_text)
+        rpc=Rpc(ws,store,jobs,cfg.capture_text,write_enabled=cfg.enable_write)
         rpc.thread=cfg.thread_id
         reader=asyncio.create_task(rpc.read())
         try:
