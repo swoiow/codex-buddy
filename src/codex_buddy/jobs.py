@@ -11,16 +11,14 @@ from .store import encode
 
 ROLES = {
     "architect": (
-        "Define contracts, boundaries, dependencies and acceptance criteria; "
-        "do not implement."
+        "Define contracts, boundaries, dependencies and acceptance criteria; do not implement."
     ),
     "analyst": (
         "Evaluate evidence, alternatives, information value and uncertainty; "
         "distinguish facts from inference."
     ),
     "backend": (
-        "Implement the accepted backend contract; "
-        "report reproducible tests and limitations."
+        "Implement the accepted backend contract; report reproducible tests and limitations."
     ),
     "frontend": (
         "Implement the accepted interaction and API contract; "
