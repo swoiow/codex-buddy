@@ -33,25 +33,6 @@ jobs:
         if: always()
         run: ruff format --check --config ruff.toml src tests
 
-      - name: Generate safe Ruff repair patch (read-only)
-        if: failure()
-        run: |
-          ruff check --fix --config ruff.toml src tests || true
-          ruff format --config ruff.toml src tests
-          mkdir -p reports
-          git diff --no-color -- src tests > reports/ruff.patch
-          echo BUDDY_RUFF_PATCH_BEGIN
-          cat reports/ruff.patch
-          echo BUDDY_RUFF_PATCH_END
-          ruff check --config ruff.toml src tests
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: ruff-repair
-          path: reports/ruff.patch
-          if-no-files-found: warn
-          retention-days: 3
-
   unit:
     name: Public unit / Python 3.14
     runs-on: ubuntu-latest

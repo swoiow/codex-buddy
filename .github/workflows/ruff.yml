@@ -1,37 +1,116 @@
-name: Ruff maintenance
+name: (Ruff-CI) format and lint
 
-# Explicit maintenance only. No automatic code writes on normal CI.
+# Explicit tag or manual dispatch only; encode '/' as '__' in tag branch targets.
+# Write formatting changes to the selected branch, never to the trigger tag.
 on:
-  workflow_dispatch:
   push:
-    tags: ['ruff-main']
+    tags:
+      - "ruff-*"
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch to fix"
+        required: true
+        type: string
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  # Same trigger/target requests serialize; non-fast-forward pushes fail safely.
+  group: ruff-${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   format:
     runs-on: ubuntu-latest
+
     timeout-minutes: 10
+
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
-      - run: python -m pip install ruff
-      - name: Generate formatting and safe lint fixes for review
+      - name: Resolve target branch
+        id: target
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_BRANCH: ${{ inputs.branch }}
         run: |
-          ruff check --fix --config ruff.toml src tests || true
-          ruff format --config ruff.toml src tests
-          mkdir -p reports
-          git diff -- src tests > reports/ruff.patch
-          ruff check --config ruff.toml src tests
-      - uses: actions/upload-artifact@v7
-        if: always()
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ "$REF_TYPE" != "tag" ]]; then
+              echo "Unsupported Ruff push ref type: $REF_TYPE" >&2
+              exit 2
+            fi
+            if [[ "$REF_NAME" != ruff-* ]]; then
+              echo "Expected ruff-* tag." >&2
+              exit 2
+            fi
+
+            suffix="${REF_NAME#ruff-}"
+            branch="${suffix//__//}"
+          else
+            branch="$INPUT_BRANCH"
+          fi
+
+          if ! git check-ref-format --branch "$branch"; then
+            echo "Invalid target branch." >&2
+            exit 2
+          fi
+
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "Target branch: $branch"
+
+      - name: Checkout target branch
+        uses: actions/checkout@v7
         with:
-          name: ruff-patch
-          path: reports/ruff.patch
-          retention-days: 3
-          if-no-files-found: warn
+          ref: refs/heads/${{ steps.target.outputs.branch }}
+          persist-credentials: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install Ruff
+        run: python -m pip install ruff
+
+      - name: Apply safe lint fixes
+        run: ruff check --fix --exit-zero --config ruff.toml src/codex_buddy tests
+
+      - name: Auto-format source
+        run: |
+          ruff format \
+            --config ruff.toml \
+            src/codex_buddy tests
+
+      - name: Commit and push fixes
+        shell: bash
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+        run: |
+          git add \
+            src/codex_buddy tests
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git commit -m "style: apply Ruff formatting and safe lint fixes"
+          git push origin "HEAD:refs/heads/${TARGET_BRANCH}"
+
+      - name: Verify lint and formatting
+        run: |
+          ruff check \
+            --config ruff.toml \
+            src/codex_buddy tests
+
+          ruff format --check \
+            --config ruff.toml \
+            src/codex_buddy tests
+

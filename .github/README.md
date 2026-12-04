@@ -9,9 +9,12 @@ builds and validates distribution metadata. Ruff policy is the supplied
 configuration with known-first-party changed to codex_buddy; py313 is the
 lint target, Python 3.14 is the runtime requirement.
 
-Ruff maintenance runs manually or on the ruff-main tag and uploads a patch;
-it never rewrites main automatically. Existing source may fail the full Ruff
-rules; repair it using the reported diagnostics, not blanket ignores.
+Ruff maintenance follows Bee-ASGI: dispatch manually with a target branch,
+or push a ruff-* tag (encode '/' as '__'). Safe lint fixes and formatting are
+committed and pushed to the target branch without force; remaining lint
+violations fail the job. Ordinary CI remains read-only. A push made with the
+workflow's GITHUB_TOKEN does not start another push CI automatically; dispatch
+CI on the resulting branch to verify the new HEAD.
 
 Bee integration is a separate main-only manual workflow. Configure the
 protected GitHub environment bee-integration with a read-only, authorized
