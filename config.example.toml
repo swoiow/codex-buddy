@@ -22,3 +22,10 @@ enable_write = false
 # backend = "BACKEND_THREAD"
 # frontend = "FRONTEND_THREAD"
 # auditor = "AUDITOR_THREAD"
+
+# Optional MCP fact adapters: use real read-only credentials and verified tools.
+# [facts.plan_x]
+# url = "https://your-authorized-provider.example/mcp"
+# tool = "YOUR_VERIFIED_READ_TOOL"
+# token_env = "BUDDY_PLAN_X_READ_TOKEN"
+# Define facts.codatlas and facts.gad_mem independently if available.

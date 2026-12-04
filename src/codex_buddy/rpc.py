@@ -1,6 +1,6 @@
 """App Server WS transport; one reader, correlated requests, no approval bypass."""
 import asyncio
-from uuid import uuid4
+from uuid import uuid7
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 from cells import json
@@ -34,6 +34,8 @@ class Rpc:
         try:
             async for frame in self.ws:
                 msg = json.loads(frame)
+                if not isinstance(msg,dict):
+                    raise ValueError("Invalid RPC envelope")
                 method = msg.get("method")
                 if "id" in msg and method:
                     # Explicitly decline unsupported server requests, never auto-approve.
@@ -57,7 +59,7 @@ class Rpc:
                 if not isinstance(turn,dict):
                     turn = {}
                 turn_id = p.get("turnId") or turn.get("id")
-                event = {"id":str(uuid4()),"source":"app-server","kind":method[:128],
+                event = {"id":str(uuid7()),"source":"app-server","kind":method[:128],
                          "session_id":thread,"at":utcnow()}
                 if isinstance(turn_id,str): event["turn_id"]=turn_id[:256]
                 if isinstance(turn.get("status"),str): event["status"]=turn["status"][:64]
@@ -70,7 +72,7 @@ class Rpc:
                 if method=="turn/started":
                     self.busy=True
                 if method=="turn/completed" and isinstance(turn_id,str):
-                    self.jobs.completed(thread,turn_id,turn.get("status"))
+                    self.jobs.completed(thread,turn_id,turn.get("status") or "unknown")
                     self.busy=False
                 self.store.append(event)
         finally:
@@ -118,7 +120,7 @@ async def supervise(ctx, status, cfg, store, jobs):
     while not ctx.stopping:
         try:
             await run_connection(ctx,cfg,store,jobs)
-        except (WebSocketException,OSError,RuntimeError,ValueError,TimeoutError,ConnectionError,KeyError):
-            pass
+        except (WebSocketException,OSError,RuntimeError,ValueError,TimeoutError,ConnectionError,KeyError,TypeError,AttributeError):
+            store.append({"id":str(uuid7()),"source":"app-server","kind":"connection/retry","session_id":cfg.thread_id,"at":utcnow()})
         # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.
         await ctx.wait_or_stop(3)

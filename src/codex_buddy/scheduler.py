@@ -30,9 +30,10 @@ def tick(cfg,jobs,schedules,now):
     minute=now.astimezone(UTC).replace(second=0,microsecond=0)
     for key,cron,zone,role,prompt in schedules:
         if croniter.match(cron,minute.astimezone(zone)):
-            occurrence=str(uuid5(NAMESPACE_URL,f"codex-buddy:{cfg.thread_id}:{key}:{minute.isoformat()}"))
+            session=dict(cfg.role_threads).get(role,cfg.thread_id)
+            occurrence=str(uuid5(NAMESPACE_URL,f"codex-buddy:{session}:{key}:{minute.isoformat()}"))
             if not jobs.get(occurrence):
-                jobs.enqueue({"id":occurrence,"session":cfg.thread_id,"role":role,"prompt":prompt,"due":minute.isoformat()})
+                jobs.enqueue({"id":occurrence,"session":session,"role":role,"prompt":prompt,"due":minute.isoformat()})
 
 async def schedule_service(ctx,status,cfg,jobs,schedules):
     status.started(None)

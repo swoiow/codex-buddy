@@ -77,6 +77,8 @@ class Jobs:
             if (old["session"],old["transport"],old["role"],old["prompt"],old["dependencies"],old["after_turn"],old["workflow"]) != (session,transport,role,prompt,encode(deps),after_turn,workflow) or ("due" in data and old["due"]!=due):
                 raise ValueError("idempotency conflict")
             return old
+        if len(set(deps))!=len(deps):
+            raise ValueError("duplicate normalized dependency")
         for d in deps:
             previous = self.get(d)
             if not previous or (previous["session"]!=session and not workflow) or (workflow and previous["workflow"]!=workflow):
@@ -126,7 +128,7 @@ class Jobs:
 
     def completed(self, session, turn, status):
         with self.db:
-            self.db.execute("INSERT OR IGNORE INTO turn_results VALUES(?,?,?)", (session,turn,status))
+            self.db.execute("INSERT OR IGNORE INTO turn_results VALUES(?,?,?)", (session,turn,status if isinstance(status,str) else "unknown"))
             result = self.db.execute("SELECT status FROM turn_results WHERE session=? AND turn=?", (session,turn)).fetchone()
             self._finish(session,turn,result["status"])
 

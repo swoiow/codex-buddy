@@ -29,7 +29,7 @@ For ordinary TUI sessions, optionally add a second synchronous Stop command, bud
 
 ## Schedule and team
 
-Enable write mode and configure a dedicated App Server thread. Define five-field cron schedules in the explicitly selected TOML file; timezone defaults to UTC. One occurrence per UTC minute, no missed-run catch-up, no implicit retries. Review queues to avoid accumulation. One-shot due times must be ISO-8601 with timezone. Enqueue dependencies in topological order; examples/team-workflow.json demonstrates five roles. For independent roles configure role_threads in TOML, then submit examples/team-dag.json to POST /api/v1/teams using the operator token. The server validates the DAG and inserts it atomically; each role owns a separate App Server thread, and accepted evidence is passed across dependency edges. Independent branches may run concurrently. This is multi-thread orchestration, not native Subagent spawning; use separate worktrees for concurrent writers. The operator must provision the thread IDs and corresponding worktrees before enabling dispatch. Plan-X, Codatlas and gad-mem can be referenced by the operator in prompts/evidence; native connectors are not implemented. Review decisions are operator attestation, not cryptographic proof or automated validation.
+Enable write mode and configure a dedicated App Server thread. Define five-field cron schedules in the explicitly selected TOML file; timezone defaults to UTC. One occurrence per UTC minute, no missed-run catch-up, no implicit retries. Review queues to avoid accumulation. One-shot due times must be ISO-8601 with timezone. Enqueue dependencies in topological order; examples/team-workflow.json demonstrates five roles. For independent roles configure role_threads in TOML, then submit examples/team-dag.json to POST /api/v1/teams using the operator token. The server validates the DAG and inserts it atomically; each role owns a separate App Server thread, and accepted evidence is passed across dependency edges. Independent branches may run concurrently. This is multi-thread orchestration, not native Subagent spawning; use separate worktrees for concurrent writers. The operator must provision the thread IDs and corresponding worktrees before enabling dispatch. An optional generic MCP fact adapter supports deployment-configured Plan-X, Codatlas and gad-mem providers over Streamable HTTP. Install with python -m pip install -e '.[facts]'. Each provider must configure a known read-only tool and a read-only credential in the local TOML/environment. Use the operator fact pane to retrieve a bounded result and digest, inspect it and cite it in review evidence. No raw fact result is persisted automatically; the adapter does not auto-accept tasks or implement provider-specific status mappings. Real provider protocol compatibility has not been tested. Review decisions are operator attestation, not cryptographic proof or automated validation.
 
 ## Security and limitations
 
@@ -37,6 +37,7 @@ Metadata only by default; text capture requires explicit opt-in (both hook and s
 
 ## Tests
 
+    python -m pip install -e '.[test]'
     python -m pytest
     cd web && npm run build
 

@@ -12,6 +12,7 @@ from .jobs import Jobs, render_prompt
 from .rpc import supervise
 from .scheduler import prepare, schedule_service
 from .team import submit_team
+from .facts import prepare_providers, retrieve
 
 def matches(actual, expected):
     return isinstance(actual, str) and hmac.compare_digest(actual.encode(), expected.encode())
@@ -19,6 +20,8 @@ def matches(actual, expected):
 def create_app(config=None):
     cfg = (config or Config.load()).validated()
     schedules = prepare(cfg)
+    providers = prepare_providers(cfg.fact_providers)
+    fact_slots = asyncio.Semaphore(2)
     app = AsyncApp(max_body_bytes=128_000)
     store = None
     jobs = None
@@ -79,6 +82,31 @@ def create_app(config=None):
             return jobs.enqueue(data)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400,"Invalid job or target") from None
+
+    @app.get("/api/v1/facts")
+    async def facts(request):
+        operator(request)
+        return {"providers":[{"name":name,"tool":spec["tool"]} for name,spec in providers.items()]}
+
+    @app.post("/api/v1/facts/{provider}")
+    async def fact(request):
+        operator(request)
+        name=request.params["provider"]
+        spec=providers.get(name)
+        if not spec:
+            raise HTTPError(404,"Unknown fact provider")
+        arguments=await request.json()
+        if not isinstance(arguments,dict):
+            raise HTTPError(400,"Invalid arguments")
+        if fact_slots.locked():
+            raise HTTPError(429,"Fact retrieval busy")
+        async with fact_slots:
+            try:
+                return await retrieve(name,spec,arguments)
+            except ImportError:
+                raise HTTPError(503,"Install the optional facts extra") from None
+            except Exception:
+                raise HTTPError(502,"Fact retrieval failed; check local configuration and provider") from None
 
     @app.post("/api/v1/teams")
     async def teams(request):

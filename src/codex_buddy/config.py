@@ -17,6 +17,7 @@ class Config:
     thread_id: str = ""
     schedules: tuple = ()
     role_threads: tuple[tuple[str,str], ...] = ()
+    fact_providers: tuple = ()
 
     @classmethod
     def load(cls):
@@ -36,7 +37,7 @@ class Config:
                    flag("capture_text"), flag("enable_write"),
                    str(setting("operator_token","")),str(setting("app_server_url","")),
                    str(setting("thread_id","")),tuple(doc.get("schedules",[])),
-                   tuple(doc.get("role_threads",{}).items())).validated()
+                   tuple(doc.get("role_threads",{}).items()),tuple(doc.get("facts",{}).items())).validated()
 
     @property
     def managed_threads(self):
