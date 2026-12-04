@@ -11,6 +11,7 @@ from .store import encode
 from .jobs import utcnow
 
 def prepare_providers(settings):
+    """Validate deployment-owned read-only MCP provider bindings."""
     providers={}
     for name, spec in settings:
         if not isinstance(name,str) or not 0<len(name)<=80 or name in providers or not isinstance(spec,dict):
@@ -32,6 +33,7 @@ def prepare_providers(settings):
     return providers
 
 def normalize(name, tool, result):
+    """Normalize bounded provider data and compute its evidence digest."""
     if result.is_error:
         raise RuntimeError("Fact provider returned an error")
     body=result.structured_content
@@ -44,12 +46,13 @@ def normalize(name, tool, result):
     return {"provider":name,"tool":tool,"retrieved_at":utcnow(),"sha256":hashlib.sha256(raw).hexdigest(),"data":body}
 
 async def retrieve(name, provider, arguments):
+    """Read one allowlisted MCP tool with bounded arguments and time."""
     if not isinstance(arguments,dict) or len(encode(arguments).encode())>16000:
         raise ValueError("Invalid fact arguments")
     # The optional dependency is client-only; the application server remains Bee-ASGI.
-    import httpx2
-    from mcp import Client
-    from mcp.client.streamable_http import streamable_http_client
+    import httpx2  # noqa: PLC0415 - Optional client extra.
+    from mcp import Client  # noqa: PLC0415 - Optional client extra.
+    from mcp.client.streamable_http import streamable_http_client  # noqa: PLC0415
     token=os.environ[provider["token_env"]] if provider["token_env"] else None
     headers={"Authorization":"Bearer "+token} if token else {}
     async with asyncio.timeout(15):

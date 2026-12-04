@@ -4,8 +4,11 @@ import tomllib
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from .jobs import ROLES
+
 @dataclass(frozen=True)
 class Config:
+    """Represent the immutable server and execution configuration."""
     database: str
     hook_token: str
     read_token: str
@@ -21,6 +24,7 @@ class Config:
 
     @classmethod
     def load(cls):
+        """Load explicit TOML settings and apply environment overrides."""
         path = os.getenv("BUDDY_CONFIG")
         doc = {}
         if path:
@@ -41,9 +45,11 @@ class Config:
 
     @property
     def managed_threads(self):
+        """Return the unique thread IDs owned by this control plane."""
         return tuple(dict.fromkeys(t for t in (self.thread_id, *(v for _,v in self.role_threads)) if t))
 
     def validated(self):
+        """Validate authentication and thread ownership before startup."""
         if min(len(self.hook_token),len(self.read_token))<32 or self.hook_token==self.read_token:
             raise ValueError("Configure distinct hook/read tokens of at least 32 characters")
         if self.enable_write and (len(self.operator_token)<32 or self.operator_token in (self.hook_token,self.read_token)):
@@ -55,7 +61,6 @@ class Config:
             if url.scheme!="ws" or url.hostname not in ("127.0.0.1","::1","localhost") or url.username or url.password:
                 raise ValueError("App Server must be a local WS endpoint")
         if self.role_threads:
-            from .jobs import ROLES
             if not self.app_server_url:
                 raise ValueError("Role threads require App Server")
             keys=[k for k,v in self.role_threads]

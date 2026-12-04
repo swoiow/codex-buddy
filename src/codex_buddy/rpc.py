@@ -9,7 +9,9 @@ from .protocol import require_request
 from .jobs import render_prompt, utcnow
 
 class Rpc:
+    """Own correlated requests and incoming notifications for one thread."""
     def __init__(self, ws, store, jobs, capture_text, *, write_enabled=False):
+        """Initialize the transport state and request correlation ledger."""
         self.ws, self.store, self.jobs = ws, store, jobs
         self.capture_text = capture_text
         self.write_enabled = write_enabled
@@ -19,6 +21,7 @@ class Rpc:
         self.thread = None
 
     async def request(self, method, params):
+        """Send an allowed request and await its correlated response."""
         require_request(method, write_enabled=self.write_enabled)
         self.next_id += 1
         key = self.next_id
@@ -31,9 +34,11 @@ class Rpc:
             self.pending.pop(key,None)
 
     async def notify(self, method, params):
+        """Send a protocol notification without allocating a request ID."""
         await self.ws.send(encode({"method":method,"params":params}))
 
     async def read(self):
+        """Route responses and thread notifications through the single reader."""
         try:
             async for frame in self.ws:
                 msg = json.loads(frame)
@@ -84,6 +89,7 @@ class Rpc:
                     future.set_exception(ConnectionError("App Server disconnected"))
 
 async def run_connection(ctx, cfg, store, jobs):
+    """Initialize and operate a dedicated App Server connection."""
     async with connect(cfg.app_server_url,open_timeout=5,max_size=4*1024*1024) as ws:
         rpc=Rpc(ws,store,jobs,cfg.capture_text,write_enabled=cfg.enable_write)
         rpc.thread=cfg.thread_id
@@ -119,6 +125,7 @@ async def run_connection(ctx, cfg, store, jobs):
             jobs.recover("app-server",cfg.thread_id)
 
 async def supervise(ctx, status, cfg, store, jobs):
+    """Reconnect the App Server adapter until application shutdown."""
     status.started(None)
     while not ctx.stopping:
         try:

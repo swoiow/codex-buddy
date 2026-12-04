@@ -15,9 +15,11 @@ from .team import submit_team
 from .facts import prepare_providers, retrieve
 
 def matches(actual, expected):
+    """Compare supplied and expected credentials in constant time."""
     return isinstance(actual, str) and hmac.compare_digest(actual.encode(), expected.encode())
 
 def create_app(config=None):
+    """Construct the Bee-ASGI application with configured lifecycle and routes."""
     cfg = (config or Config.load()).validated()
     schedules = prepare(cfg)
     providers = prepare_providers(cfg.fact_providers)

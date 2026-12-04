@@ -7,6 +7,7 @@ from .hook import request
 from .store import encode
 
 def main():
+    """Return an explicitly authorized Stop continuation or an empty decision."""
     result={}
     try:
         raw=json.loads(sys.stdin.buffer.read(2_000_001))

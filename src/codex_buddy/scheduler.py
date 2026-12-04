@@ -6,6 +6,7 @@ from croniter import croniter
 from .jobs import ROLES
 
 def prepare(cfg):
+    """Validate recurring schedules against role and thread configuration."""
     if not cfg.enable_write:
         return ()
     result=[]
@@ -27,6 +28,7 @@ def prepare(cfg):
     return tuple(result)
 
 def tick(cfg,jobs,schedules,now):
+    """Enqueue each matching UTC-minute occurrence once."""
     minute=now.astimezone(UTC).replace(second=0,microsecond=0)
     for key,cron,zone,role,prompt in schedules:
         if croniter.match(cron,minute.astimezone(zone)):
@@ -36,6 +38,7 @@ def tick(cfg,jobs,schedules,now):
                 jobs.enqueue({"id":occurrence,"session":session,"role":role,"prompt":prompt,"due":minute.isoformat()})
 
 async def schedule_service(ctx,status,cfg,jobs,schedules):
+    """Run the scheduling loop under Bee-ASGI lifecycle supervision."""
     status.started(None)
     while not ctx.stopping:
         tick(cfg,jobs,schedules,datetime.now(UTC))

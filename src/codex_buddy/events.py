@@ -9,6 +9,7 @@ FIELDS = ("session_id", "turn_id", "agent_id", "agent_type", "tool_name", "model
 TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
 
 def project_hook(raw, capture_text=False, event_id=None):
+    """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")
     event = {"id": str(UUID(event_id)) if event_id else str(uuid7()),
@@ -29,6 +30,7 @@ def project_hook(raw, capture_text=False, event_id=None):
     return event
 
 def validate_hook(event, capture_text=False):
+    """Validate an incoming hook envelope and reapply capture policy."""
     if not isinstance(event, dict) or event.get("source") != "hook":
         raise ValueError("invalid hook envelope")
     raw = {**event, "hook_event_name": event.get("kind")}

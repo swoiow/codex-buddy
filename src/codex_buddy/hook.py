@@ -9,7 +9,9 @@ from .events import project_hook
 from .store import encode
 
 class NoRedirect(HTTPRedirectHandler):
+    """Reject HTTP redirects to keep hook credentials on their intended origin."""
     def redirect_request(self, *args, **kwargs):
+        """Decline all redirect requests."""
         return None
 
 def request(event, endpoint):
@@ -26,9 +28,11 @@ def request(event, endpoint):
         return json.loads(response.read(128001))
 
 def send(event):
+    """Submit an event and check the durable ingress acknowledgment."""
     return isinstance(request(event,"/api/v1/hooks").get("seq"),int)
 
 def report(raw):
+    """Persist and deliver a projected event, retaining failed deliveries."""
     event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
     outbox = Path(os.getenv("BUDDY_OUTBOX", str(Path.home() / ".codex-buddy" / "outbox")))
     outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -51,6 +55,7 @@ def report(raw):
         return
 
 def main():
+    """Read one hook payload from standard input without steering Codex."""
     try:
         raw = json.loads(sys.stdin.buffer.read(2_000_001))
         report(raw)

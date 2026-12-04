@@ -3,6 +3,7 @@ from uuid import UUID, uuid5
 from .jobs import ROLES
 
 def submit_team(jobs, role_threads, data):
+    """Validate and atomically enqueue a role-bound workflow DAG."""
     workflow=UUID(data["id"])
     steps=data["steps"]
     if not isinstance(steps,list) or not 1<=len(steps)<=32:
