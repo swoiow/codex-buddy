@@ -141,9 +141,9 @@ def create_app(config=None):
         operator(request)
         try:
             data = await request.json()
-            if provisioning.sessions.owns(
+            if provisioning.sessions.owns(data["thread_id"]) and not provisioning.sessions.eligible(
                 data["thread_id"]
-            ) and not provisioning.sessions.eligible(data["thread_id"]):
+            ):
                 raise ValueError("Session is not available")
             await control_turn(
                 connections,

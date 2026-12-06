@@ -75,7 +75,9 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         store, _, provision = setup(database, root)
         try:
             assert provision.sessions.get(data["id"])["state"] == "paused"
-            assert provision.sessions.transition(data["id"], "resume")["thread_id"] == "owned-thread"
+            assert (
+                provision.sessions.transition(data["id"], "resume")["thread_id"] == "owned-thread"
+            )
             await provision.advance({root}, create)
             assert calls == [root]
             assert provision.sessions.transition(data["id"], "retire")["state"] == "retired"
