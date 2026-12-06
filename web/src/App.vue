@@ -8,6 +8,7 @@ import StatusPill from './components/StatusPill.vue'
 import TaskComposer from './components/TaskComposer.vue'
 import TaskWorkspace from './components/TaskWorkspace.vue'
 import TeamBuilder from './components/TeamBuilder.vue'
+import CompositionBuilder from './components/CompositionBuilder.vue'
 import ApprovalInbox from './components/ApprovalInbox.vue'
 import ObserverView from './components/ObserverView.vue'
 import SettingsView from './components/SettingsView.vue'
@@ -21,6 +22,7 @@ type Page=typeof pages[number]
 const page=ref<Page>('Tasks')
 const selected=ref('')
 const preferredThread=ref('')
+const teamMode=ref<'legacy'|'composition'>('legacy')
 const operatorToken=ref('')
 let healthTimer:ReturnType<typeof setInterval>|undefined
 let dataTimer:ReturnType<typeof setInterval>|undefined
@@ -97,7 +99,14 @@ onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.
             <TaskWorkspace :selected="selected" @select="select"/>
           </div>
           <ThreadsView v-else-if="page==='Threads'" @use="useThread"/>
-          <TeamBuilder v-else-if="page==='Teams'" @queued="select"/>
+          <div v-else-if="page==='Teams'" class="grid gap-4">
+            <div v-if="operator.capabilities?.features.manual_composition" class="flex flex-wrap gap-2">
+              <button class="btn" data-testid="team-legacy" :aria-pressed="teamMode==='legacy'" @click="teamMode='legacy'">Configured / existing DAG</button>
+              <button class="btn" data-testid="team-composition" :aria-pressed="teamMode==='composition'" @click="teamMode='composition'">Task-driven composition</button>
+            </div>
+            <CompositionBuilder v-if="teamMode==='composition'&&operator.capabilities?.features.manual_composition" @queued="select"/>
+            <TeamBuilder v-else @queued="select"/>
+          </div>
           <section v-else-if="page==='Schedules'" class="panel grid gap-4"><div><h3 class="title">Scheduled tasks</h3><p class="help mt-1">One-shot future jobs from the durable queue. Recurring cron rules are deployment-owned TOML configuration; they are not editable here.</p></div><div v-if="!scheduled.length" class="empty">No future jobs in this snapshot.</div><article v-for="job in scheduled" :key="job.id" class="flex flex-wrap items-center justify-between gap-3 border border-line rounded-lg p-3"><div class="min-w-0"><p class="font-semibold break-words">{{titleOf(job)}}</p><p class="help">{{formatTime(job.due)}}</p></div><button class="btn" @click="select(job.workflow||job.id)">View task</button></article><button class="btn btn-primary justify-self-start" @click="navigate('Tasks')">Create a scheduled task</button></section>
           <ApprovalInbox v-else-if="page==='Approvals'"/>
           <ObserverView v-else-if="page==='Observer'"/>

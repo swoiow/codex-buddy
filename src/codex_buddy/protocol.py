@@ -1,5 +1,8 @@
 """Explicit App Server request policy, independent of transport availability."""
 
+from .workspaces import canonical_root
+
+
 # Source: supplied Codex WebSocket API inventory, 2026-12-02.
 # A stable protocol method is not automatically an authorized Buddy capability.
 SESSION_REQUESTS = frozenset({"initialize", "thread/resume"})
@@ -41,4 +44,18 @@ def verify_readonly_thread(response):
     thread = response.get("thread")
     if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
         raise ValueError("Missing thread identifier")
+    return thread
+
+
+def verify_native_thread(response, workspace):
+    """Check workspace identity without substituting a Buddy permission policy."""
+    thread = response.get("thread")
+    if (
+        not isinstance(thread, dict)
+        or not isinstance(thread.get("id"), str)
+        or canonical_root(response.get("cwd")) != workspace
+        or not isinstance(response.get("sandbox"), dict)
+        or response.get("approvalPolicy") is None
+    ):
+        raise ValueError("App Server did not confirm the native workspace thread")
     return thread

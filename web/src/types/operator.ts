@@ -23,8 +23,10 @@ export interface TeamWorkflow {
   id: string
   selection?: Partial<ModelSelection>
   workspace_id?: string | null
+  plan_revision?: number
+  held?: boolean
   state: string
-  threads: { step: string; state: string; thread_id: string | null }[]
+  threads: { step: string; state: string; thread_id: string | null; agent_id?: string; role_name?: string; assignments?: string[]; selection?: Partial<ModelSelection> }[]
 }
 export interface TurnEvidence {
   thread_id: string
@@ -42,7 +44,8 @@ export type Role = typeof roles[number]
 export type JobState = 'queued' | 'dispatching' | 'running' | 'verifying' | 'uncertain' | 'accepted' | 'failed' | 'cancelled'
 export interface Job {
   id: string
-  kind?: 'task' | 'summary'
+  kind?: 'task' | 'summary' | 'planner'
+  assignment?: string | null
   session: string
   transport: 'app-server' | 'hook'
   role: Role
@@ -119,6 +122,11 @@ export interface Capabilities {
     hook_continuation: boolean
     static_teams: boolean
     dynamic_teams: boolean
+    manual_composition?: boolean
+    agent_lifecycle?: boolean
+    profile_assets?: boolean
+    ai_planning?: boolean
+    plan_revisions?: boolean
     manual_approvals: boolean
     runtime_text: boolean
     facts: boolean
@@ -167,9 +175,70 @@ export interface WorkflowReport {
   source_state: string
   source_counts: Partial<Record<JobState, number>>
   source_total: number
+  failure_policy?: FailurePolicy | null
   preparation: TeamWorkflow | null
   sources: ReportEntry[]
   summary: ReportEntry | null
   summary_targets: { session: string; label: string }[]
   can_summarize: boolean
+}
+
+export interface RoleSpec { id: string; name: string; base_prompt: string }
+export interface AgentSpec { id: string; role_id: string; selection?: ModelSelection }
+export interface StageAssignment {
+  id: string
+  agent_id: string
+  stage: string
+  task: string
+  acceptance: string[]
+  depends_on: string[]
+  completion_policy?: Job['completion_policy']
+}
+export type FailurePolicy = 'continue_independent' | 'stop_pending'
+export interface ExecutionPlan {
+  id: string
+  version: 1 | 2
+  workspace_id: string
+  objective: string
+  failure_policy?: FailurePolicy
+  roles: RoleSpec[]
+  agents: AgentSpec[]
+  assignments: StageAssignment[]
+  selection?: ModelSelection
+}
+
+export type RoleContent = Omit<RoleSpec, 'id'>
+export type TeamContent = { roles: RoleSpec[]; agents: Omit<AgentSpec, 'selection'>[]; assignments: StageAssignment[] }
+export interface ProfileMeta { id: string; revision: number; kind: 'role'|'team'; name: string; updated: string }
+export type Profile = (ProfileMeta & {kind:'role';content:RoleContent}) | (ProfileMeta & {kind:'team';content:TeamContent})
+export type ProfileSave = {id:string; expected_revision:number; name:string} & ({kind:'role';content:RoleContent}|{kind:'team';content:TeamContent})
+
+export interface PlanningRequest {
+  id:string; session:string; workspace_id:string; objective:string
+  max_agents:number; max_stages:number; profiles:{id:string;revision:number}[]
+}
+export type PlanningProposal = TeamContent & {rationale:string}
+export interface PlanningResult {
+  request:PlanningRequest
+  state:JobState|'projecting'|'proposed'|'invalid'|'unavailable'
+  proposal:PlanningProposal|null
+  digest:string|null
+}
+
+export interface RevisionState {
+  plan:ExecutionPlan
+  revision:number
+  held:boolean
+  boundary:string
+  can_revise:boolean
+  can_resume:boolean
+  stages:{id:string;job_id:string;state:JobState;turn:string|null;evidence:string|null}[]
+  history:{revision:number;created:string;reason:string}[]
+}
+export interface RevisionRequest {
+  id:string
+  expected_revision:number
+  boundary:string
+  reason:string
+  assignments:StageAssignment[]
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession } from '../../src/types/operator'
+import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan, Profile, ProfileSave, PlanningRequest, PlanningResult, RevisionState, RevisionRequest } from '../../src/types/operator'
 
 const credential = 'fixture-operator'
 const now = '2026-12-04T18:00:00Z'
@@ -21,6 +21,10 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
+    compositionEnabled: false, agentLifecycleEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
+    revision: null as RevisionState|null, revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
+    planning: [] as PlanningResult[], planningRequests: [] as PlanningRequest[],
+    profiles: [] as Profile[], profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
@@ -33,7 +37,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -79,6 +83,60 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path==='approvals/decide'){
       model.decisions.push(body);model.approvals=[]
       return route.fulfill({json:{status:'decision_recorded'}})
+    }
+    if(path==='profiles'&&body){
+      const current=model.profiles.find(item=>item.id===body.id)
+      if((current?.revision??0)!==body.expected_revision)return route.fulfill({status:409,json:{}})
+      model.profileSaves.push(body)
+      const saved={id:body.id,kind:body.kind,name:body.name,content:body.content,revision:body.expected_revision+1,updated:now} as Profile
+      model.profiles=model.profiles.filter(item=>item.id!==saved.id)
+      model.profiles.push(saved)
+      return route.fulfill({json:saved})
+    }
+    if(path==='profiles')return route.fulfill({json:{profiles:model.profiles.map(({content,...meta})=>meta)}})
+    if(path.startsWith('profiles/')){
+      const item=model.profiles.find(profile=>profile.id===path.split('/')[1])
+      return item?route.fulfill({json:item}):route.fulfill({status:404,json:{}})
+    }
+    if(path==='planning'&&body){
+      model.planningRequests.push(body)
+      const item:PlanningResult={request:body,state:'queued',proposal:null,digest:null}
+      model.planning.push(item)
+      return route.fulfill({json:item})
+    }
+    if(path==='planning')return route.fulfill({json:{requests:model.planningRequests}})
+    if(path.startsWith('planning/')){
+      const item=model.planning.find(item=>item.request.id===path.split('/')[1])
+      return item?route.fulfill({json:item}):route.fulfill({status:404,json:{}})
+    }
+    if(path.startsWith('plans/')&&path.includes('/revision')){
+      const state=model.revision
+      if(!state||state.plan.id!==path.split('/')[1])return route.fulfill({status:409,json:{}})
+      if(path.endsWith('/control')){
+        if(state.revision!==body.expected_revision)return route.fulfill({status:409,json:{}})
+        model.revisionControls.push(body.action)
+        state.held=body.action==='hold'
+        state.can_revise=state.held
+        state.can_resume=state.held
+        model.workflows[0].held=state.held
+        return route.fulfill({json:state})
+      }
+      if(body){
+        if(!state.held||state.revision!==body.expected_revision||state.boundary!==body.boundary)return route.fulfill({status:409,json:{}})
+        model.revisionRequests.push(body)
+        state.plan={...state.plan,assignments:body.assignments}
+        state.revision++
+        state.boundary='next-boundary'
+        state.history.push({revision:state.revision,created:now,reason:body.reason})
+        model.workflows[0].plan_revision=state.revision
+      }
+      return route.fulfill({json:state})
+    }
+    if(path==='plans'&&body){
+      model.plans.push(body)
+      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,state:'queued',threads:body.assignments.map((item:{id:string})=>({step:item.id,state:'queued',thread_id:null}))}
+      model.workflows.unshift(workflow)
+      return route.fulfill({json:workflow})
     }
     if(path==='teams/dynamic'&&body){
       model.teams.push(body)
@@ -392,4 +450,295 @@ test('workflow report gates summary on independent review and preserves source i
   await expect(page.getByTestId('queue-summary')).toHaveCount(0)
   expect(model.summaryRequests).toHaveLength(1)
   expect(model.reviews.at(-1)?.id).toBe(summary.id)
+})
+
+test('custom roles and separate stage assignments require explicit plan authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-objective').fill('Improve an English speaking response')
+  await page.getByTestId('plan-add-role').click()
+  const role=page.getByTestId('plan-role')
+  await role.getByTestId('plan-role-name').fill('Conversation coach')
+  await role.getByTestId('plan-role-base').fill('Give evidence-based language feedback')
+  await role.getByTestId('plan-add-agent').click()
+  await role.getByTestId('plan-add-agent').click()
+  const items=page.getByTestId('plan-assignment')
+  await expect(items).toHaveCount(2)
+  await expect(page.getByTestId('plan-review')).toBeDisabled()
+  for(const [i,stage] of ['Practice','Feedback'].entries()){
+    const item=items.nth(i)
+    await item.getByTestId('plan-stage').fill(stage)
+    await item.getByTestId('plan-task').fill('Work on '+stage)
+    await item.getByTestId('plan-acceptance').fill('Provide a concrete example')
+  }
+  await items.nth(1).getByTestId('plan-dependency').check()
+  await page.getByTestId('plan-completion-policy').first().selectOption('manual')
+  await page.getByTestId('plan-failure-policy').selectOption('continue_independent')
+  await page.getByTestId('plan-review').click()
+  await expect(page.getByTestId('plan-preview-assignment')).toHaveCount(2)
+  expect(model.plans).toHaveLength(0)
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.roles).toHaveLength(1)
+  expect(plan.agents).toHaveLength(2)
+  expect(new Set(plan.agents.map(item=>item.id)).size).toBe(2)
+  expect(plan.agents.every(item=>item.role_id===plan.roles[0].id)).toBe(true)
+  expect(plan.failure_policy).toBe('continue_independent')
+  expect(plan.assignments[0].completion_policy).toBe('manual')
+  expect(plan.assignments[1].completion_policy).toBe('runtime_completed')
+  expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id])
+  expect(plan.assignments.map(item=>item.agent_id)).toEqual(plan.agents.map(item=>item.id))
+  expect(model.teams).toHaveLength(0)
+})
+
+test('agent stages reuse identity and selected providers are preflighted before authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.modelsEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-objective').fill('Practice and improve')
+  await page.getByTestId('plan-add-role').click()
+  const role=page.getByTestId('plan-role')
+  await role.getByTestId('plan-role-name').fill('Coach')
+  await role.getByTestId('plan-role-base').fill('Guide practice')
+  await role.getByTestId('plan-add-agent').click()
+  await role.getByTestId('plan-add-agent').click()
+  const agents=page.getByTestId('plan-agent')
+  await expect(agents).toHaveCount(2)
+  for(const [i,provider,modelId] of [[0,'local-a','model-a'],[1,'local-b','model-b']] as const){
+    const agent=agents.nth(i)
+    await agent.getByTestId('model-provider').selectOption(provider)
+    await expect(agent.getByTestId('runtime-model').locator('option[value="'+modelId+'"]')).toHaveCount(1)
+    await agent.getByTestId('runtime-model').selectOption(modelId)
+  }
+  await agents.nth(0).getByTestId('plan-add-stage').click()
+  const items=page.getByTestId('plan-assignment')
+  await expect(items).toHaveCount(3)
+  for(const [i,stage] of ['Practice','Review','Improve'].entries()){
+    const item=items.nth(i)
+    await item.getByTestId('plan-stage').fill(stage)
+    await item.getByTestId('plan-task').fill('Perform '+stage)
+    await item.getByTestId('plan-acceptance').fill('Demonstrate a result')
+  }
+  await expect(items.nth(2).getByTestId('plan-required-dependency')).toBeChecked()
+  await expect(items.nth(2).getByTestId('plan-required-dependency')).toBeDisabled()
+  await items.nth(2).getByTestId('plan-dependency').check()
+  await page.getByTestId('plan-failure-policy').selectOption('continue_independent')
+  await page.getByTestId('plan-review').click()
+  await expect(page.getByTestId('plan-preview-assignment')).toHaveCount(3)
+  model.rejectDiscovery=true
+  await page.getByTestId('plan-authorize').click()
+  await expect(page.getByTestId('operator-error')).toBeVisible()
+  expect(model.plans).toHaveLength(0)
+  model.rejectDiscovery=false
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.agents).toHaveLength(2)
+  expect(plan.agents.map(agent=>agent.selection)).toEqual([{provider:'local-a',model:'model-a'},{provider:'local-b',model:'model-b'}])
+  expect(plan.assignments[2].agent_id).toBe(plan.assignments[0].agent_id)
+  expect(plan.assignments[1].agent_id).not.toBe(plan.assignments[0].agent_id)
+  expect(new Set(plan.assignments[2].depends_on)).toEqual(new Set(plan.assignments.slice(0,2).map(item=>item.id)))
+})
+
+
+test('refreshing a failed model catalog preserves explicit intent instead of selecting default',async({page})=>{
+  const model=await fixture(page)
+  model.modelsEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-threads').click()
+  await page.getByTestId('thread-name').fill('Preserve explicit model')
+  await page.getByTestId('discover-models').click()
+  const picker=page.getByTestId('runtime-model')
+  await expect(picker.locator('option[value="model-a"]')).toHaveCount(1)
+  await picker.selectOption('model-a')
+  model.rejectDiscovery=true
+  await page.getByTestId('discover-models').click()
+  await expect(page.getByTestId('model-discovery-error')).toBeVisible()
+  await expect(page.getByTestId('create-thread')).toBeDisabled()
+  await expect(picker).toHaveValue('model-a')
+  expect(model.creations).toHaveLength(0)
+  model.rejectDiscovery=false
+  await page.getByTestId('discover-models').click()
+  await expect(page.getByTestId('create-thread')).toBeEnabled()
+  await expect(picker).toHaveValue('model-a')
+  await page.getByTestId('create-thread').click()
+  await expect.poll(()=>model.creations.length).toBe(1)
+  expect(model.creations[0]).toMatchObject({selection:{provider:null,model:'model-a'}})
+})
+
+test('role assets are explicit copies and revisions do not implicitly execute',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.profilesEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-add-role').click()
+  const roles=page.getByTestId('plan-role')
+  await roles.nth(0).getByTestId('plan-role-name').fill('Coach')
+  await roles.nth(0).getByTestId('plan-role-base').fill('Teach through examples')
+  expect(model.profiles).toHaveLength(0)
+  await page.getByTestId('profile-name').fill('Language coach')
+  await page.getByTestId('profile-save-new').click()
+  await expect.poll(()=>model.profiles.length).toBe(1)
+  const id=model.profiles[0].id
+  await expect(page.getByTestId('profile-select').locator('option[value="'+id+'"]')).toHaveCount(1)
+  await page.getByTestId('profile-load').click()
+  await expect(roles).toHaveCount(2)
+  await roles.nth(1).getByTestId('plan-role-base').fill('Teach with verified examples')
+  await expect(page.getByTestId('profile-save-revision')).toBeEnabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('profile-save-revision').click()
+  await expect.poll(()=>model.profiles[0].revision).toBe(2)
+  expect(model.profileSaves[1].expected_revision).toBe(1)
+  expect(model.profileSaves[1].id).toBe(id)
+  expect(model.plans).toHaveLength(0)
+  expect(model.jobs).toHaveLength(0)
+  expect(model.creations).toHaveLength(0)
+  await expect(roles.nth(0).getByTestId('plan-role-base')).toHaveValue('Teach through examples')
+})
+
+test('team asset import remaps identities and strips execution context before authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.profilesEnabled=true
+  const content={roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],
+    assignments:[{id:'a',agent_id:'agent',stage:'Practice',task:'Practice',acceptance:['Example'],depends_on:[]},
+    {id:'b',agent_id:'agent',stage:'Review',task:'Review',acceptance:['Feedback'],depends_on:['a']}]}
+  model.profiles.push({id:'template-1',kind:'team',name:'Practice team',revision:1,updated:now,content})
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-workspace').selectOption('beta')
+  await page.getByTestId('plan-objective').fill('Current speaking task')
+  await page.getByTestId('profile-kind').selectOption('team')
+  await page.getByTestId('profile-select').selectOption('template-1')
+  await page.getByTestId('profile-load').click()
+  await expect(page.getByTestId('plan-assignment')).toHaveCount(2)
+  await expect(page.getByTestId('plan-agent')).toHaveCount(1)
+  await expect(page.getByTestId('plan-workspace')).toHaveValue('beta')
+  await expect(page.getByTestId('plan-objective')).toHaveValue('Current speaking task')
+  await page.getByTestId('profile-name').fill('Practice variant')
+  await page.getByTestId('profile-save-new').click()
+  await expect.poll(()=>model.profileSaves.length).toBe(1)
+  const saved=model.profileSaves[0]
+  expect(saved.kind).toBe('team')
+  expect(Object.keys(saved.content).sort()).toEqual(['agents','assignments','roles'])
+  expect(model.plans).toHaveLength(0)
+  await page.getByTestId('plan-failure-policy').selectOption('continue_independent')
+  await page.getByTestId('plan-review').click()
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.agents[0].id).not.toBe(content.agents[0].id)
+  expect(plan.roles[0].id).not.toBe(content.roles[0].id)
+  expect(plan.agents[0].role_id).toBe(plan.roles[0].id)
+  expect(plan.assignments.every(item=>item.agent_id===plan.agents[0].id)).toBe(true)
+  expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id])
+  expect(plan.workspace_id).toBe('beta')
+  expect(plan.selection).toBeUndefined()
+})
+
+test('AI planning proposal remains a draft until independent plan authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.planningEnabled=true
+  model.profilesEnabled=true
+  model.sessions.push({id:'planner',name:'Planning thread',workspace_id:'alpha',thread_id:'planner-thread',state:'ready',created:now,updated:now,available:true,configuration_available:true,connected:true,busy:false,can_pause:true,can_resume:false,can_retire:true})
+  model.profiles.push({id:'reference',kind:'role',name:'Coach',revision:2,updated:now,content:{name:'Coach',base_prompt:'Teach'}})
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-objective').fill('Improve speaking')
+  await page.getByTestId('planner-thread').selectOption('planner-thread')
+  await page.getByTestId('planner-agent-budget').fill('1')
+  await page.getByTestId('planner-stage-budget').fill('2')
+  await page.getByTestId('planner-profile').check()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('planner-generate').click()
+  await expect.poll(()=>model.planningRequests.length).toBe(1)
+  expect(model.planningRequests[0]).toMatchObject({session:'planner-thread',workspace_id:'alpha',max_agents:1,max_stages:2,profiles:[{id:'reference',revision:2}]})
+  expect(model.plans).toHaveLength(0)
+  await expect(page.getByTestId('planner-result')).toBeVisible()
+  const item=model.planning[0]
+  item.state='invalid'
+  await page.getByTestId('planner-refresh').click()
+  await expect(page.getByTestId('planner-import')).toHaveCount(0)
+  item.state='proposed'
+  item.digest='a'.repeat(64)
+  item.proposal={rationale:'One coach',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'practice',agent_id:'agent',stage:'Practice',task:'Practice speaking',acceptance:['Example'],depends_on:[]}]}
+  await page.getByTestId('planner-refresh').click()
+  await expect(page.getByTestId('planner-import')).toBeEnabled()
+  await page.getByTestId('planner-import').click()
+  await expect(page.getByTestId('plan-agent')).toHaveCount(1)
+  await expect(page.getByTestId('plan-assignment')).toHaveCount(1)
+  expect(model.plans).toHaveLength(0)
+  expect(model.profileSaves).toHaveLength(0)
+  await page.getByTestId('plan-assignment').getByTestId('plan-task').fill('Practice with user-selected examples')
+  await page.getByTestId('plan-failure-policy').selectOption('continue_independent')
+  await page.getByTestId('plan-review').click()
+  expect(model.plans).toHaveLength(0)
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.id).not.toBe(item.request.id)
+  expect(plan.agents[0].id).not.toBe('agent')
+  expect(plan.assignments[0].agent_id).toBe(plan.agents[0].id)
+  expect(plan.assignments[0].task).toBe('Practice with user-selected examples')
+  expect(plan.objective).toBe('Improve speaking')
+})
+
+test('revision preserves accepted stages and requires separate hold, authorization and resume',async({page})=>{
+  const model=await fixture(page)
+  model.revisionsEnabled=true
+  const workflow='revision-fixture'
+  const plan:ExecutionPlan={id:workflow,version:2,workspace_id:'alpha',objective:'Practice',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'first',agent_id:'agent',stage:'First',task:'Accepted task',acceptance:['Example'],depends_on:[]},{id:'second',agent_id:'agent',stage:'Second',task:'Future task',acceptance:['Feedback'],depends_on:['first']}]}
+  model.workflows.push({id:workflow,workspace_id:'alpha',state:'submitted',plan_revision:1,held:false,threads:[]})
+  model.revision={plan,revision:1,held:false,boundary:'boundary-1',can_revise:false,can_resume:false,stages:[{id:'first',job_id:'accepted-job',state:'accepted',turn:'first-turn',evidence:'Verified example'},{id:'second',job_id:'queued-job',state:'queued',turn:null,evidence:null}],history:[{revision:1,created:now,reason:'Original'}]}
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+workflow).click()
+  await page.getByTestId('revision-toggle').click()
+  await expect(page.getByTestId('revision-evidence')).toBeVisible()
+  await expect(page.getByTestId('revision-edit')).toBeDisabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-hold').click()
+  await expect(page.getByTestId('revision-edit')).toBeEnabled()
+  await page.getByTestId('revision-edit').click()
+  await expect(page.getByTestId('revision-locked-stage')).toHaveCount(1)
+  await expect(page.getByTestId('revision-locked-stage').getByTestId('revision-task')).toHaveCount(0)
+  await page.getByTestId('revision-future-stage').getByTestId('revision-task').fill('Revise future work')
+  await page.getByTestId('revision-reason').fill('Use reviewed example')
+  await page.getByTestId('revision-preview').click()
+  await expect(page.getByTestId('revision-preview-panel')).toBeVisible()
+  expect(model.revisionRequests).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-apply').click()
+  await expect.poll(()=>model.revisionRequests.length).toBe(1)
+  expect(model.revisionRequests[0].assignments[0]).toEqual(plan.assignments[0])
+  expect(model.revisionRequests[0].assignments[1].task).toBe('Revise future work')
+  expect(model.revision?.held).toBe(true)
+  expect(model.revisionControls).toEqual(['hold'])
+  await expect(page.getByTestId('revision-resume')).toBeEnabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-resume').click()
+  await expect.poll(()=>model.revision?.held).toBe(false)
+  expect(model.revisionControls).toEqual(['hold','resume'])
 })

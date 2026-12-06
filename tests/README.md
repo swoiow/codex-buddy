@@ -100,11 +100,60 @@ Before App Server testing, record `codex --version` and run
 
 19. Workflow report and summary: run a multi-step team with independent
     review. Check the report during preparation, runtime completion and
-    partial acceptance; a summary must not be authorized until all source
-    jobs are manually accepted. Select a distinct eligible thread (for
+    partial acceptance; a summary must not be authorized until the chosen
+    completion and failure policies permit delivery. Select a distinct eligible thread (for
     dynamic work, a reusable thread in the same workspace). Queue once,
     verify the same job identity on replay, confirm the handoff references
-    every source and no unaccepted runtime text, complete the summary turn
+    accepted sources and identifies omitted failed/cancelled sources without
+    their unaccepted runtime text, complete the summary turn
     and independently review it. Verify that a failed summary does not
     change accepted source jobs. Disable capture and check that retained
     runtime text is suppressed in the report.
+
+20. Agent lifecycle: authorize a version-2 execution plan with two distinct
+    agents and three stage assignments, including two on one agent. Choose
+    distinct authorized runtime selections. Verify only two threads are
+    created, the later same-agent stage waits for accepted predecessor
+    evidence, and it uses the same Codex thread and model binding after
+    restart. Verify provider revocation prevents affected execution and an
+    ambiguous creation does not allocate a replacement thread.
+
+21. Profile assets: save a custom role and a multi-stage team explicitly;
+    confirm no runtime allocation occurs. Load a copy, change role/stage
+    instructions, save a revision and verify stale edits conflict. Import
+    the team into a new plan, verify fresh identities and new workspace
+    and runtime authorization. Confirm an already authorized plan retains
+    its copied instructions after asset revision. Verify restart persistence
+    and operator-only access; no actual inference is needed for asset CRUD.
+
+22. AI planning: enable runtime text capture, create an idle dedicated reusable
+    planner thread in an authorized workspace, choose a small agent/stage budget
+    and optionally reference saved profile revisions. Generate a proposal;
+    confirm only one planner turn is dispatched and no team workflow is created.
+    Verify the installed runtime returns a complete final-answer JSON item.
+    Import, edit, preview and explicitly authorize the resulting plan. Repeat
+    with invalid JSON, over-budget graph, interrupted turn and capture disabled.
+    No invalid output may dispatch a team; fixture tests do not verify inference.
+
+23. Evidence-driven revision: hold an executing version-2 workflow before
+    accepting its first completed stage; verify new dispatches remain held
+    after acceptance and restart. Revise only never-dispatched stages,
+    add or remove a future stage, check immutable evidence/history and
+    reject stale revision or reuse of removed stage ID. Authorize while held,
+    explicitly resume, verify the effective report and actual thread reuse.
+    Never rewrite uncertain or failed runtime history.
+
+24. Native composition and terminal delivery: use a disposable configured
+    workspace and an installed Codex with known sandbox/approval settings.
+    Authorize a plan with independent agents, a runtime-completed stage,
+    a manual decision gate and an explicitly selected failure policy. Confirm
+    thread/start, thread/resume and turn/start do not override native permissions;
+    trigger a benign approval, verify it waits for the authenticated operator,
+    and verify independent work can continue. Repeat with each failure policy,
+    preserving running work and reporting only accepted results with omitted
+    source IDs; confirm settled allocations release Buddy capacity. Verify old
+    plans and reusable sessions retain their original restricted posture.
+    Run a real Plan-X and GAD-MEM MCP retrieval through the installed runtime
+    using non-sensitive test data; check actual results reach the consuming
+    agent and final summary. Record installed version, real tool-call evidence
+    and observed outcome separately from controlled WS/browser fixtures.

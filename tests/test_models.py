@@ -10,7 +10,7 @@ from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.models import ModelCatalog, read_models, verify_selection
 from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.rpc import create_readonly_thread, discover_models, run_connection
+from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
 from codex_buddy.store import Store, encode
 
 
@@ -184,14 +184,14 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             models = await discover_models(cfg, "allowed")
             assert len(models) == 1
             assert [method for method, _ in responses] == ["initialize", "model/list"]
-            assert await create_readonly_thread(cfg, selection) == "owned"
+            assert await create_workspace_thread(cfg, selection) == "owned"
             start = responses[-1][1]
             assert start["model"] == selection["model"]
             assert start["modelProvider"] == selection["provider"]
             assert start["sandbox"] == "read-only"
             mismatch[0] = True
             with pytest.raises(ValueError):
-                await create_readonly_thread(cfg, selection)
+                await create_workspace_thread(cfg, selection)
             store = Store(":memory:")
             try:
                 jobs = Jobs(store)

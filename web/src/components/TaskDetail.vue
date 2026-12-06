@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import { useObserverStore } from '../stores/observer'
 import { ApiError, describeError } from '../api/client'
-import { dependenciesOf, formatTime, roleLabel, shortId, titleOf } from '../domain/jobs'
+import { dependenciesOf, formatTime, jobRoleLabel, shortId, titleOf } from '../domain/jobs'
 import type { Job, TurnEvidence } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 
@@ -68,7 +68,7 @@ async function control(action:'steer'|'interrupt'){
 </script>
 <template>
   <div class="min-w-0">
-    <div class="flex items-start justify-between gap-3 mb-3"><div class="min-w-0"><p class="help">{{job.kind==='summary'?'Summary':roleLabel[job.role]}} · {{job.transport}}</p><h3 class="font-semibold text-base break-words">{{titleOf(job)}}</h3></div><StatusPill :state="job.state"/></div>
+    <div class="flex items-start justify-between gap-3 mb-3"><div class="min-w-0"><p class="help">{{jobRoleLabel(job)}} · {{job.transport}}</p><h3 class="font-semibold text-base break-words">{{titleOf(job)}}</h3></div><StatusPill :state="job.state"/></div>
     <p v-if="job.state==='uncertain'" class="alert mb-3">Delivery or completion is uncertain. Inspect the runtime before recording an independent decision. Do not resubmit blindly.</p>
     <p v-if="job.state==='queued' && deps.some(d=>d.job?.state!=='accepted')" class="alert mb-3">Waiting for accepted predecessor evidence. Missing predecessors may be outside the bounded queue snapshot.</p>
     <p v-if="job.state==='accepted'&&job.completion_policy==='runtime_completed'" class="alert mb-3">Runtime-only completion; no independent artifact validation.</p>

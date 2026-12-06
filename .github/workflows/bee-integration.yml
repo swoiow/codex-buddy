@@ -1,15 +1,22 @@
 name: Authorized Bee integration
 
-# No public PR code runs on a private runner or with private credentials.
+# No fork PR event, no private runner, no automatic ordinary code-push test.
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/adaptive-composition]
+    paths: ['.github/workflows/bee-integration.yml']
 
 permissions:
   contents: read
 
+concurrency:
+  group: bee-integration-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   integration:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/adaptive-composition'
     runs-on: ubuntu-latest
     environment: bee-integration
     timeout-minutes: 15
@@ -20,14 +27,100 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-      - name: Install authorized Bee wheel from configured package index
+      - name: Install authorized Bee wheel and Buddy dependencies
         env:
-          PIP_INDEX_URL: ${{ secrets.BEE_PIP_INDEX_URL }}
+          GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
+        shell: bash
         run: |
-          test -n "$PIP_INDEX_URL" || { echo 'Configure BEE_PIP_INDEX_URL in the protected environment'; exit 1; }
-          python -m pip install -e '.[test]'
-          python -m pip check
+          set -euo pipefail
+          export PIP_DISABLE_PIP_VERSION_CHECK=1
+          export PIP_NO_CACHE_DIR=1
+          # Never publish raw installer diagnostics or URL-derived filenames.
+          # Private wheel URI is not a package index. Resolve public dependencies on PyPI.
+          unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL
+          export PIP_CONFIG_FILE=/dev/null
+          export PIP_INDEX_URL=https://pypi.org/simple
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          diagnose() {
+            python - "$temp/pip.log" <<'PY'
+          import pathlib, re, sys
+          message = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          lower = message.lower()
+          codes = sorted(set(re.findall(r'\b(?:401|403|404|410|429|500|502|503|504)\b(?=\s+(?:client|server|error|forbidden|unauthorized|not found|too many))', lower)))
+          if codes:
+              print("Installer HTTP status:", ", ".join(codes))
+          patterns = [
+              ("not a supported wheel", "Wheel tags incompatible with runner"),
+              ("invalid wheel", "Invalid wheel archive or metadata"),
+              ("not a valid wheel filename", "Invalid wheel filename"),
+              ("requires a different python", "Python version incompatible"),
+              ("no matching distribution", "No matching dependency distribution"),
+              ("could not find a version that satisfies", "Dependency candidate unavailable"),
+              ("resolutionimpossible", "Dependency version conflict"),
+              ("certificate_verify_failed", "TLS certificate validation failed"),
+              ("connection refused", "Connection refused"),
+              ("temporary failure in name resolution", "DNS resolution failed"),
+              ("read timed out", "Download timed out"),
+              ("invalid requirement", "Invalid package requirement or URI"),
+              ("not a zip file", "Response is not a valid ZIP wheel"),
+              ("metadata has", "Wheel project metadata mismatch"),
+          ]
+          found = [label for pattern, label in patterns if pattern in lower]
+          for label in found:
+              print(label)
+          # Permit only package identifiers and PEP 440-style version specifiers.
+          candidates = re.findall(
+              r"(?:could not find a version that satisfies the requirement|no matching distribution found for)\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?:\[[A-Za-z0-9_,.-]+\])?([<>=!~0-9A-Za-z.,*+-]{0,120})(?=\s|$|\()",
+              message, flags=re.IGNORECASE,
+          )
+          for name, spec in sorted(set(candidates)):
+              if not spec or re.fullmatch(r"[<>=!~][<>=!~0-9A-Za-z.,*+-]{0,119}", spec):
+                  print("Unavailable dependency:", name + spec)
+          if not codes and not found:
+              print("Unclassified installer error; raw output withheld.")
+          PY
+          }
+          if [[ -n "$GH_BEE_ASGI_URI" ]]; then
+            echo 'Downloading Bee-ASGI wheel (without dependencies).'
+            if ! python -m pip download --no-deps --dest "$temp" "bee-asgi @ $GH_BEE_ASGI_URI" >"$temp/pip.log" 2>&1; then
+              diagnose
+              exit 1
+            fi
+            shopt -s nullglob
+            wheels=("$temp"/*.whl)
+            if [[ "${#wheels[@]}" != 1 ]]; then
+              echo 'Expected exactly one downloaded wheel.'
+              exit 1
+            fi
+            echo 'Wheel download completed; resolving exact wheel and Buddy together.'
+            python - "${wheels[0]}" <<'PY'
+          import email, re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as wheel:
+              names = [name for name in wheel.namelist() if name.endswith(".dist-info/METADATA")]
+              if len(names) != 1:
+                  sys.exit("Expected exactly one wheel metadata record.")
+              metadata = email.message_from_bytes(wheel.read(names[0]))
+              version = metadata.get("Version", "")
+              if re.fullmatch(r"[0-9][A-Za-z0-9.+!-]{0,79}", version):
+                  print("Downloaded Bee-ASGI version:", version)
+          PY
+            if ! python -m pip install "${wheels[0]}[rt-dev]" -e '.[test]' >"$temp/pip.log" 2>&1; then
+              diagnose
+              exit 1
+            fi
+          else
+            echo 'Configure the GH_BEE_ASGI_URI secret in the protected environment.'
+            exit 1
+          fi
+          if ! python -m pip check >/dev/null 2>&1; then
+            echo 'Installed package dependency check failed.'
+            exit 1
+          fi
       - name: Require actual framework and run full strict suite
         run: |
-          python -c 'import beeapi, httpx; print("Real framework imports OK")'
-          python -m pytest -q -W error tests
+          python -c 'from importlib.metadata import version; import beeapi, httpx; print("Bee-ASGI", version("bee-asgi"), "imports OK")'
+          python -m pytest -q -W error --tb=no tests
+      # Parallel audit scenarios exercise native policy inheritance and human approval
+      # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
+      # Restricted model-selection and immutable profile regression tests also run here.

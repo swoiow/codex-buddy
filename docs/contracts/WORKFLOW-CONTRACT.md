@@ -3,8 +3,8 @@
 Jobs is the durable dispatch authority. An authorized job carries a UUID,
 session, transport, role, prompt, dependencies and optional due time.
 Repeated submission with the same identity must match the existing job
-contract. The roles are operator, architect, analyst, backend, frontend
-and auditor.
+contract. Legacy configured routing roles are operator, architect, analyst, backend,
+frontend and auditor. They do not define the universe of agent expertise.
 
 ## Dispatch and acceptance
 
@@ -14,12 +14,21 @@ runtime turn enters verifying by default; failed or interrupted turns
 enter failed. Ambiguous execution is uncertain and is not blindly retried.
 An operator supplies evidence to accept or fail a verifying/uncertain
 job, or cancel a queued job. Dependent jobs require every predecessor
-to be accepted, and receive its accepted evidence as data.
+to be accepted, and receive its review evidence as data. App Server
+handoffs also carry exact predecessor thread/turn references and the
+existing runtime result projection, with text only when capture is enabled.
+Pending result projection delays dependent dispatch until it settles.
+Unavailable output is explicit and does not masquerade as a result.
+Text is bounded to 16,000 characters shared across predecessors; any clipped
+output is marked truncated. Use Workspace or existing MCP references for
+larger artifacts. No separate result or memory store is introduced.
 
-A standalone App Server operator job may explicitly choose
+A standalone App Server operator job or an explicitly authorized plan stage may choose
 `completion_policy=runtime_completed`. A successful matching runtime turn
 then satisfies that job's completion gate without artifact or business
-validation. Team and Hook jobs cannot use this policy.
+validation. Legacy static team and Hook jobs cannot use this policy. The
+ledger retains the completion policy and exposes runtime-only evidence; an
+accepted dispatch gate does not imply independent artifact verification.
 
 GET/POST `/api/v1/jobs` lists or queues authorized jobs; POST
 `/api/v1/jobs/{job_id}/review` records an operator review. These routes
@@ -77,7 +86,7 @@ the same role. The allocation service persists intent before calling
 Codex; only after all assignments are ready are jobs enqueued atomically.
 Ambiguous creation stops preparation in uncertain state; no automatic
 recreation or deletion. Preparing/active allocation capacity is 16.
-The service requests read-only Codex sandbox, no sandbox network access
+For the legacy dynamic endpoint, the service requests read-only Codex sandbox, no sandbox network access
 and approval policy never, verifies the posture on creation/resume, and
 applies restrictions on turn start. These are Codex execution constraints,
 not a sandbox guarantee for external tools. Dynamic writable worktrees
@@ -97,13 +106,19 @@ queue. The report contains preparation state, source status counts, source
 job/role/turn identities, predecessor IDs, unaccepted dependencies,
 operator review evidence and exact-turn runtime projection. Runtime text
 obeys the capture flag, and missing/partial/truncated output is not
-acceptance. Failed/cancelled source work blocks summary authorization.
+acceptance. A plan may explicitly authorize `continue_independent` (cancel only
+unreachable descendants) or `stop_pending` (cancel all undispatched stages).
+Active or uncertain work is never silently cancelled; history is preserved.
+Legacy plans without a policy retain their original manual failure handling.
 The report is a projection, not a new state machine.
 
 POST /api/v1/workflows/{workflow_id}/summary accepts only a server-authorized
-session. All original source jobs must be manually accepted with evidence.
+session. All original source jobs must have satisfied their authorized
+completion gates, or a policy-authorized workflow must be settled with at least one accepted
+source and failed/cancelled sources. Partial synthesis depends only on accepted
+sources and identifies all missing source IDs and states.
 The summary is a distinct kind of ordinary Jobs Ledger job in the same
-workflow, depends on every original source, uses a stable derived UUID and
+workflow, depends on all eligible accepted sources, uses a stable derived UUID and
 requires manual review. One summary per workflow, including a failed or
 cancelled summary; repeating the same target returns the existing job,
 changing the target is rejected. Original DAG replay still checks only
@@ -115,8 +130,9 @@ threads. Dynamic workflows require a ready reusable thread in the same
 authorized workspace; create it from Threads if necessary. The summary
 inherits that thread's existing execution policy and model binding.
 Configured static threads are not a new read-only security boundary.
-The summary prompt sends accepted review evidence and source job IDs via
-the existing handoff mechanism, not raw captured runtime text. Summary
+The summary prompt uses the same predecessor handoff mechanism: review
+evidence, job and native turn references, and bounded captured runtime
+output when permitted. Summary
 output is a synthesis, not independent audit or proof of source acceptance.
 Review both source evidence and the resulting synthesis before use.
 
@@ -135,3 +151,152 @@ configuration remains deployment-owned TOML. The shared model selector is availa
 dynamic teams; see the [App Server Contract](APP-SERVER-CONTRACT.md).
 Existing targets retain their runtime binding. Arbitrary workspace creation
 is not exposed.
+
+## Explicit task-driven composition
+
+POST /api/v1/plans accepts an authenticated operator-authorized version 1 or 2
+execution plan: UUID id, workspace_id, objective, role definitions
+(id, name, base_prompt), agent instances (id, role_id), stage assignments
+(id, agent_id, stage, task, acceptance, depends_on), and optional shared
+runtime selection. No role registration is required. Each role may have
+multiple agents; version 1 requires one assignment per agent and at most
+8 agents. Version 2 accepts up to 8 agents and 32 stage assignments. Each
+agent has its own optional model/provider selection; an omitted selection
+inherits the shared selection, an explicit empty object uses runtime defaults.
+Assignments for the same agent run in authored order: the compiler adds the
+previous same-agent assignment as a mandatory accepted predecessor. Cycles
+including these implicit dependencies are rejected. Every role and agent
+must be used; missing references, duplicate
+IDs, cycles, empty criteria and excessive prompt size are rejected before
+provisioning. Workspace authority remains server-owned. Newly authorized plans
+inherit the installed Codex sandbox and approval policy: Buddy does not supply
+sandbox or approval overrides at start, resume or dispatch. Native allocation
+mode is persisted; pre-existing plans and reusable sessions remain read-only.
+The existing Approval Broker handles supported runtime requests only when
+operator approval mode is enabled. Otherwise requests are declined.
+
+The normalized plan and selection are persisted with the existing dynamic
+workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with
+operator authentication. Reusing an ID requires identical normalized plan,
+workspace and runtime selection. Each assignment compiles to a job on its
+owning agent's independent thread (one per assignment in v1). New UI plans
+use `runtime_completed` for ordinary stages; select `manual` at necessary
+operator decision gates. Omitted stage policy retains legacy manual review.
+The authorization preview shows the policy for every stage; failure strategy
+must be selected explicitly in the editor.
+Version 2 reserves capacity by unique agents rather than assignments, and
+restores the exact thread and per-agent runtime binding after restart. A
+failed or unaccepted stage blocks subsequent stages of that agent. Different
+agents can run concurrently when their predecessors are accepted. The generic
+operator routing role does
+not restrict descriptive expertise. The assembled prompt includes base,
+objective, stage, task and acceptance criteria. Job assignment metadata
+preserves agent, role and stage identity in reports and accepted handoff.
+
+The Teams workspace supports manual composition and explicit authorization
+preview. No execution occurs during drafting. Version 2 exposes agent instances separately from stage assignments in the
+editor and records effective selection in the authorization preview. Adaptive replanning and reuse of a plan-owned agent across separate workflows
+are not yet supported.
+
+## Optional profile assets
+
+The profile library is not a role allowlist and never participates in
+execution authorization. It stores explicit user-authored role bases
+(name, base_prompt) or reusable team structures (roles, agents, assignments).
+Team structures include reusable stage instructions, acceptance criteria
+and DAG dependencies, not a run objective, workspace, model binding,
+thread identity, execution state, credentials or captured evidence.
+Templates use the same structural compiler and limits as version-2 plans.
+Saving and reading assets never enqueue jobs or allocate threads.
+
+All routes are operator-authenticated. GET /api/v1/profiles lists current
+metadata; GET /api/v1/profiles/{profile_id} returns the latest revision;
+GET /api/v1/profiles/{profile_id}/revisions/{revision} reads an exact historical
+revision. POST /api/v1/profiles takes id, kind, name, content and expected_revision
+(0 for creation). An edit appends a revision using compare-and-swap; stale
+conflicting edits return 409. Exact retries and unchanged current content
+are idempotent. Kind cannot change. Bounds: 128 assets, 64 revisions per
+asset, 96,000 encoded content bytes. No automatic save, delete or archive.
+
+The composition editor imports a detached editable copy with fresh role,
+agent and assignment identities and remapped dependencies. Importing a team
+requires confirmation before replacing a populated draft; it retains the
+current objective and workspace but clears runtime selections. Users may
+add or remove roles, agents and stages, explicitly save a new asset or
+append a revision to the imported asset. Authorization still requires the
+normal plan preview, workspace and runtime checks. The execution plan
+contains the copied content, not live profile references. Editing an asset
+cannot alter a queued or executing plan. Historical revisions are readable
+through the API; the editor loads the latest revision.
+
+## Task-driven initial planning
+
+AI planning is optional and advertised only with authorized workspaces and
+runtime text capture. POST /api/v1/planning accepts a UUID request id,
+session (an idle ready reusable read-only thread in the same workspace),
+workspace_id, objective, max_agents (1–8), max_stages (1–32), and up to two
+explicit profile id/revision references. The selected planner inherits its
+existing runtime binding. The prompt includes only the supplied objective,
+budget and selected exact profile content; context is limited to 16,000
+characters. Existing thread conversation can influence the model; use a
+dedicated planner session to isolate unrelated context. The read-only
+sandbox and approval policy remain unchanged; a prompt alone cannot prevent
+external tool access or guarantee inference budget.
+
+The request and one kind=planner job are persisted atomically, with exact
+idempotent replay. The standalone job uses runtime-only completion, not
+business acceptance, and cannot be a predecessor of a business job.
+GET /api/v1/planning lists the latest 50 requests; GET /api/v1/planning/{id}
+reads the exact request and derived result. All routes require operator
+authority and capture consent. No new workflow or team thread is allocated
+by generating a proposal.
+
+Only a completed exact-turn, complete, nontruncated final-answer projection
+can become a proposal. The output must be a JSON object containing rationale,
+roles, agents and assignments only, with no model selection, workspace,
+permissions or execution identity. The normal plan compiler validates
+references, DAG, stage order, prompt sizes and the requested member/stage
+bounds. Invalid, incomplete, missing or uncertain output produces no proposal
+and does not retry automatically. The evidence digest identifies the source
+output, not business acceptance. Planner output is not trusted instructions.
+
+The editor previews the proposal and imports a detached draft, remapping
+all identities and dependencies, clearing runtime selections. Import is
+limited to the current objective/workspace; an existing draft requires
+replacement confirmation. Users can edit the draft, then explicitly review
+and authorize it through POST /api/v1/plans. Proposal generation budgets
+apply to model output; subsequent human edits follow the normal plan limits.
+No automatic profile save, execution, replanning, or model inference retry.
+
+## Evidence-driven revision (first increment)
+
+Version-2 submitted plans can hold new dispatches without interrupting
+in-flight turns. The durable hold is checked by Jobs.claim and survives
+restart. Revision is allowed only when at least one stage is independently
+accepted with turn and evidence, every remaining stage is never-dispatched
+and queued, and no summary exists. Failed, cancelled, verifying, running,
+dispatching or uncertain work is not rewritten. Resume is explicit.
+
+GET /api/v1/plans/{workflow_id}/revision returns the effective plan,
+revision, hold state, boundary digest, accepted review evidence and history
+metadata. POST .../revision/control takes action (hold or resume) and
+expected_revision. POST .../revision takes a UUID id, expected_revision,
+boundary, reason and the complete revised assignment list. It atomically
+validates current authority, held boundary, immutable accepted assignments,
+same-agent ordering, DAG and capacity. No new runtime allocation is
+performed in this increment. Existing roles, agent identities and runtime
+bindings remain fixed; each agent must retain at least one assignment.
+Queued stages can be edited, reassigned to an existing agent, added or
+removed. Removed stages become cancelled superseded tombstones and cannot
+reuse their identity; they are excluded from the effective report/queue.
+Revision authorization does not release the hold. All routes are operator-only.
+
+The original plan and initial submission identity remain immutable.
+GET /api/v1/plans/{workflow_id}/revisions/{revision} reads an exact snapshot
+with its authorization request and accepted evidence. Limits: 16 total
+revisions, 32 effective assignments, 128 historical stage identities.
+Revision requests are idempotent by exact UUID and request body. The
+effective report and summary use only the current graph; summary creation is
+blocked while held. Existing profile or runtime changes cannot rewrite
+accepted history. New agent allocation and model-generated revision
+proposals are not implemented in this first increment.

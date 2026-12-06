@@ -117,10 +117,17 @@ export const useOperatorStore = defineStore('operator', () => {
     notice.value = ''
     let sent = false
     try {
-      const selection = (body as { selection?: ModelSelection }).selection
-      if (selection) {
-        const catalog = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider: selection.provider })
-        if (current !== generation || !connection.writeEnabled) return
+      const plan = body as { selection?: ModelSelection; agents?: { selection?: ModelSelection }[] }
+      const selections = [plan.selection, ...(path === 'plans' ? (plan.agents ?? []).map(agent=>agent.selection) : [])]
+      const catalogs = new Map<string | null, ModelCatalog>()
+      for (const selection of selections) {
+        if (!selection) continue
+        let catalog = catalogs.get(selection.provider)
+        if (!catalog) {
+          catalog = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider: selection.provider })
+          if (current !== generation || !connection.writeEnabled) return
+          catalogs.set(selection.provider, catalog)
+        }
         if (catalog.provider !== selection.provider || !catalog.models.some(model => model.model === selection.model)) {
           error.value = 'Selected model is no longer in the runtime catalog. Refresh the selection.'
           return
@@ -146,6 +153,39 @@ export const useOperatorStore = defineStore('operator', () => {
         busy.value = false
         await refresh()
       }
+    }
+  }
+  async function readRevision<T>(workflow: string, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.plan_revisions) return null
+    const current = generation
+    try {
+      const value = await operatorRequest<T>(credential, 'plans/'+encodeURIComponent(workflow)+'/revision', undefined, signal)
+      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
+    } catch (cause) {
+      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+      throw cause
+    }
+  }
+  async function readPlanning<T>(id?: string, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.ai_planning) return null
+    const current = generation
+    try {
+      const value = await operatorRequest<T>(credential, 'planning' + (id ? '/'+encodeURIComponent(id) : ''), undefined, signal)
+      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
+    } catch (cause) {
+      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+      throw cause
+    }
+  }
+  async function readProfiles<T>(id?: string, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.profile_assets) return null
+    const current = generation
+    try {
+      const value = await operatorRequest<T>(credential, 'profiles' + (id ? '/'+encodeURIComponent(id) : ''), undefined, signal)
+      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
+    } catch (cause) {
+      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+      throw cause
     }
   }
   async function readReport(workflow: string, signal?: AbortSignal) {
@@ -192,5 +232,5 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
-    readReport, readModels, readEvidence, readFact, reconcile }
+    readRevision, readPlanning, readProfiles, readReport, readModels, readEvidence, readFact, reconcile }
 })

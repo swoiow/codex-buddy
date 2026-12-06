@@ -11,7 +11,7 @@ from .approval import APPROVAL_METHODS, approval_response
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
 from .models import read_models, runtime_params, verify_selection
-from .protocol import require_request, verify_readonly_thread
+from .protocol import require_request, verify_native_thread, verify_readonly_thread
 from .store import encode
 
 
@@ -238,25 +238,28 @@ async def discover_models(cfg, provider):
             await asyncio.gather(reader, return_exceptions=True)
 
 
-async def create_readonly_thread(cfg, selection=None):
+async def create_workspace_thread(cfg, selection=None, *, native=False):
     """Create one persistent thread, with no implicit turn or permission escalation."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
         rpc = Rpc(ws, None, None, False, write_enabled=True, request_timeout=cfg.request_timeout)
         reader = asyncio.create_task(rpc.read())
         try:
             await initialize_connection(rpc)
-            result = await rpc.request(
-                "thread/start",
-                {
-                    "cwd": cfg.dynamic_workspace,
-                    "sandbox": "read-only",
-                    "approvalPolicy": "never",
-                    "ephemeral": False,
-                    **runtime_params(selection),
-                },
-            )
+            params = {
+                "cwd": cfg.dynamic_workspace,
+                "ephemeral": False,
+                **runtime_params(selection),
+            }
+            if not native:
+                params.update(sandbox="read-only", approvalPolicy="never")
+            result = await rpc.request("thread/start", params)
             verify_selection(result, selection)
-            return verify_readonly_thread(result)["id"]
+            thread = (
+                verify_native_thread(result, cfg.dynamic_workspace)
+                if native
+                else verify_readonly_thread(result)
+            )
+            return thread["id"]
         finally:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)
@@ -272,6 +275,7 @@ async def run_connection(
     evidence=None,
     *,
     readonly_thread=False,
+    native_workspace=False,
     selection=None,
 ):
     """Initialize and operate a dedicated App Server connection."""
@@ -306,11 +310,15 @@ async def run_connection(
                         **runtime_params(selection),
                     }
                 )
+            elif native_workspace:
+                params.update(runtime_params(selection))
             resumed = await rpc.request("thread/resume", params)
             verify_selection(resumed, selection)
             thread = (
                 verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
             )
+            if native_workspace:
+                thread = verify_native_thread(resumed, cfg.dynamic_workspace)
             if thread.get("id") != cfg.thread_id:
                 raise RuntimeError("unexpected thread")
             status = thread.get("status", {})
@@ -322,7 +330,11 @@ async def run_connection(
                     await reader
                     return
                 if cfg.enable_write and not rpc.busy:
-                    job = jobs.claim(cfg.thread_id, "app-server")
+                    job = jobs.claim(
+                        cfg.thread_id,
+                        "app-server",
+                        evidence=evidence if cfg.capture_text else None,
+                    )
                     if job:
                         rpc.busy = True
                         try:
@@ -331,7 +343,12 @@ async def run_connection(
                                 "input": [
                                     {
                                         "type": "text",
-                                        "text": render_prompt(job, jobs.handoff(job)),
+                                        "text": render_prompt(
+                                            job,
+                                            jobs.handoff(
+                                                job, evidence, capture_text=cfg.capture_text
+                                            ),
+                                        ),
                                     }
                                 ],
                             }
@@ -386,6 +403,7 @@ async def supervise_connection(
     evidence=None,
     *,
     readonly_thread=False,
+    native_workspace=False,
     selection=None,
 ):
     """Reconnect an owned thread; provisioning and static teams use the same loop."""
@@ -400,6 +418,7 @@ async def supervise_connection(
                 approvals,
                 evidence,
                 readonly_thread=readonly_thread,
+                native_workspace=native_workspace,
                 selection=selection,
             )
         except (

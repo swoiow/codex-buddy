@@ -4,12 +4,15 @@ import asyncio
 from uuid import uuid4
 
 import pytest
+from cells import json
+from websockets.asyncio.server import serve
 
 
 pytest.importorskip("beeapi")
 httpx = pytest.importorskip("httpx")
 from codex_buddy.app import create_app
 from codex_buddy.config import Config
+from codex_buddy.store import encode
 
 
 def test_read_only_http():
@@ -60,6 +63,32 @@ def test_operator_capability_projection():
                 assert projection.status_code == 200
                 assert projection.json()["features"]["dynamic_teams"] is False
                 assert projection.json()["features"]["reusable_threads"] is False
+                assert (await client.get("/api/v1/planning")).status_code == 401
+                assert (await client.get("/api/v1/planning", headers=headers)).status_code == 403
+                assert (await client.get("/api/v1/profiles")).status_code == 401
+                assert (await client.post("/api/v1/profiles", json={})).status_code == 401
+                profile = {
+                    "id": str(uuid4()),
+                    "kind": "role",
+                    "name": "Test role",
+                    "expected_revision": 0,
+                    "content": {"name": "Reviewer", "base_prompt": "Review evidence."},
+                }
+                saved = await client.post("/api/v1/profiles", json=profile, headers=headers)
+                assert saved.status_code == 200
+                assert saved.json()["revision"] == 1
+                profile_path = f"/api/v1/profiles/{profile['id']}"
+                loaded = await client.get(profile_path, headers=headers)
+                assert loaded.status_code == 200
+                assert loaded.json()["content"] == profile["content"]
+                revision_path = f"/api/v1/plans/{uuid4()}/revision"
+                assert (await client.get(revision_path)).status_code == 401
+                assert (await client.get(revision_path, headers=headers)).status_code == 409
+                control = {"action": "hold", "expected_revision": 1}
+                response = await client.post(
+                    revision_path + "/control", json=control, headers=headers
+                )
+                assert response.status_code == 409
                 assert (await client.get("/api/v1/sessions")).status_code == 401
                 assert (await client.get("/api/v1/sessions", headers=headers)).json() == {
                     "sessions": []
@@ -82,5 +111,337 @@ def test_operator_capability_projection():
                 assert not response.json()["approvals_enabled"]
         finally:
             await app.stop()
+
+    asyncio.run(scenario())
+
+
+async def wait_for(read, predicate):
+    """Wait for an observed business state, never a fixed sleep as a success condition."""
+    async with asyncio.timeout(25):
+        while True:
+            value = await read()
+            if predicate(value):
+                return value
+            await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("failed_branch", [False, True])
+def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
+    """Real Bee HTTP, persisted DAG, supervisor and WS; controlled model outputs only."""
+
+    async def scenario():
+        allocations = {}
+        turns = {}
+        delivered = {}
+        responses = {}
+        requests = []
+        # Unique artifacts prove data transfer, not matching a prewritten UI string.
+        findings = {key: str(uuid4()) for key in ("architecture", "frontend", "security")}
+
+        async def runtime(ws):
+            async for raw in ws:
+                message = json.loads(raw)
+                if "id" not in message:
+                    continue
+                if "method" not in message:
+                    responses[message["id"]] = message
+                    continue
+                method = message["method"]
+                params = message["params"]
+                requests.append((method, params))
+                result = {}
+                if method == "thread/start":
+                    thread = "thread-" + str(len(allocations) + 1)
+                    allocations[thread] = params
+                elif method == "thread/resume":
+                    thread = params["threadId"]
+                if method in ("thread/start", "thread/resume"):
+                    result = {
+                        "thread": {"id": thread, "status": {"type": "idle"}},
+                        "cwd": allocations[thread]["cwd"],
+                        "sandbox": (
+                            {"type": "readOnly", "networkAccess": False}
+                            if thread == "thread-1"
+                            else {"type": "workspaceWrite", "networkAccess": False}
+                        ),
+                        "approvalPolicy": "never" if thread == "thread-1" else "on-request",
+                    }
+                elif method == "turn/start":
+                    turn = str(uuid4())
+                    turns[turn] = (ws, params["threadId"], params["input"][0]["text"])
+                    result = {"turn": {"id": turn}}
+                elif method == "thread/items/list":
+                    turn = params["turnId"]
+                    assert turns[turn][1] == params["threadId"]
+                    result = {
+                        "data": [
+                            {
+                                "id": "answer-" + turn,
+                                "type": "agentMessage",
+                                "phase": "final_answer",
+                                "text": delivered[turn],
+                            }
+                        ],
+                        "nextCursor": None,
+                    }
+                await ws.send(encode({"id": message["id"], "result": result}))
+
+        async def finish(turn, status, output):
+            ws, thread, _ = turns[turn]
+            delivered[turn] = output
+            await ws.send(
+                encode(
+                    {
+                        "method": "turn/completed",
+                        "params": {
+                            "threadId": thread,
+                            "turn": {"id": turn, "status": status},
+                        },
+                    }
+                )
+            )
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = Config(
+                str(tmp_path / "audit.db"),
+                "h" * 32,
+                "r" * 32,
+                (),
+                enable_write=True,
+                operator_token="o" * 32,
+                app_server_url=f"ws://127.0.0.1:{port}",
+                capture_text=True,
+                enable_approvals=True,
+                workspaces=(("project", {"path": str(tmp_path.resolve())}),),
+            )
+            app = create_app(cfg)
+            await app.start()
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="http://test",
+                    headers={"Authorization": "Bearer " + "o" * 32},
+                ) as client:
+
+                    async def get(path):
+                        response = await client.get(path)
+                        assert response.status_code == 200
+                        return response.json()
+
+                    session = await client.post(
+                        "/api/v1/sessions",
+                        json={"id": str(uuid4()), "name": "Synthesis", "workspace_id": "project"},
+                    )
+                    assert session.status_code == 200
+                    sessions = await wait_for(
+                        lambda: get("/api/v1/sessions"),
+                        lambda value: any(item["available"] for item in value["sessions"]),
+                    )
+                    summary_thread = sessions["sessions"][0]["thread_id"]
+                    roles = [
+                        {"id": key, "name": key.title(), "base_prompt": "Audit the project."}
+                        for key in findings
+                    ]
+                    assignments = [
+                        {
+                            "id": key,
+                            "agent_id": key,
+                            "stage": key,
+                            "task": "Report findings for " + key,
+                            "acceptance": ["Give actionable evidence."],
+                            "depends_on": [],
+                            "completion_policy": (
+                                "manual" if key == "architecture" else "runtime_completed"
+                            ),
+                        }
+                        for key in findings
+                    ]
+                    assignments.append(
+                        {
+                            "id": "recommendation",
+                            "agent_id": "architecture",
+                            "stage": "recommendation",
+                            "task": "Combine architecture and frontend findings.",
+                            "acceptance": ["Preserve evidence from both disciplines."],
+                            "depends_on": ["architecture", "frontend"],
+                            "completion_policy": "runtime_completed",
+                        }
+                    )
+                    plan = {
+                        "id": str(uuid4()),
+                        "version": 2,
+                        "workspace_id": "project",
+                        "objective": "Review a project from independent disciplines.",
+                        "failure_policy": "continue_independent",
+                        "roles": roles,
+                        "agents": [{"id": key, "role_id": key} for key in findings],
+                        "assignments": assignments,
+                    }
+                    response = await client.post("/api/v1/plans", json=plan)
+                    assert response.status_code == 200
+                    report_path = f"/api/v1/workflows/{plan['id']}/report"
+
+                    async def report():
+                        return await get(report_path)
+
+                    def entries(value):
+                        return {
+                            json.loads(item["job"]["assignment"])["assignment_id"]: item
+                            for item in value["sources"]
+                        }
+
+                    # All three roots must actually reach turn/start before any result is sent.
+                    running = await wait_for(
+                        report, lambda value: value["source_counts"].get("running") == 3
+                    )
+                    roots = entries(running)
+                    assert len({roots[key]["job"]["session"] for key in findings}) == 3
+                    assert len(turns) == 3
+                    assert allocations[summary_thread]["sandbox"] == "read-only"
+                    assert response.json()["execution_mode"] == "native"
+                    native_threads = {roots[key]["job"]["session"] for key in findings}
+                    for thread in native_threads:
+                        assert not {"sandbox", "approvalPolicy"} & allocations[thread].keys()
+                    for method, params in requests:
+                        if method in ("thread/resume", "turn/start") and (
+                            params.get("threadId") in native_threads
+                        ):
+                            assert (
+                                not {"sandbox", "sandboxPolicy", "approvalPolicy"} & params.keys()
+                            )
+                    turn = roots["architecture"]["job"]["turn"]
+                    ws, thread, _ = turns[turn]
+                    await ws.send(
+                        encode(
+                            {
+                                "id": "native-approval",
+                                "method": "item/commandExecution/requestApproval",
+                                "params": {
+                                    "threadId": thread,
+                                    "turnId": turn,
+                                    "itemId": "command-1",
+                                    "command": "echo review",
+                                    "cwd": str(tmp_path.resolve()),
+                                },
+                            }
+                        )
+                    )
+                    pending = await wait_for(
+                        lambda: get("/api/v1/approvals"), lambda value: bool(value["pending"])
+                    )
+                    assert "native-approval" not in responses
+                    item = pending["pending"][0]
+                    decision = await client.post(
+                        "/api/v1/approvals/decide",
+                        json={"id": item["id"], "digest": item["digest"], "decision": "decline"},
+                    )
+                    assert decision.status_code == 200
+
+                    async def approval_result():
+                        return responses.get("native-approval")
+
+                    answer = await wait_for(approval_result, bool)
+                    assert answer["result"]["decision"] == "decline"
+                    for key in ("security", "frontend", "architecture"):
+                        state = "failed" if failed_branch and key == "security" else "completed"
+                        await finish(roots[key]["job"]["turn"], state, findings[key])
+
+                    settled = await wait_for(
+                        report,
+                        lambda value: (
+                            len(value["sources"]) == 4
+                            and all(
+                                entries(value)[key]["runtime"]
+                                and entries(value)[key]["runtime"]["state"] == "complete"
+                                for key in findings
+                            )
+                        ),
+                    )
+                    source = entries(settled)
+                    assert source["architecture"]["job"]["state"] == "verifying"
+                    assert source["frontend"]["job"]["state"] == "accepted"
+                    assert source["recommendation"]["job"]["state"] == "queued"
+                    assert len(turns) == 3
+                    assert source["security"]["job"]["state"] == (
+                        "failed" if failed_branch else "accepted"
+                    )
+                    for key, marker in findings.items():
+                        assert source[key]["runtime"]["text"] == marker
+                        if key != "architecture":
+                            continue
+                        key_id = source[key]["job"]["id"]
+                        review = await client.post(
+                            f"/api/v1/jobs/{key_id}/review",
+                            json={"decision": "accepted", "evidence": "Reviewed by operator."},
+                        )
+                        assert review.status_code == 200
+
+                    continued = await wait_for(
+                        report,
+                        lambda value: entries(value)["recommendation"]["job"]["state"] == "running",
+                    )
+                    next_job = entries(continued)["recommendation"]["job"]
+                    assert next_job["session"] == source["architecture"]["job"]["session"]
+                    prompt = turns[next_job["turn"]][2]
+                    # The downstream agent must receive the actual results, not only review text.
+                    assert all(findings[key] in prompt for key in ("architecture", "frontend"))
+                    assert findings["security"] not in prompt
+                    await finish(next_job["turn"], "completed", "Combined recommendations")
+                    await wait_for(
+                        report,
+                        lambda value: (
+                            entries(value)["recommendation"]["job"]["state"] == "accepted"
+                            and entries(value)["recommendation"]["runtime"]
+                            and entries(value)["recommendation"]["runtime"]["state"] == "complete"
+                        ),
+                    )
+                    final = await report()
+                    summary = await client.post(
+                        report_path.removesuffix("report") + "summary",
+                        json={"session": summary_thread},
+                    )
+                    if failed_branch:
+                        assert final["source_counts"] == {"accepted": 3, "failed": 1}
+                        assert final["source_state"] == "partial"
+                    else:
+                        assert final["source_counts"] == {"accepted": 4}
+                        assert final["source_state"] == "completed"
+                    assert summary.status_code == 200
+                    summary_id = summary.json()["id"]
+                    running_summary = await wait_for(
+                        report,
+                        lambda value: (
+                            value["summary"] and value["summary"]["job"]["state"] == "running"
+                        ),
+                    )
+                    turn = running_summary["summary"]["job"]["turn"]
+                    summary_prompt = turns[turn][2]
+                    assert all(
+                        marker in summary_prompt
+                        for key, marker in findings.items()
+                        if not failed_branch or key != "security"
+                    )
+                    assert "Combined recommendations" in summary_prompt
+                    if failed_branch:
+                        assert findings["security"] not in summary_prompt
+                        assert source["security"]["job"]["id"] in summary_prompt
+                    await finish(turn, "completed", "Audit synthesis")
+                    await wait_for(
+                        report,
+                        lambda value: (
+                            value["summary"]["job"]["state"] == "verifying"
+                            and value["summary"]["runtime"]
+                            and value["summary"]["runtime"]["state"] == "complete"
+                        ),
+                    )
+                    accepted = await client.post(
+                        f"/api/v1/jobs/{summary_id}/review",
+                        json={"decision": "accepted", "evidence": "Delivery checked."},
+                    )
+                    assert accepted.status_code == 200
+                    assert (await report())["summary"]["job"]["state"] == "accepted"
+            finally:
+                await app.stop()
 
     asyncio.run(scenario())

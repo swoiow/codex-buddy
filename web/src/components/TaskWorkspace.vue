@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
-import { formatTime, roleLabel, shortId, stateOf, titleOf } from '../domain/jobs'
+import { formatTime, jobRoleLabel, shortId, stateOf, titleOf } from '../domain/jobs'
 import type { Job, TeamWorkflow } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 import TaskDetail from './TaskDetail.vue'
 import WorkflowReport from './WorkflowReport.vue'
+import RevisionPanel from './RevisionPanel.vue'
 const props=defineProps<{selected:string}>()
 const emit=defineEmits<{select:[id:string]}>()
 const operator=useOperatorStore()
@@ -53,21 +54,22 @@ const counts=computed(()=>({
       <div class="grid gap-2 max-h-76 overflow-y-auto pr-1">
         <button v-for="item in filtered" :key="item.id" :data-testid="'task-row-'+item.id" class="rounded-lg border p-3 text-left min-w-0" :class="selected===item.id?'border-accent bg-emerald-50/40':'border-line hover:bg-canvas'" :aria-pressed="selected===item.id" @click="emit('select',item.id)">
           <div class="flex gap-2 items-start justify-between"><span class="font-medium line-clamp-2 break-words min-w-0">{{item.title}}</span><StatusPill :state="item.state"/></div>
-          <p class="help mt-1">{{item.jobs.length>1||item.preparation?item.jobs.length+' queued steps':item.jobs[0]?roleLabel[item.jobs[0].role]+' · '+formatTime(item.jobs[0].created):'Preparing'}}{{item.preparation?' · provisioning '+item.preparation.state:''}}</p>
+          <p class="help mt-1">{{item.jobs.length>1||item.preparation?item.jobs.length+' queued steps':item.jobs[0]?jobRoleLabel(item.jobs[0])+' · '+formatTime(item.jobs[0].created):'Preparing'}}{{item.preparation?' · provisioning '+item.preparation.state:''}}</p>
         </button>
       </div>
     </div>
     <section v-if="group" class="panel">
       <template v-if="group.preparation">
         <div class="flex items-center justify-between gap-2 mb-2"><div><h3 data-testid="thread-preparation" class="section-title">Thread preparation</h3><p v-if="group.preparation.selection?.model" class="help">{{group.preparation.selection.provider || 'Runtime default'}} · {{group.preparation.selection.model}}</p><p v-if="group.preparation.workspace_id" class="help">{{operator.capabilities?.workspaces.find(w=>w.id===group?.preparation?.workspace_id)?.label||group.preparation.workspace_id}}</p></div><StatusPill :state="group.preparation.state"/></div>
-        <div v-for="thread in group.preparation.threads" :key="thread.step" class="flex flex-wrap justify-between items-center gap-2 text-xs mb-2"><span class="mono">{{thread.step}} · {{thread.thread_id?shortId(thread.thread_id):'Not allocated'}}</span><StatusPill :state="thread.state"/></div>
+        <div v-for="thread in group.preparation.threads" :key="thread.step" class="flex flex-wrap justify-between items-center gap-2 text-xs mb-2"><span class="break-words min-w-0">{{thread.role_name||thread.step}} · {{thread.thread_id?shortId(thread.thread_id):'Not allocated'}}<span v-if="thread.assignments" class="help block">{{thread.assignments.length}} assignments · {{thread.selection?.model||'Runtime default'}}</span></span><StatusPill :state="thread.state"/></div>
         <p v-if="group.preparation.state==='uncertain'" class="alert mb-3">Allocation may have occurred. Inspect the runtime before creating another workflow.</p>
         <div class="border-t border-line my-3"></div>
       </template>
+      <RevisionPanel v-if="operator.capabilities?.features.plan_revisions && group.preparation?.plan_revision && group.preparation.state==='submitted'" :key="group.id" :workflow="group.id"/>
       <WorkflowReport v-if="operator.capabilities?.features.workflow_reports && (group.preparation || group.jobs.some(j=>j.workflow))" :key="group.id" :workflow="group.id"/>
       <div v-if="group.jobs.length>1" class="grid gap-2 mb-4">
         <h3 class="section-title">Team steps</h3>
-        <button v-for="step in group.jobs" :key="step.id" class="flex items-center justify-between gap-2 text-left rounded-lg border p-2" :class="job?.id===step.id?'border-accent':'border-line'" :aria-pressed="job?.id===step.id" @click="selectedJob=step.id"><span class="min-w-0 break-words"><b>{{step.kind==='summary'?'Summary':roleLabel[step.role]}}</b><span class="help block line-clamp-1">{{titleOf(step)}}</span></span><StatusPill :state="step.state"/></button>
+        <button v-for="step in group.jobs" :key="step.id" class="flex items-center justify-between gap-2 text-left rounded-lg border p-2" :class="job?.id===step.id?'border-accent':'border-line'" :aria-pressed="job?.id===step.id" @click="selectedJob=step.id"><span class="min-w-0 break-words"><b>{{jobRoleLabel(step)}}</b><span class="help block line-clamp-1">{{titleOf(step)}}</span></span><StatusPill :state="step.state"/></button>
       </div>
       <TaskDetail v-if="job" :key="job.id" :job="job"/>
       <p v-else class="empty">Waiting for thread preparation and atomic job submission.</p>
