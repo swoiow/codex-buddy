@@ -14,7 +14,14 @@ runtime turn enters verifying by default; failed or interrupted turns
 enter failed. Ambiguous execution is uncertain and is not blindly retried.
 An operator supplies evidence to accept or fail a verifying/uncertain
 job, or cancel a queued job. Dependent jobs require every predecessor
-to be accepted, and receive its accepted evidence as data.
+to be accepted, and receive its review evidence as data. App Server
+handoffs also carry exact predecessor thread/turn references and the
+existing runtime result projection, with text only when capture is enabled.
+Pending result projection delays dependent dispatch until it settles.
+Unavailable output is explicit and does not masquerade as a result.
+Text is bounded to 16,000 characters shared across predecessors; any clipped
+output is marked truncated. Use Workspace or existing MCP references for
+larger artifacts. No separate result or memory store is introduced.
 
 A standalone App Server operator job may explicitly choose
 `completion_policy=runtime_completed`. A successful matching runtime turn
@@ -115,8 +122,9 @@ threads. Dynamic workflows require a ready reusable thread in the same
 authorized workspace; create it from Threads if necessary. The summary
 inherits that thread's existing execution policy and model binding.
 Configured static threads are not a new read-only security boundary.
-The summary prompt sends accepted review evidence and source job IDs via
-the existing handoff mechanism, not raw captured runtime text. Summary
+The summary prompt uses the same predecessor handoff mechanism: review
+evidence, job and native turn references, and bounded captured runtime
+output when permitted. Summary
 output is a synthesis, not independent audit or proof of source acceptance.
 Review both source evidence and the resulting synthesis before use.
 

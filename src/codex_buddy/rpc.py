@@ -322,7 +322,11 @@ async def run_connection(
                     await reader
                     return
                 if cfg.enable_write and not rpc.busy:
-                    job = jobs.claim(cfg.thread_id, "app-server")
+                    job = jobs.claim(
+                        cfg.thread_id,
+                        "app-server",
+                        evidence=evidence if cfg.capture_text else None,
+                    )
                     if job:
                         rpc.busy = True
                         try:
@@ -331,7 +335,12 @@ async def run_connection(
                                 "input": [
                                     {
                                         "type": "text",
-                                        "text": render_prompt(job, jobs.handoff(job)),
+                                        "text": render_prompt(
+                                            job,
+                                            jobs.handoff(
+                                                job, evidence, capture_text=cfg.capture_text
+                                            ),
+                                        ),
                                     }
                                 ],
                             }

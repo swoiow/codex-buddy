@@ -128,6 +128,7 @@ async def wait_for(read, predicate):
 @pytest.mark.parametrize("failed_branch", [False, True])
 def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
     """Real Bee HTTP, persisted DAG, supervisor and WS; controlled model outputs only."""
+
     async def scenario():
         allocations = {}
         turns = {}
@@ -210,6 +211,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                     base_url="http://test",
                     headers={"Authorization": "Bearer " + "o" * 32},
                 ) as client:
+
                     async def get(path):
                         response = await client.get(path)
                         assert response.status_code == 200
@@ -285,11 +287,13 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
 
                     settled = await wait_for(
                         report,
-                        lambda value: len(value["sources"]) == 4
-                        and all(
-                            entries(value)[key]["runtime"]
-                            and entries(value)[key]["runtime"]["state"] == "complete"
-                            for key in findings
+                        lambda value: (
+                            len(value["sources"]) == 4
+                            and all(
+                                entries(value)[key]["runtime"]
+                                and entries(value)[key]["runtime"]["state"] == "complete"
+                                for key in findings
+                            )
                         ),
                     )
                     source = entries(settled)
@@ -313,21 +317,20 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
 
                     continued = await wait_for(
                         report,
-                        lambda value: entries(value)["recommendation"]["job"]["state"]
-                        == "running",
+                        lambda value: entries(value)["recommendation"]["job"]["state"] == "running",
                     )
                     next_job = entries(continued)["recommendation"]["job"]
                     assert next_job["session"] == source["architecture"]["job"]["session"]
                     prompt = turns[next_job["turn"]][2]
-                    # Record the actual handoff boundary rather than encode its gaps as requirements.
-                    delivered_findings = sum(
-                        findings[key] in prompt for key in ("architecture", "frontend")
-                    )
+                    # The downstream agent must receive the actual results, not only review text.
+                    assert all(findings[key] in prompt for key in ("architecture", "frontend"))
+                    assert findings["security"] not in prompt
                     await finish(next_job["turn"], "completed", "Combined recommendations")
                     await wait_for(
                         report,
-                        lambda value: entries(value)["recommendation"]["job"]["state"]
-                        == "verifying",
+                        lambda value: (
+                            entries(value)["recommendation"]["job"]["state"] == "verifying"
+                        ),
                     )
                     review = await client.post(
                         f"/api/v1/jobs/{next_job['id']}/review",
@@ -339,36 +342,32 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         report_path.removesuffix("report") + "summary",
                         json={"session": summary_thread},
                     )
-                    print(
-                        "BUSINESS-AUDIT",
-                        {
-                            "failed_branch": failed_branch,
-                            "parallel_roots": 3,
-                            "handoff_findings": delivered_findings,
-                            "source_counts": final["source_counts"],
-                            "summary_http": summary.status_code,
-                        },
-                    )
-                    if not failed_branch:
+                    if failed_branch:
+                        assert final["source_counts"] == {"accepted": 3, "failed": 1}
+                        # Current acceptance gate: partial delivery is still blocked.
+                        # Replace this characterization when task failure policy is implemented.
+                        assert summary.status_code == 409
+                    else:
+                        assert final["source_counts"] == {"accepted": 4}
                         assert summary.status_code == 200
                         summary_id = summary.json()["id"]
                         running_summary = await wait_for(
                             report,
-                            lambda value: value["summary"]
-                            and value["summary"]["job"]["state"] == "running",
+                            lambda value: (
+                                value["summary"] and value["summary"]["job"]["state"] == "running"
+                            ),
                         )
                         turn = running_summary["summary"]["job"]["turn"]
                         summary_prompt = turns[turn][2]
-                        print(
-                            "BUSINESS-AUDIT synthesis findings",
-                            sum(marker in summary_prompt for marker in findings.values()),
-                        )
+                        assert all(marker in summary_prompt for marker in findings.values())
                         await finish(turn, "completed", "Audit synthesis")
                         await wait_for(
                             report,
-                            lambda value: value["summary"]["job"]["state"] == "verifying"
-                            and value["summary"]["runtime"]
-                            and value["summary"]["runtime"]["state"] == "complete",
+                            lambda value: (
+                                value["summary"]["job"]["state"] == "verifying"
+                                and value["summary"]["runtime"]
+                                and value["summary"]["runtime"]["state"] == "complete"
+                            ),
                         )
                         accepted = await client.post(
                             f"/api/v1/jobs/{summary_id}/review",

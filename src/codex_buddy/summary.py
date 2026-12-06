@@ -7,7 +7,7 @@ from cells import json
 
 TERMINAL_FAILURE = {"failed", "cancelled"}
 SUMMARY_PROMPT = (
-    "Synthesize the accepted predecessor evidence into an executive report. "
+    "Synthesize predecessor results and accepted review evidence into an executive report. "
     "Cite source job IDs for material claims, preserve role findings and audit objections, "
     "identify contradictions, gaps, limitations, and recommended next actions. "
     "Do not invent results, read unrelated data, execute changes, or claim independent "
