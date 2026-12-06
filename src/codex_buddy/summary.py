@@ -99,7 +99,10 @@ class WorkflowReports:
             state = "running"
         else:
             state = "queued"
-        targets = self._targets(sources, preparation) if accepted and not summaries else []
+        held = bool(preparation and preparation.get("held"))
+        targets = (
+            self._targets(sources, preparation) if accepted and not summaries and not held else []
+        )
         return {
             "workflow_id": workflow,
             "source_state": state,

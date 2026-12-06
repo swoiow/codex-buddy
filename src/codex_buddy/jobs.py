@@ -50,6 +50,8 @@ class Jobs:
           role TEXT NOT NULL, prompt TEXT NOT NULL, due TEXT NOT NULL,
           dependencies TEXT NOT NULL, after_turn TEXT, state TEXT NOT NULL,
           turn TEXT, evidence TEXT, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workflow_holds(
+          workflow TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS turn_results(
           session TEXT NOT NULL, turn TEXT NOT NULL, status TEXT NOT NULL,
           PRIMARY KEY(session,turn));
@@ -93,7 +95,7 @@ class Jobs:
     def list(self):
         """Return a bounded queue snapshot ordered by creation time."""
         return [
-            dict(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 200")
+            dict(r) for r in self.db.execute("SELECT * FROM jobs WHERE kind!='superseded' ORDER BY created DESC LIMIT 200")
         ]
 
     def enqueue(self, data, *, commit=True, kind="task", assignment=None):
@@ -195,7 +197,7 @@ class Jobs:
             previous = self.get(d)
             if (
                 not previous
-                or previous["kind"] == "planner"
+                or previous["kind"] in ("planner", "superseded")
                 or (previous["session"] != session and not workflow)
                 or (workflow and previous["workflow"] != workflow)
             ):
@@ -232,7 +234,9 @@ class Jobs:
         return [
             dict(row)
             for row in self.db.execute(
-                "SELECT * FROM jobs WHERE workflow=? ORDER BY created,id LIMIT 34", (workflow,)
+                "SELECT * FROM jobs WHERE workflow=? AND kind!='superseded' "
+                "ORDER BY created,id LIMIT 34",
+                (workflow,),
             )
         ]
 
@@ -273,7 +277,9 @@ class Jobs:
                 return None
             rows = self.db.execute(
                 "SELECT * FROM jobs WHERE session=? AND transport=? AND state='queued' "
-                "AND due<=? AND after_turn IS ? ORDER BY due,created",
+                "AND due<=? AND after_turn IS ? "
+                "AND NOT EXISTS(SELECT 1 FROM workflow_holds h WHERE h.workflow=jobs.workflow) "
+                "ORDER BY due,created",
                 (session, transport, utcnow(), after_turn),
             ).fetchall()
             for row in rows:

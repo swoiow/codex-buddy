@@ -21,6 +21,7 @@ from .network import origin_allowed
 from .planning import Planning
 from .profiles import ProfileConflict, Profiles
 from .provisioning import ThreadProvisioning, provision_teams
+from .replanning import Replanning
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
@@ -367,6 +368,47 @@ def create_app(config=None):
         if result is None:
             raise HTTPError(404, "Unknown planning request")
         return result
+
+    @app.get("/api/v1/plans/{workflow_id}/revision")
+    async def read_revision(request):
+        operator(request)
+        try:
+            return Replanning(provisioning).read(request.params["workflow_id"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Revision unavailable for this workflow") from None
+
+    @app.get("/api/v1/plans/{workflow_id}/revisions/{revision}")
+    async def read_revision_history(request):
+        operator(request)
+        try:
+            result = Replanning(provisioning).history(
+                request.params["workflow_id"], int(request.params["revision"])
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid revision identity") from None
+        if result is None:
+            raise HTTPError(404, "Unknown plan revision")
+        return result
+
+    @app.post("/api/v1/plans/{workflow_id}/revision/control")
+    async def control_revision(request):
+        operator(request)
+        try:
+            return Replanning(provisioning).control(
+                request.params["workflow_id"], await request.json()
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Revision control blocked") from None
+
+    @app.post("/api/v1/plans/{workflow_id}/revision")
+    async def apply_revision(request):
+        operator(request)
+        try:
+            return Replanning(provisioning).apply(
+                request.params["workflow_id"], await request.json()
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Revision blocked by stale boundary or invalid graph") from None
 
     @app.post("/api/v1/plans")
     async def submit_plan(request):

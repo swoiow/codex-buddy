@@ -37,6 +37,12 @@ class ThreadProvisioning:
                     id TEXT PRIMARY KEY, manifest TEXT NOT NULL, workspace TEXT NOT NULL,
                     state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS plan_revisions (
+                    workflow TEXT NOT NULL, revision INTEGER NOT NULL,
+                    request_id TEXT NOT NULL UNIQUE, request TEXT NOT NULL,
+                    plan TEXT NOT NULL, evidence TEXT NOT NULL, created TEXT NOT NULL,
+                    PRIMARY KEY(workflow,revision)
+                );
                 CREATE TABLE IF NOT EXISTS thread_provisions (
                     workflow TEXT NOT NULL, step TEXT NOT NULL, state TEXT NOT NULL,
                     thread_id TEXT UNIQUE, PRIMARY KEY(workflow,step)
@@ -64,6 +70,21 @@ class ThreadProvisioning:
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
             raise ValueError("Static and provisioned thread ownership overlap")
 
+    def effective_plan(self, workflow, original):
+        """Return latest authorized plan and revision, leaving original intent immutable."""
+        row = self.db.execute(
+            "SELECT revision,plan FROM plan_revisions WHERE workflow=? "
+            "ORDER BY revision DESC LIMIT 1",
+            (workflow,),
+        ).fetchone()
+        return (json.loads(row["plan"]), row["revision"]) if row else (original, 1)
+
+    def held(self, workflow):
+        """Report the durable claim gate for a workflow."""
+        return self.db.execute(
+            "SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)
+        ).fetchone() is not None
+
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
@@ -76,7 +97,10 @@ class ThreadProvisioning:
         result = dict(row)
         result["workspace_id"] = self.workspace_ids.get(result.pop("workspace"))
         result["selection"] = json.loads(result["selection"])
-        plan = json.loads(result.pop("plan")) if row["plan"] else None
+        original = json.loads(result.pop("plan")) if row["plan"] else None
+        plan, revision = self.effective_plan(workflow, original)
+        if plan and plan["version"] == 2:
+            result.update(plan_revision=revision, held=self.held(workflow))
         result["threads"] = [
             dict(item)
             for item in self.db.execute(
