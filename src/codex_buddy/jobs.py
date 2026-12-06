@@ -194,7 +194,8 @@ class Jobs:
         with self.db if commit else nullcontext():
             self.db.execute(
                 "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,"
-                "after_turn,state,turn,evidence,created,workflow,completion_policy,kind,assignment) "
+                "after_turn,state,turn,evidence,created,workflow,completion_policy,kind,"
+                "assignment) "
                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     key,

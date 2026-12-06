@@ -165,7 +165,8 @@ class ThreadProvisioning:
         snapshot = encode(plan) if plan is not None else None
         with self.db:
             existing = self.db.execute(
-                "SELECT manifest,workspace,selection,plan FROM dynamic_workflows WHERE id=?", (workflow,)
+                "SELECT manifest,workspace,selection,plan FROM dynamic_workflows WHERE id=?",
+                (workflow,),
             ).fetchone()
             if existing:
                 if (
