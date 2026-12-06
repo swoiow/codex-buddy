@@ -754,11 +754,12 @@ test('partial delivery waits for settled branches and an authorized synthesis ta
   model.reportPolicy='continue_independent'
   model.summaryAvailable=false
   const workflow='partial-workflow'
+  model.approvals=[{...approval,thread_id:'auditor-thread'}]
   model.workflows.push({id:workflow,state:'submitted',execution_mode:'native',threads:[]})
   const done:Job={...jobFrom({id:'runtime-done',session:'analyst-thread',transport:'app-server',role:'analyst',prompt:'Analyze',completion_policy:'runtime_completed'}),workflow,state:'accepted',evidence:'Runtime completion',turn:'done-turn'}
   const failed:Job={...jobFrom({id:'failed-source',session:'backend-thread',transport:'app-server',role:'backend',prompt:'Check implementation'}),workflow,state:'failed',turn:'failed-turn'}
   const pending:Job={...jobFrom({id:'pending-source',session:'frontend-thread',transport:'app-server',role:'frontend',prompt:'Check interface',depends_on:[failed.id]}),workflow}
-  const running:Job={...jobFrom({id:'running-source',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Review',completion_policy:'manual'}),workflow,state:'running',turn:'fixture-turn'}
+  const running:Job={...jobFrom({id:'running-source',session:'auditor-thread',transport:'app-server',role:'operator',prompt:'Review',completion_policy:'manual'}),workflow,state:'running',turn:'fixture-turn'}
   model.jobs.push(done,failed,pending,running)
   await page.goto('/')
   await unlock(page)

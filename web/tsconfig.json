@@ -33,11 +33,17 @@
       "@/*": [
         "./src/*"
       ]
-    }
+    },
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true
   },
   "vueCompilerOptions": {
     "target": "auto",
-    "strictTemplates": true
+    "strictTemplates": true,
+    "dataAttributes": [
+      "data-testid"
+    ]
   },
   "include": [
     "src/**/*.ts",
