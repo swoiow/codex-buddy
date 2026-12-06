@@ -2,7 +2,7 @@
 
 ## Browser behavior tests
 
-From web/, run `npm install`, `npm run build`,
+With Node.js >=24.19.0 <25, from web/, run `npm install`, `npm run build`,
 `npx playwright install chromium`, then `npm run test:browser`.
 The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
 They cover read-only gating, token failure, target selection, queue/review,

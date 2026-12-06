@@ -25,6 +25,7 @@ In a separate terminal:
 
 ```sh
 cd web
+# Node.js >=24.19.0 <25
 npm install
 npm run dev
 ```
