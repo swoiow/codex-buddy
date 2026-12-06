@@ -15,9 +15,10 @@ from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
+from .models import ModelCatalog
 from .network import origin_allowed
 from .provisioning import ThreadProvisioning, provision_teams
-from .rpc import supervise
+from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
 from .team import submit_team, validate_workflow
@@ -37,6 +38,7 @@ def create_app(config=None):
     schedules = prepare(cfg)
     providers = prepare_providers(cfg.fact_providers)
     fact_slots = asyncio.Semaphore(2)
+    model_catalog = ModelCatalog(cfg.model_providers, lambda provider: discover_models(cfg, provider))
     app = AsyncApp(max_body_bytes=128_000)
     store = None
     jobs = None
@@ -55,7 +57,7 @@ def create_app(config=None):
             approvals = ApprovalBroker(store, cfg.approval_timeout)
             evidence = TurnEvidence(store)
             provisioning = ThreadProvisioning(
-                store, jobs, cfg.managed_threads, catalog, cfg.app_server_url
+                store, jobs, cfg.managed_threads, catalog, cfg.app_server_url, cfg.model_providers
             )
             yield store
         finally:
@@ -90,6 +92,21 @@ def create_app(config=None):
         operator(request)
         return capabilities(cfg, catalog, providers)
 
+    @app.post("/api/v1/models/discover")
+    async def models(request):
+        operator(request)
+        if not catalog:
+            raise HTTPError(403, "Model discovery is not enabled")
+        data = await request.json()
+        if not isinstance(data, dict) or set(data) != {"provider"}:
+            raise HTTPError(400, "Specify provider or null")
+        try:
+            return await model_catalog.list(data["provider"])
+        except (ValueError, TypeError):
+            raise HTTPError(400, "Invalid provider or model catalog") from None
+        except Exception:
+            raise HTTPError(502, "Model discovery failed") from None
+
     @app.get("/api/v1/threads")
     async def threads(request):
         operator(request)
@@ -113,7 +130,11 @@ def create_app(config=None):
         if not catalog:
             raise HTTPError(403, "Reusable sessions are not enabled")
         try:
-            return provisioning.enqueue_session(await request.json())
+            data = await request.json()
+            if not isinstance(data, dict):
+                raise ValueError()
+            selection = model_catalog.authorize(data.pop("selection", {}))
+            return provisioning.enqueue_session(data, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid session or capacity exceeded") from None
 
@@ -215,6 +236,8 @@ def create_app(config=None):
                 data.get("session")
             ):
                 raise ValueError()
+            if {"selection", "model", "provider", "modelProvider"} & data.keys():
+                raise ValueError("Selection belongs to new thread provisioning")
             if "workflow" in data:
                 raise ValueError("Use the team endpoint")
             return jobs.enqueue(data)
@@ -263,7 +286,8 @@ def create_app(config=None):
         try:
             data = await request.json()
             workspace = select_workspace(catalog, data)
-            return provisioning.enqueue(data, workspace)
+            selection = model_catalog.authorize(data.pop("selection", {}))
+            return provisioning.enqueue(data, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
 
@@ -272,6 +296,8 @@ def create_app(config=None):
         operator(request)
         try:
             data = await request.json()
+            if {"selection", "model", "provider", "modelProvider"} & data.keys():
+                raise ValueError("Configured roles use their existing runtime configuration")
             workflow, _ = validate_workflow(data)
             if provisioning.get(workflow):
                 raise ValueError("Workflow ID already used for dynamic provisioning")

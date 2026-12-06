@@ -3,18 +3,23 @@
 import asyncio
 from uuid import UUID
 
+from cells import json
+
 from .jobs import utcnow
+from .models import validate_selection
+from .store import encode
 from .workspaces import canonical_root, select_workspace
 
 
 class ManagedSessions:
     """Persist creation intent, workspace identity and local lifecycle state."""
 
-    def __init__(self, db, catalog, runtime_url):
+    def __init__(self, db, catalog, runtime_url, providers=()):
         """Restore ownership; an interrupted external allocation is never replayed."""
         self.db = db
         self.catalog = catalog
         self.runtime_url = runtime_url
+        self.providers = providers
         with self.db:
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS managed_sessions (
@@ -24,6 +29,12 @@ class ManagedSessions:
                     state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
                 )
             """)
+            if not any(
+                row[1] == "selection" for row in self.db.execute("PRAGMA table_info(managed_sessions)")
+            ):
+                self.db.execute(
+                    "ALTER TABLE managed_sessions ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
+                )
             self.db.execute(
                 "UPDATE managed_sessions SET state='uncertain',updated=? WHERE state='creating'",
                 (utcnow(),),
@@ -43,6 +54,7 @@ class ManagedSessions:
         ):
             return False
         try:
+            validate_selection(json.loads(row["selection"]), self.providers)
             return canonical_root(row["root"]) == row["root"]
         except ValueError:
             return False
@@ -71,6 +83,7 @@ class ManagedSessions:
             "name": row["name"],
             "workspace_id": row["workspace_id"],
             "thread_id": thread,
+            "selection": json.loads(row["selection"]),
             "state": state,
             "created": row["created"],
             "updated": row["updated"],
@@ -127,10 +140,13 @@ class ManagedSessions:
             "SELECT COUNT(*) FROM managed_sessions WHERE state!='retired'"
         ).fetchone()[0]
 
-    def enqueue(self, data, *, capacity_available):
+    def enqueue(self, data, *, capacity_available, selection=None):
         """Persist an idempotent creation request before any RPC side effect."""
         if not isinstance(data, dict) or set(data) != {"id", "name", "workspace_id"}:
             raise ValueError("Specify id, name and workspace_id")
+        selected = encode(
+            validate_selection(selection if selection is not None else {}, self.providers)
+        )
         key = str(UUID(data["id"]))
         name = data["name"]
         workspace = data["workspace_id"]
@@ -145,11 +161,18 @@ class ManagedSessions:
         with self.db:
             old = self._row(key)
             if old:
-                if (old["name"], old["workspace_id"], old["root"], old["runtime_url"]) != (
+                if (
+                    old["name"],
+                    old["workspace_id"],
+                    old["root"],
+                    old["runtime_url"],
+                    old["selection"],
+                ) != (
                     name,
                     workspace,
                     root,
                     self.runtime_url,
+                    selected,
                 ):
                     raise ValueError("Session identity conflict")
                 return self.get(key)
@@ -157,8 +180,10 @@ class ManagedSessions:
                 raise ValueError("Thread capacity exceeded")
             now = utcnow()
             self.db.execute(
-                "INSERT INTO managed_sessions VALUES(?,?,?,?,?,NULL,'queued',?,?)",
-                (key, name, workspace, root, self.runtime_url, now, now),
+                "INSERT INTO managed_sessions "
+                "(id,name,workspace_id,root,runtime_url,thread_id,state,created,updated,selection) "
+                "VALUES(?,?,?,?,?,NULL,'queued',?,?,?)",
+                (key, name, workspace, root, self.runtime_url, now, now, selected),
             )
         return self.get(key)
 
@@ -177,7 +202,7 @@ class ManagedSessions:
                 (utcnow(), key),
             )
         try:
-            thread = await allocate(row["root"])
+            thread = await allocate(row["root"], json.loads(row["selection"]))
             with self.db:
                 self.db.execute(
                     "UPDATE managed_sessions SET state='ready',thread_id=?,updated=? WHERE id=?",

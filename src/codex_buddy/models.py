@@ -7,10 +7,14 @@ from time import monotonic
 
 def validate_providers(providers):
     """Reject ambiguous or unbounded deployment provider configuration."""
-    if len(providers) > 16 or any(
-        not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", p)
-        for p in providers
-    ) or len(set(providers)) != len(providers):
+    if (
+        len(providers) > 16
+        or any(
+            not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", p)
+            for p in providers
+        )
+        or len(set(providers)) != len(providers)
+    ):
         raise ValueError("Invalid model provider allowlist")
 
 

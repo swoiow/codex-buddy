@@ -263,8 +263,16 @@ async def create_readonly_thread(cfg, selection=None):
 
 
 async def run_connection(
-    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *,
-    readonly_thread=False, selection=None,
+    ctx,
+    cfg,
+    store,
+    jobs,
+    connections=None,
+    approvals=None,
+    evidence=None,
+    *,
+    readonly_thread=False,
+    selection=None,
 ):
     """Initialize and operate a dedicated App Server connection."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
@@ -369,8 +377,16 @@ async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=N
 
 
 async def supervise_connection(
-    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *,
-    readonly_thread=False, selection=None,
+    ctx,
+    cfg,
+    store,
+    jobs,
+    connections=None,
+    approvals=None,
+    evidence=None,
+    *,
+    readonly_thread=False,
+    selection=None,
 ):
     """Reconnect an owned thread; provisioning and static teams use the same loop."""
     while not ctx.stopping:
