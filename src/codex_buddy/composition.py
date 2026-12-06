@@ -87,8 +87,7 @@ def compile_plan(data, *, max_agents=8):
             f"Shared task objective:\n{objective}\n\n"
             f"Stage: {assignment['stage']}\n"
             f"Stage assignment:\n{assignment['task']}\n\n"
-            "Acceptance criteria:\n"
-            + "\n".join("- " + item for item in assignment["acceptance"])
+            "Acceptance criteria:\n" + "\n".join("- " + item for item in assignment["acceptance"])
         )
         steps.append(
             {
