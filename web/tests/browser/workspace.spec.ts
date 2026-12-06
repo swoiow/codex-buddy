@@ -238,5 +238,5 @@ test('new task selects an authorized workspace without any configured thread',as
   expect(model.teams[0].steps).toEqual([{id:'task',role:'operator',prompt:'Analyze the workspace'}])
   expect(model.submissions).toHaveLength(0)
   await expect(page.getByRole('heading',{name:'Thread preparation'})).toBeVisible()
-  await expect(page.getByText('Beta workspace',{exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Thread preparation'}).locator('..').getByText('Beta workspace',{exact:true})).toBeVisible()
 })
