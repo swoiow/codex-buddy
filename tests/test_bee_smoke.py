@@ -54,9 +54,12 @@ def test_operator_capability_projection():
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
                 assert (await client.get("/api/v1/threads")).status_code == 401
-                response = await client.get(
-                    "/api/v1/threads", headers={"Authorization": "Bearer " + "c" * 32}
-                )
+                headers = {"Authorization": "Bearer " + "c" * 32}
+                assert (await client.get("/api/v1/capabilities")).status_code == 401
+                projection = await client.get("/api/v1/capabilities", headers=headers)
+                assert projection.status_code == 200
+                assert projection.json()["features"]["dynamic_teams"] is False
+                response = await client.get("/api/v1/threads", headers=headers)
                 assert response.status_code == 200
                 assert response.json() == {
                     "threads": [],

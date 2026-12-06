@@ -9,7 +9,8 @@ from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
 
 
-def test_dynamic_parallel_steps_share_job_ledger():
+def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
+    root = str(tmp_path.resolve())
     async def scenario():
         store = Store(":memory:")
         try:
@@ -29,17 +30,18 @@ def test_dynamic_parallel_steps_share_job_ledger():
                     },
                 ],
             }
-            initial = provisioning.enqueue(workflow, "/workspace")
-            assert provisioning.enqueue(workflow, "/workspace") == initial
+            initial = provisioning.enqueue(workflow, root)
+            assert provisioning.enqueue(workflow, root) == initial
             ids = iter(["thread-a", "thread-b", "thread-c"])
 
-            async def create():
+            async def create(workspace):
+                assert workspace == root
                 return next(ids)
 
             for _ in range(3):
-                await provisioning.advance("/workspace", create)
+                await provisioning.advance({root}, create)
                 assert not jobs.list()
-            await provisioning.advance("/workspace", create)
+            await provisioning.advance({root}, create)
             assert provisioning.get(workflow["id"])["state"] == "submitted"
             assert len(provisioning.active_threads()) == 3
             allocated = {
@@ -59,7 +61,8 @@ def test_dynamic_parallel_steps_share_job_ledger():
     asyncio.run(scenario())
 
 
-def test_ambiguous_creation_is_not_replayed():
+def test_ambiguous_creation_is_not_replayed(tmp_path):
+    root = str(tmp_path.resolve())
     async def scenario():
         store = Store(":memory:")
         try:
@@ -70,22 +73,23 @@ def test_ambiguous_creation_is_not_replayed():
                 "id": str(uuid4()),
                 "steps": [{"id": "one", "role": "analyst", "prompt": "work"}],
             }
-            provisioning.enqueue(workflow, "/workspace")
+            provisioning.enqueue(workflow, root)
             calls = 0
 
-            async def create():
+            async def create(workspace):
+                assert workspace == root
                 nonlocal calls
                 calls += 1
                 raise TimeoutError()
 
-            await provisioning.advance("/workspace", create)
-            await provisioning.advance("/workspace", create)
+            await provisioning.advance({root}, create)
+            await provisioning.advance({root}, create)
             assert calls == 1
             assert provisioning.get(workflow["id"])["state"] == "uncertain"
             assert not jobs.list()
             workflow["steps"][0]["prompt"] = "different"
             with pytest.raises(ValueError):
-                provisioning.enqueue(workflow, "/workspace")
+                provisioning.enqueue(workflow, root)
         finally:
             store.close()
 

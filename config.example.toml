@@ -10,10 +10,19 @@ enable_approvals = false
 approval_timeout = 120
 request_timeout = 15
 # Dynamic teams are opt-in, using a local read-only workspace and no approval escalation.
-# dynamic_workspace = "/absolute/path/to/project"
+# dynamic_workspace = "/absolute/path/to/project"  # legacy single default
+# Alternatively use the named workspace catalog below; no thread ID is needed for fresh threads.
 # Set distinct BUDDY_HOOK_TOKEN, BUDDY_READ_TOKEN and (write mode) BUDDY_OPERATOR_TOKEN.
 # app_server_url = "ws://127.0.0.1:32008"
 # thread_id = "DEDICATED_THREAD_ID"
+
+# Authorized read-only workspace roots; paths must be existing absolute directories.
+# [workspaces.project_a]
+# label = "Project A"
+# path = "/absolute/path/to/project-a"
+# [workspaces.project_b]
+# label = "Project B"
+# path = "/absolute/path/to/project-b"
 
 # Optional, only active in write mode. Pre-authorize the prompt locally.
 # [[schedules]]

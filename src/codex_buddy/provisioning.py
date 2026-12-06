@@ -9,6 +9,7 @@ from .jobs import utcnow
 from .rpc import create_readonly_thread, supervise_connection
 from .store import encode
 from .team import submit_team, validate_workflow
+from .workspaces import canonical_root
 
 
 MAX_DYNAMIC_STEPS = 8
@@ -18,11 +19,12 @@ MAX_PENDING_THREADS = 16
 class ThreadProvisioning:
     """Persist workflow preparation and never replay ambiguous thread creation."""
 
-    def __init__(self, store, jobs, reserved_threads=()):
+    def __init__(self, store, jobs, reserved_threads=(), catalog=None):
         """Recover durable allocations without repeating external side effects."""
         self.db = store.db
         self.jobs = jobs
         self.reserved_threads = frozenset(reserved_threads)
+        self.workspace_ids = {item['path']: key for key, item in (catalog or {}).items()}
         with self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS dynamic_workflows (
@@ -47,11 +49,12 @@ class ThreadProvisioning:
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
-            "SELECT id,state,created,updated FROM dynamic_workflows WHERE id=?", (workflow,)
+            "SELECT id,state,created,updated,workspace FROM dynamic_workflows WHERE id=?", (workflow,)
         ).fetchone()
         if row is None:
             return None
         result = dict(row)
+        result["workspace_id"] = self.workspace_ids.get(result.pop("workspace"))
         result["threads"] = [
             dict(item)
             for item in self.db.execute(
@@ -134,7 +137,7 @@ class ThreadProvisioning:
             )
         return self.get(workflow)
 
-    async def advance(self, workspace, create):
+    async def advance(self, allowed_roots, create):
         """Create at most one thread or atomically submit one prepared workflow."""
         row = self.db.execute(
             "SELECT * FROM dynamic_workflows WHERE state='queued' ORDER BY created LIMIT 1"
@@ -142,7 +145,12 @@ class ThreadProvisioning:
         if row is None:
             return
         workflow = row["id"]
-        if row["workspace"] != workspace:
+        workspace = row["workspace"]
+        try:
+            allowed = workspace in allowed_roots and canonical_root(workspace) == workspace
+        except ValueError:
+            allowed = False
+        if not allowed:
             with self.db:
                 self.db.execute(
                     "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id=?",
@@ -165,7 +173,7 @@ class ThreadProvisioning:
                     (workflow, step),
                 )
             try:
-                thread_id = await create()
+                thread_id = await create(workspace)
                 if (
                     not isinstance(thread_id, str)
                     or not 0 < len(thread_id) <= 256
@@ -226,20 +234,29 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
     tasks = {}
     status.started(None)
 
-    async def create():
-        return await create_readonly_thread(cfg)
+    async def create(workspace):
+        return await create_readonly_thread(replace(cfg, dynamic_workspace=workspace))
 
     try:
         while not ctx.stopping:
-            await provisioning.advance(cfg.dynamic_workspace, create)
-            active = set(provisioning.active_threads(cfg.dynamic_workspace))
+            allowed = set()
+            for root in provisioning.workspace_ids:
+                try:
+                    if canonical_root(root) == root:
+                        allowed.add(root)
+                except ValueError:
+                    continue
+            await provisioning.advance(allowed, create)
+            active = {
+                thread: root for root in allowed for thread in provisioning.active_threads(root)
+            }
             for thread_id, task in tuple(tasks.items()):
                 if thread_id not in active or task.done():
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
                     tasks.pop(thread_id)
-            for thread_id in active - tasks.keys():
-                owned = replace(cfg, thread_id=thread_id)
+            for thread_id in active.keys() - tasks.keys():
+                owned = replace(cfg, thread_id=thread_id, dynamic_workspace=active[thread_id])
                 tasks[thread_id] = asyncio.create_task(
                     supervise_connection(
                         ctx,

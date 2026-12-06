@@ -3,11 +3,11 @@
 import os
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from .jobs import ROLES
 from .network import default_origins, local_ports
+from .workspaces import workspace_catalog
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,7 @@ class Config:
     approval_timeout: int = 120
     request_timeout: int = 15
     dynamic_workspace: str = ""
+    workspaces: tuple = ()
 
     @classmethod
     def load(cls):
@@ -68,6 +69,7 @@ class Config:
             int(setting("approval_timeout", 120)),
             int(setting("request_timeout", 15)),
             str(setting("dynamic_workspace", "")),
+            tuple(doc.get("workspaces", {}).items()),
         ).validated()
         if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (api_port, web_port):
             raise ValueError("App Server port conflicts with the Buddy API or frontend port")
@@ -96,15 +98,13 @@ class Config:
             raise ValueError("Manual approvals require App Server write mode")
         if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
             raise ValueError("Invalid RPC or approval timeout")
-        if self.dynamic_workspace and (
-            not self.enable_write
-            or not self.app_server_url
-            or not Path(self.dynamic_workspace).is_absolute()
-            or not Path(self.dynamic_workspace).is_dir()
-        ):
-            raise ValueError("Dynamic teams need an explicit local workspace and write mode")
-        if bool(self.app_server_url) != bool(self.thread_id):
-            raise ValueError("Configure both App Server URL and dedicated thread ID")
+        catalog = workspace_catalog(self)
+        if catalog and (not self.enable_write or not self.app_server_url):
+            raise ValueError("Dynamic teams need explicit local workspaces and write mode")
+        if self.thread_id and not self.app_server_url:
+            raise ValueError("Dedicated thread requires App Server URL")
+        if self.app_server_url and not (self.thread_id or catalog):
+            raise ValueError("Configure a dedicated thread or an authorized workspace")
         if self.app_server_url:
             url = urlsplit(self.app_server_url)
             if (

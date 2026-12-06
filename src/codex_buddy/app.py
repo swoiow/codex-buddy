@@ -9,6 +9,7 @@ from beeapi import AsyncApp, HTTPError
 from cells import json
 
 from .approval import ApprovalBroker
+from .capabilities import capabilities
 from .config import Config
 from .events import validate_hook
 from .evidence import TurnEvidence
@@ -21,6 +22,7 @@ from .scheduler import prepare, schedule_service
 from .store import Store, encode
 from .team import submit_team, validate_workflow
 from .turns import ThreadConnections, control_turn
+from .workspaces import select_workspace, workspace_catalog
 
 
 def matches(actual, expected):
@@ -31,6 +33,7 @@ def matches(actual, expected):
 def create_app(config=None):
     """Construct the Bee-ASGI application with configured lifecycle and routes."""
     cfg = (config or Config.load()).validated()
+    catalog = workspace_catalog(cfg)
     schedules = prepare(cfg)
     providers = prepare_providers(cfg.fact_providers)
     fact_slots = asyncio.Semaphore(2)
@@ -51,7 +54,7 @@ def create_app(config=None):
             jobs = Jobs(store)
             approvals = ApprovalBroker(store, cfg.approval_timeout)
             evidence = TurnEvidence(store)
-            provisioning = ThreadProvisioning(store, jobs, cfg.managed_threads)
+            provisioning = ThreadProvisioning(store, jobs, cfg.managed_threads, catalog)
             yield store
         finally:
             store.close()
@@ -79,6 +82,11 @@ def create_app(config=None):
             raise HTTPError(403, "Write mode disabled")
         if not matches(request.headers.get("authorization"), "Bearer " + cfg.operator_token):
             raise HTTPError(401, "Unauthorized")
+
+    @app.get("/api/v1/capabilities")
+    async def product_capabilities(request):
+        operator(request)
+        return capabilities(cfg, catalog, providers)
 
     @app.get("/api/v1/threads")
     async def threads(request):
@@ -203,15 +211,17 @@ def create_app(config=None):
     @app.get("/api/v1/teams/dynamic")
     async def dynamic_teams(request):
         operator(request)
-        return {"enabled": bool(cfg.dynamic_workspace), "workflows": provisioning.list()}
+        return {"enabled": bool(catalog), "workflows": provisioning.list()}
 
     @app.post("/api/v1/teams/dynamic")
     async def dynamic_team(request):
         operator(request)
-        if not cfg.dynamic_workspace:
+        if not catalog:
             raise HTTPError(403, "Dynamic teams are not enabled")
         try:
-            return provisioning.enqueue(await request.json(), cfg.dynamic_workspace)
+            data = await request.json()
+            workspace = select_workspace(catalog, data)
+            return provisioning.enqueue(data, workspace)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
 
@@ -280,7 +290,7 @@ def create_app(config=None):
     for index, thread in enumerate(cfg.managed_threads):
         register_thread(index, thread)
 
-    if cfg.dynamic_workspace:
+    if catalog:
 
         @app.service("dynamic-team-provisioning", depends_on=("events",))
         async def dynamic_team_service(ctx, status):

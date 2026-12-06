@@ -1,0 +1,110 @@
+import asyncio
+from dataclasses import replace
+from uuid import uuid4
+
+import pytest
+
+from codex_buddy.capabilities import capabilities
+from codex_buddy.config import Config
+from codex_buddy.evidence import TurnEvidence
+from codex_buddy.jobs import Jobs
+from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.store import Store
+from codex_buddy.workspaces import select_workspace, workspace_catalog
+
+
+def config(tmp_path):
+    a = tmp_path / "alpha"
+    b = tmp_path / "beta"
+    a.mkdir()
+    b.mkdir()
+    return Config(
+        ":memory:",
+        "h" * 32,
+        "r" * 32,
+        (),
+        enable_write=True,
+        operator_token="o" * 32,
+        app_server_url="ws://127.0.0.1:32008",
+        workspaces=(
+            ("alpha", {"path": str(a), "label": "Alpha"}),
+            ("beta", {"path": str(b), "label": "Beta"}),
+        ),
+    )
+
+
+def test_catalog_authority_and_projection(tmp_path):
+    cfg = config(tmp_path).validated()
+    assert not cfg.managed_threads
+    catalog = workspace_catalog(cfg)
+    assert select_workspace(catalog, {"workspace_id": "alpha"}) == str(
+        (tmp_path / "alpha").resolve()
+    )
+    for data in ({}, {"workspace_id": "unknown"}, {"workspace_id": "alpha", "cwd": "/etc"}):
+        with pytest.raises(ValueError):
+            select_workspace(catalog, data)
+    result = capabilities(cfg, catalog, {})
+    assert result["features"]["dynamic_teams"]
+    assert not result["features"]["static_jobs"]
+    assert not result["features"]["model_selection"]
+    assert result["workspaces"] == [
+        {"id": "alpha", "label": "Alpha", "policy": "read-only"},
+        {"id": "beta", "label": "Beta", "policy": "read-only"},
+    ]
+    with pytest.raises(ValueError):
+        replace(cfg, enable_write=False).validated()
+    with pytest.raises(ValueError):
+        replace(cfg, workspaces=(("bad", {"path": "relative"}),)).validated()
+    with pytest.raises(ValueError):
+        replace(cfg, dynamic_workspace=str(tmp_path / "alpha")).validated()
+
+
+def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
+    async def run():
+        cfg = config(tmp_path).validated()
+        catalog = workspace_catalog(cfg)
+        store = Store(":memory:")
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, catalog=catalog)
+            roots = {item["path"] for item in catalog.values()}
+            manifests = [
+                {
+                    "id": str(uuid4()),
+                    "workspace_id": key,
+                    "steps": [{"id": "one", "role": "analyst", "prompt": key}],
+                }
+                for key in ("alpha", "beta")
+            ]
+            for manifest in manifests:
+                path = select_workspace(catalog, manifest)
+                provision.enqueue(manifest, path)
+            calls = []
+
+            async def create(path):
+                calls.append(path)
+                return f"thread-{len(calls)}"
+
+            for _ in range(4):
+                await provision.advance(roots, create)
+            assert set(calls) == roots
+            assert len(jobs.list()) == 2
+            for manifest in manifests:
+                workflow = provision.get(manifest["id"])
+                assert workflow["workspace_id"] == manifest["workspace_id"]
+                assert workflow["state"] == "submitted"
+                assert "workspace" not in workflow
+                thread = workflow["threads"][0]["thread_id"]
+                assert provision.active_threads(select_workspace(catalog, manifest)) == [thread]
+            with pytest.raises(ValueError):
+                provision.enqueue(manifests[0], select_workspace(catalog, manifests[1]))
+            removed = {"id": str(uuid4()), "steps": manifests[0]["steps"]}
+            provision.enqueue(removed, catalog["alpha"]["path"])
+            await provision.advance({catalog["beta"]["path"]}, create)
+            assert provision.get(removed["id"])["state"] == "uncertain"
+            assert len(calls) == 2
+        finally:
+            store.close()
+
+    asyncio.run(run())
