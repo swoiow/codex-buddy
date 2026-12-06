@@ -151,3 +151,155 @@ def test_invalid_plan_cannot_enter_provisioning(change):
     change(authored)
     with pytest.raises(ValueError):
         compile_plan(authored)
+
+
+def multi_stage_plan():
+    authored = plan()
+    authored["version"] = 2
+    authored["agents"][0]["selection"] = {"model": "a-model", "provider": "a"}
+    authored["agents"][1]["selection"] = {"model": "b-model", "provider": "b"}
+    authored["assignments"].append(
+        {
+            "id": "followup",
+            "agent_id": "coach-a",
+            "stage": "Follow up",
+            "task": "Practice the improvement identified by the reviewer.",
+            "acceptance": ["Show improvement."],
+            "depends_on": ["review"],
+        }
+    )
+    return authored
+
+
+def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_path):
+    async def scenario():
+        authored = multi_stage_plan()
+        normalized, manifest = compile_plan(authored, providers=("a", "b"))
+        root = str(tmp_path.resolve())
+        db = str(tmp_path / "agents.db")
+        allocations = []
+
+        async def create(workspace, selection):
+            assert workspace == root
+            allocations.append(selection)
+            return f"thread-{len(allocations)}"
+
+        store = Store(db)
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
+            provision.enqueue(manifest, root, plan=normalized)
+            assert provision.capacity_used() == 2
+            await provision.advance({root}, create)
+            assert not jobs.list()
+        finally:
+            store.close()
+
+        store = Store(db)
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
+            await provision.advance({root}, create)
+            await provision.advance({root}, create)
+            assert allocations == [agent["selection"] for agent in authored["agents"]]
+            by_stage = {
+                json.loads(job["assignment"])["assignment_id"]: job
+                for job in jobs.workflow_jobs(authored["id"])
+            }
+            practice, review, followup = (by_stage[k] for k in ("practice", "review", "followup"))
+            assert practice["session"] == followup["session"] != review["session"]
+            assert provision.selection_for_thread(practice["session"]) == allocations[0]
+            assert provision.selection_for_thread(review["session"]) == allocations[1]
+            projection = provision.get(authored["id"])
+            assert len(projection["threads"]) == 2
+            assert sorted(len(thread["assignments"]) for thread in projection["threads"]) == [1, 2]
+            assert set(json.loads(followup["dependencies"])) == {practice["id"], review["id"]}
+            assert jobs.claim(practice["session"], "app-server")["id"] == practice["id"]
+            assert jobs.claim(practice["session"], "app-server") is None
+            assert jobs.claim(review["session"], "app-server") is None
+            jobs.bind(practice["id"], "practice-turn")
+            jobs.completed(practice["session"], "practice-turn", "completed")
+            assert jobs.claim(practice["session"], "app-server") is None
+            jobs.review(practice["id"], "accepted", "Practice verified")
+            assert jobs.claim(practice["session"], "app-server") is None
+            assert jobs.claim(review["session"], "app-server")["id"] == review["id"]
+            jobs.bind(review["id"], "review-turn")
+            jobs.completed(review["session"], "review-turn", "completed")
+            jobs.review(review["id"], "accepted", "Review verified")
+            assert jobs.claim(practice["session"], "app-server")["id"] == followup["id"]
+            assert len(allocations) == 2
+            changed = deepcopy(authored)
+            changed["agents"][0]["selection"] = changed["agents"][1]["selection"]
+            revised, revised_manifest = compile_plan(changed, providers=("a", "b"))
+            with pytest.raises(ValueError):
+                provision.enqueue(revised_manifest, root, plan=revised)
+        finally:
+            store.close()
+
+        store = Store(db)
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, providers=("b",))
+            with pytest.raises(ValueError):
+                provision.selection_for_thread(practice["session"])
+            assert provision.selection_for_thread(review["session"]) == allocations[1]
+            assert jobs.get(followup["id"])["state"] == "uncertain"
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_stage_chain_rejects_cycle_and_agent_budget():
+    authored = multi_stage_plan()
+    authored["assignments"][0]["depends_on"] = ["followup"]
+    with pytest.raises(ValueError):
+        compile_plan(authored, providers=("a", "b"))
+    authored = multi_stage_plan()
+    authored["assignments"][2]["depends_on"] = []
+    normalized, manifest = compile_plan(authored, providers=("a", "b"))
+    followup = next(item for item in manifest["steps"] if item["id"] == "followup")
+    assert followup["depends_on"] == ["practice"]
+    assert len(normalized["agents"]) == 2
+    for i in range(30):
+        authored["assignments"].append({**authored["assignments"][2], "id": f"stage-{i}"})
+    with pytest.raises(ValueError):
+        compile_plan(authored, providers=("a", "b"))
+
+
+def test_revoked_provider_blocks_preparation_before_allocation(tmp_path):
+    async def scenario():
+        authored = multi_stage_plan()
+        normalized, manifest = compile_plan(authored, providers=("a", "b"))
+        root = str(tmp_path.resolve())
+        store = Store(str(tmp_path / "revoked.db"))
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
+            provision.enqueue(manifest, root, plan=normalized)
+        finally:
+            store.close()
+
+        store = Store(str(tmp_path / "revoked.db"))
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, providers=("a",))
+            calls = []
+
+            async def create(workspace, selection):
+                calls.append(selection)
+                return "unexpected"
+
+            await provision.advance({root}, create)
+            assert not calls
+            assert not jobs.list()
+            assert provision.get(authored["id"])["state"] == "uncertain"
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

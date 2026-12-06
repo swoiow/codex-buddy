@@ -138,13 +138,19 @@ is not exposed.
 
 ## Explicit task-driven composition
 
-POST /api/v1/plans accepts an authenticated operator-authorized version 1
+POST /api/v1/plans accepts an authenticated operator-authorized version 1 or 2
 execution plan: UUID id, workspace_id, objective, role definitions
 (id, name, base_prompt), agent instances (id, role_id), stage assignments
 (id, agent_id, stage, task, acceptance, depends_on), and optional shared
 runtime selection. No role registration is required. Each role may have
 multiple agents; version 1 requires one assignment per agent and at most
-8 agents. Every role and agent must be used; missing references, duplicate
+8 agents. Version 2 accepts up to 8 agents and 32 stage assignments. Each
+agent has its own optional model/provider selection; an omitted selection
+inherits the shared selection, an explicit empty object uses runtime defaults.
+Assignments for the same agent run in authored order: the compiler adds the
+previous same-agent assignment as a mandatory accepted predecessor. Cycles
+including these implicit dependencies are rejected. Every role and agent
+must be used; missing references, duplicate
 IDs, cycles, empty criteria and excessive prompt size are rejected before
 provisioning. The runtime policy and workspace authority are unchanged.
 
@@ -152,12 +158,18 @@ The normalized plan and selection are persisted with the existing dynamic
 workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with
 operator authentication. Reusing an ID requires identical normalized plan,
 workspace and runtime selection. Each assignment compiles to a manual-review
-job on its own independent thread; the generic operator routing role does
+job on its owning agent's independent thread (one per assignment in v1).
+Version 2 reserves capacity by unique agents rather than assignments, and
+restores the exact thread and per-agent runtime binding after restart. A
+failed or unaccepted stage blocks subsequent stages of that agent. Different
+agents can run concurrently when their predecessors are accepted. The generic
+operator routing role does
 not restrict descriptive expertise. The assembled prompt includes base,
 objective, stage, task and acceptance criteria. Job assignment metadata
 preserves agent, role and stage identity in reports and accepted handoff.
 
 The Teams workspace supports manual composition and explicit authorization
-preview. No execution occurs during drafting. Version 1 does not support
-persistent reusable role assets, multiple assignments sharing an agent
-thread, per-agent runtime selection, AI planning or adaptive replanning.
+preview. No execution occurs during drafting. Version 2 exposes agent instances separately from stage assignments in the
+editor and records effective selection in the authorization preview. Neither
+version supports persistent reusable role assets, AI planning, adaptive
+replanning, or reuse of a plan-owned agent across separate workflows.

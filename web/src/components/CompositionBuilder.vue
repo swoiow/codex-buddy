@@ -51,7 +51,7 @@ function removeAgent(id:string){
 }
 function previousStage(item:StageAssignment){
   const index=assignments.value.findIndex(prior=>prior.id===item.id)
-  return assignments.value.slice(0,index).findLast(prior=>prior.agent_id===item.agent_id)?.id
+  return assignments.value.slice(0,index).reverse().find(prior=>prior.agent_id===item.agent_id)?.id
 }
 function dependencies(item:StageAssignment){
   const previous=previousStage(item)

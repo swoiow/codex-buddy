@@ -21,7 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
-    compositionEnabled: false, plans: [] as ExecutionPlan[],
+    compositionEnabled: false, agentLifecycleEnabled: false, plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
@@ -34,7 +34,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -438,4 +438,57 @@ test('custom roles and separate stage assignments require explicit plan authoriz
   expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id])
   expect(plan.assignments.map(item=>item.agent_id)).toEqual(plan.agents.map(item=>item.id))
   expect(model.teams).toHaveLength(0)
+})
+
+test('agent stages reuse identity and selected providers are preflighted before authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.modelsEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-objective').fill('Practice and improve')
+  await page.getByTestId('plan-add-role').click()
+  const role=page.getByTestId('plan-role')
+  await role.getByTestId('plan-role-name').fill('Coach')
+  await role.getByTestId('plan-role-base').fill('Guide practice')
+  await role.getByTestId('plan-add-agent').click()
+  await role.getByTestId('plan-add-agent').click()
+  const agents=page.getByTestId('plan-agent')
+  await expect(agents).toHaveCount(2)
+  for(const [i,provider,modelId] of [[0,'local-a','model-a'],[1,'local-b','model-b']] as const){
+    const agent=agents.nth(i)
+    await agent.getByTestId('model-provider').selectOption(provider)
+    await expect(agent.getByTestId('runtime-model').locator('option[value="'+modelId+'"]')).toHaveCount(1)
+    await agent.getByTestId('runtime-model').selectOption(modelId)
+  }
+  await agents.nth(0).getByTestId('plan-add-stage').click()
+  const items=page.getByTestId('plan-assignment')
+  await expect(items).toHaveCount(3)
+  for(const [i,stage] of ['Practice','Review','Improve'].entries()){
+    const item=items.nth(i)
+    await item.getByTestId('plan-stage').fill(stage)
+    await item.getByTestId('plan-task').fill('Perform '+stage)
+    await item.getByTestId('plan-acceptance').fill('Demonstrate a result')
+  }
+  await expect(items.nth(2).getByTestId('plan-required-dependency')).toBeChecked()
+  await expect(items.nth(2).getByTestId('plan-required-dependency')).toBeDisabled()
+  await items.nth(2).getByTestId('plan-dependency').check()
+  await page.getByTestId('plan-review').click()
+  await expect(page.getByTestId('plan-preview-assignment')).toHaveCount(3)
+  model.rejectDiscovery=true
+  await page.getByTestId('plan-authorize').click()
+  await expect(page.getByTestId('operator-error')).toBeVisible()
+  expect(model.plans).toHaveLength(0)
+  model.rejectDiscovery=false
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.agents).toHaveLength(2)
+  expect(plan.agents.map(agent=>agent.selection)).toEqual([{provider:'local-a',model:'model-a'},{provider:'local-b',model:'model-b'}])
+  expect(plan.assignments[2].agent_id).toBe(plan.assignments[0].agent_id)
+  expect(plan.assignments[1].agent_id).not.toBe(plan.assignments[0].agent_id)
+  expect(new Set(plan.assignments[2].depends_on)).toEqual(new Set(plan.assignments.slice(0,2).map(item=>item.id)))
 })

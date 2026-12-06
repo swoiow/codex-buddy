@@ -68,8 +68,10 @@ selected model. Provider removal prevents reuse; ambiguous creation remains
 uncertain. Catalog membership and echoed configuration do not prove which
 model ultimately served a turn. Codex safety rerouting and provider behavior
 remain external. Existing dedicated/CLI threads cannot be overridden.
-Dynamic workflows share one selection across their independent steps;
-per-role overrides are not yet supported.
+Legacy dynamic workflows share one selection across their independent steps.
+Version-2 execution plans can bind a separate selection per agent; every
+stage assigned to that agent reuses the same thread and runtime selection.
+See [Workflow Contract](WORKFLOW-CONTRACT.md).
 
 ## Reusable managed threads
 

@@ -108,3 +108,11 @@ Before App Server testing, record `codex --version` and run
     and independently review it. Verify that a failed summary does not
     change accepted source jobs. Disable capture and check that retained
     runtime text is suppressed in the report.
+
+20. Agent lifecycle: authorize a version-2 execution plan with two distinct
+    agents and three stage assignments, including two on one agent. Choose
+    distinct authorized runtime selections. Verify only two threads are
+    created, the later same-agent stage waits for accepted predecessor
+    evidence, and it uses the same Codex thread and model binding after
+    restart. Verify provider revocation prevents affected execution and an
+    ambiguous creation does not allocate a replacement thread.
