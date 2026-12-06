@@ -1,4 +1,7 @@
 [server]
+# IDs already configured in Codex, not provider URLs or credentials.
+# model_providers = ["openai", "custom_provider"]
+# BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
 database = "data/buddy.sqlite3"
 # Local ports: App Server 32008, Buddy API 32009, frontend 32010.
 # Override Buddy ports in both launch environments: BUDDY_API_PORT, BUDDY_WEB_PORT.

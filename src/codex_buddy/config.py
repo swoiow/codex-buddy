@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from .jobs import ROLES
+from .models import validate_providers
 from .network import default_origins, local_ports
 from .workspaces import workspace_catalog
 
@@ -31,6 +32,7 @@ class Config:
     request_timeout: int = 15
     dynamic_workspace: str = ""
     workspaces: tuple = ()
+    model_providers: tuple = ()
 
     @classmethod
     def load(cls):
@@ -49,6 +51,11 @@ class Config:
         def flag(key):
             return str(setting(key, "false")).lower() in ("true", "1")
 
+        declared = settings.get("model_providers", [])
+        if not isinstance(declared, list):
+            raise ValueError("model_providers must be an array of provider IDs")
+        override = os.getenv("BUDDY_MODEL_PROVIDERS")
+        providers = declared if override is None else (override.split(",") if override else [])
         cfg = cls(
             str(setting("database", "data/buddy.sqlite3")),
             str(setting("hook_token", "")),
@@ -70,6 +77,7 @@ class Config:
             int(setting("request_timeout", 15)),
             str(setting("dynamic_workspace", "")),
             tuple(doc.get("workspaces", {}).items()),
+            tuple(providers),
         ).validated()
         if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (api_port, web_port):
             raise ValueError("App Server port conflicts with the Buddy API or frontend port")
@@ -98,6 +106,7 @@ class Config:
             raise ValueError("Manual approvals require App Server write mode")
         if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
             raise ValueError("Invalid RPC or approval timeout")
+        validate_providers(self.model_providers)
         catalog = workspace_catalog(self)
         if catalog and (not self.enable_write or not self.app_server_url):
             raise ValueError("Dynamic teams need explicit local workspaces and write mode")

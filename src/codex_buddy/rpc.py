@@ -10,6 +10,7 @@ from websockets.exceptions import WebSocketException
 from .approval import APPROVAL_METHODS, approval_response
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
+from .models import read_models, runtime_params, verify_selection
 from .protocol import require_request, verify_readonly_thread
 from .store import encode
 
@@ -224,7 +225,20 @@ async def initialize_connection(rpc):
     await rpc.notify("initialized", {})
 
 
-async def create_readonly_thread(cfg):
+async def discover_models(cfg, provider):
+    """Discover without creating or attaching a thread."""
+    async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
+        rpc = Rpc(ws, None, None, False, request_timeout=cfg.request_timeout)
+        reader = asyncio.create_task(rpc.read())
+        try:
+            await initialize_connection(rpc)
+            return await read_models(rpc.request, provider)
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+
+
+async def create_readonly_thread(cfg, selection=None):
     """Create one persistent thread, with no implicit turn or permission escalation."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
         rpc = Rpc(ws, None, None, False, write_enabled=True, request_timeout=cfg.request_timeout)
@@ -238,8 +252,10 @@ async def create_readonly_thread(cfg):
                     "sandbox": "read-only",
                     "approvalPolicy": "never",
                     "ephemeral": False,
+                    **runtime_params(selection),
                 },
             )
+            verify_selection(result, selection)
             return verify_readonly_thread(result)["id"]
         finally:
             reader.cancel()
@@ -247,7 +263,8 @@ async def create_readonly_thread(cfg):
 
 
 async def run_connection(
-    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *, readonly_thread=False
+    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *,
+    readonly_thread=False, selection=None,
 ):
     """Initialize and operate a dedicated App Server connection."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
@@ -278,9 +295,11 @@ async def run_connection(
                         "cwd": cfg.dynamic_workspace,
                         "sandbox": "read-only",
                         "approvalPolicy": "never",
+                        **runtime_params(selection),
                     }
                 )
             resumed = await rpc.request("thread/resume", params)
+            verify_selection(resumed, selection)
             thread = (
                 verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
             )
@@ -319,6 +338,8 @@ async def run_connection(
                                         },
                                     }
                                 )
+                            if selection:
+                                params["model"] = selection["model"]
                             result = await rpc.request("turn/start", params)
                             turn_id = result["turn"]["id"]
                             jobs.bind(job["id"], turn_id)
@@ -348,7 +369,8 @@ async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=N
 
 
 async def supervise_connection(
-    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *, readonly_thread=False
+    ctx, cfg, store, jobs, connections=None, approvals=None, evidence=None, *,
+    readonly_thread=False, selection=None,
 ):
     """Reconnect an owned thread; provisioning and static teams use the same loop."""
     while not ctx.stopping:
@@ -362,6 +384,7 @@ async def supervise_connection(
                 approvals,
                 evidence,
                 readonly_thread=readonly_thread,
+                selection=selection,
             )
         except (
             WebSocketException,

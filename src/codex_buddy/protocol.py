@@ -3,7 +3,7 @@
 # Source: supplied Codex WebSocket API inventory, 2026-12-02.
 # A stable protocol method is not automatically an authorized Buddy capability.
 SESSION_REQUESTS = frozenset({"initialize", "thread/resume"})
-READ_REQUESTS = frozenset({"thread/items/list"})
+READ_REQUESTS = frozenset({"thread/items/list", "model/list"})
 WRITE_REQUESTS = frozenset({"thread/start", "turn/start", "turn/steer", "turn/interrupt"})
 READ_CANDIDATES = frozenset(
     {
@@ -14,7 +14,6 @@ READ_CANDIDATES = frozenset(
         "thread/turns/list",
         "thread/goal/get",
         "hooks/list",
-        "model/list",
         "mcpServerStatus/list",
     }
 )
