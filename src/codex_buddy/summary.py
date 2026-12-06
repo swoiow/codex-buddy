@@ -81,9 +81,7 @@ class WorkflowReports:
             state = row["state"]
             counts[state] = counts.get(state, 0) + 1
         accepted = bool(sources) and all(
-            row["state"] == "accepted"
-            and row["completion_policy"] == "manual"
-            and row["evidence"]
+            row["state"] == "accepted" and row["completion_policy"] == "manual" and row["evidence"]
             for row in sources
         )
         if preparation is not None and preparation["state"] != "submitted":

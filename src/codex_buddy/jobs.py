@@ -169,9 +169,7 @@ class Jobs:
                 workflow,
                 policy,
                 kind,
-            ) or (
-                "due" in data and old["due"] != due
-            ):
+            ) or ("due" in data and old["due"] != due):
                 raise ValueError("idempotency conflict")
             return old
         if len(set(deps)) != len(deps):

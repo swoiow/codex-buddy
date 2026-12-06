@@ -330,7 +330,9 @@ def create_app(config=None):
                 raise ValueError()
             return reports.enqueue(request.params["workflow_id"], data["session"])
         except (ValueError, TypeError, KeyError, AttributeError):
-            raise HTTPError(409, "Summary blocked by source acceptance or target authority") from None
+            raise HTTPError(
+                409, "Summary blocked by source acceptance or target authority"
+            ) from None
 
     @app.post("/api/v1/jobs/{job_id}/review")
     async def review(request):
