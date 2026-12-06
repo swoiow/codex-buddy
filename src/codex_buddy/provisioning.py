@@ -286,7 +286,7 @@ class ThreadProvisioning:
             row = self.db.execute(
                 "SELECT w.selection FROM dynamic_workflows w JOIN thread_provisions p "
                 "ON p.workflow=w.id WHERE p.thread_id=?",
-                (thread,)
+                (thread,),
             ).fetchone()
         return validate_selection(json.loads(row["selection"]), self.providers) if row else {}
 
