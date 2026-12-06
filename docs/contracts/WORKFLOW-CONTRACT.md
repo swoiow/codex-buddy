@@ -242,3 +242,36 @@ replacement confirmation. Users can edit the draft, then explicitly review
 and authorize it through POST /api/v1/plans. Proposal generation budgets
 apply to model output; subsequent human edits follow the normal plan limits.
 No automatic profile save, execution, replanning, or model inference retry.
+
+## Evidence-driven revision (first increment)
+
+Version-2 submitted plans can hold new dispatches without interrupting
+in-flight turns. The durable hold is checked by Jobs.claim and survives
+restart. Revision is allowed only when at least one stage is independently
+accepted with turn and evidence, every remaining stage is never-dispatched
+and queued, and no summary exists. Failed, cancelled, verifying, running,
+dispatching or uncertain work is not rewritten. Resume is explicit.
+
+GET /api/v1/plans/{workflow_id}/revision returns the effective plan,
+revision, hold state, boundary digest, accepted review evidence and history
+metadata. POST .../revision/control takes action (hold or resume) and
+expected_revision. POST .../revision takes a UUID id, expected_revision,
+boundary, reason and the complete revised assignment list. It atomically
+validates current authority, held boundary, immutable accepted assignments,
+same-agent ordering, DAG and capacity. No new runtime allocation is
+performed in this increment. Existing roles, agent identities and runtime
+bindings remain fixed; each agent must retain at least one assignment.
+Queued stages can be edited, reassigned to an existing agent, added or
+removed. Removed stages become cancelled superseded tombstones and cannot
+reuse their identity; they are excluded from the effective report/queue.
+Revision authorization does not release the hold. All routes are operator-only.
+
+The original plan and initial submission identity remain immutable.
+GET /api/v1/plans/{workflow_id}/revisions/{revision} reads an exact snapshot
+with its authorization request and accepted evidence. Limits: 16 total
+revisions, 32 effective assignments, 128 historical stage identities.
+Revision requests are idempotent by exact UUID and request body. The
+effective report and summary use only the current graph; summary creation is
+blocked while held. Existing profile or runtime changes cannot rewrite
+accepted history. New agent allocation and model-generated revision
+proposals are not implemented in this first increment.

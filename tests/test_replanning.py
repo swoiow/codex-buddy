@@ -1,0 +1,211 @@
+import asyncio
+from copy import deepcopy
+from uuid import UUID, uuid4, uuid5
+
+import pytest
+from cells import json
+
+from codex_buddy.composition import compile_plan
+from codex_buddy.config import Config
+from codex_buddy.evidence import TurnEvidence
+from codex_buddy.jobs import Jobs
+from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.replanning import Replanning
+from codex_buddy.store import Store
+from codex_buddy.summary import WorkflowReports
+
+
+def context(path, root):
+    store = Store(path)
+    jobs = Jobs(store)
+    evidence = TurnEvidence(store)
+    catalog = {"learning": {"path": root, "label": "Learning"}}
+    provision = ThreadProvisioning(store, jobs, catalog=catalog)
+    return store, jobs, evidence, provision, Replanning(provision)
+
+
+def assignment(key, agent, dependencies):
+    return {
+        "id": key,
+        "agent_id": agent,
+        "stage": key,
+        "task": "Perform " + key,
+        "acceptance": ["Review a concrete result."],
+        "depends_on": dependencies,
+    }
+
+
+async def prepare(provision, root):
+    plan, manifest = compile_plan(
+        {
+            "id": str(uuid4()),
+            "version": 2,
+            "workspace_id": "learning",
+            "objective": "Practice and review",
+            "roles": [{"id": "coach", "name": "Coach", "base_prompt": "Give examples."}],
+            "agents": [
+                {"id": "a", "role_id": "coach"},
+                {"id": "b", "role_id": "coach"},
+            ],
+            "assignments": [
+                assignment("practice", "a", []),
+                assignment("review", "b", ["practice"]),
+                assignment("obsolete", "a", ["review"]),
+            ],
+        }
+    )
+    provision.enqueue(manifest, root, plan=plan)
+    allocated = []
+
+    async def create(workspace, selection):
+        assert workspace == root
+        allocated.append(f"thread-{len(allocated)}")
+        return allocated[-1]
+
+    for _ in range(3):
+        await provision.advance({root}, create)
+    assert len(allocated) == 2
+    return plan
+
+
+def stage_job(jobs, workflow, stage):
+    return jobs.get(str(uuid5(UUID(workflow), stage)))
+
+
+def accept(jobs, job, turn):
+    jobs.bind(job["id"], turn)
+    jobs.completed(job["session"], turn, "completed")
+    jobs.review(job["id"], "accepted", "Independently verified " + turn)
+
+
+def revision(state, assignments):
+    return {
+        "id": str(uuid4()),
+        "expected_revision": state["revision"],
+        "boundary": state["boundary"],
+        "reason": "Adapt future practice using reviewed findings.",
+        "assignments": assignments,
+    }
+
+
+def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        path = str(tmp_path / "revision.db")
+        store, jobs, evidence, provision, replanning = context(path, root)
+        try:
+            original = await prepare(provision, root)
+            key = original["id"]
+            first = stage_job(jobs, key, "practice")
+            review = stage_job(jobs, key, "review")
+            removed = stage_job(jobs, key, "obsolete")
+            assert jobs.claim(first["session"], "app-server")["id"] == first["id"]
+            jobs.bind(first["id"], "turn-first")
+            held = replanning.control(key, {"action": "hold", "expected_revision": 1})
+            assert held["held"] and not held["can_revise"]
+            jobs.completed(first["session"], "turn-first", "completed")
+            jobs.review(first["id"], "accepted", "Verified speaking exercise.")
+            immutable = jobs.get(first["id"])
+            assert jobs.claim(review["session"], "app-server") is None
+            state = replanning.read(key)
+            assert state["can_revise"]
+            revised = deepcopy(original["assignments"][:2])
+            revised[1]["task"] = "Review the weak points in the verified exercise."
+            revised.append(assignment("followup", "a", ["review"]))
+            body = revision(state, revised)
+
+            invalid = deepcopy(body)
+            invalid["assignments"][0]["task"] = "Rewrite accepted history."
+            with pytest.raises(ValueError):
+                replanning.apply(key, invalid)
+            assert jobs.get(first["id"]) == immutable
+            assert jobs.get(removed["id"]) == removed
+            stale = {**body, "boundary": "stale"}
+            with pytest.raises(ValueError):
+                replanning.apply(key, stale)
+            result = replanning.apply(key, body)
+            assert result["revision"] == 2 and result["held"]
+            assert replanning.apply(key, body) == result
+            assert jobs.get(first["id"]) == immutable
+            assert jobs.get(removed["id"])["kind"] == "superseded"
+            assert jobs.get(removed["id"])["state"] == "cancelled"
+            assert jobs.get(review["id"])["session"] == review["session"]
+            assert revised[1]["task"] in jobs.get(review["id"])["prompt"]
+            followup = stage_job(jobs, key, "followup")
+            assert followup["session"] == first["session"]
+            assert set(json.loads(followup["dependencies"])) == {first["id"], review["id"]}
+            assert jobs.claim(review["session"], "app-server") is None
+            assert replanning.history(key, 1)["plan"] == original
+            assert replanning.history(key, 2)["evidence"][0]["job_id"] == first["id"]
+            assert replanning.history(key, 2)["evidence"][0]["evidence"] == immutable["evidence"]
+            assert len(jobs.workflow_jobs(key)) == 3
+            assert provision.get(key)["plan_revision"] == 2
+            assert provision.get(key)["held"]
+            with pytest.raises(ValueError):
+                replanning.apply(key, {**body, "id": str(uuid4())})
+        finally:
+            store.close()
+
+        store, jobs, evidence, provision, replanning = context(path, root)
+        try:
+            state = replanning.read(key)
+            assert state["held"] and state["revision"] == 2
+            assert jobs.claim(review["session"], "app-server") is None
+            assert jobs.get(first["id"]) == immutable
+            restored = deepcopy(state["plan"]["assignments"])
+            restored.append(assignment("obsolete", "a", ["followup"]))
+            with pytest.raises(ValueError):
+                replanning.apply(key, revision(state, restored))
+            with pytest.raises(ValueError):
+                replanning.control(key, {"action": "resume", "expected_revision": 1})
+            replanning.control(key, {"action": "resume", "expected_revision": 2})
+            assert jobs.claim(first["session"], "app-server") is None
+            claimed = jobs.claim(review["session"], "app-server")
+            assert claimed["id"] == review["id"]
+            accept(jobs, claimed, "turn-review")
+            next_job = jobs.claim(first["session"], "app-server")
+            assert next_job["id"] == followup["id"]
+            assert {item["job_id"] for item in jobs.handoff(next_job)} == {
+                first["id"],
+                review["id"],
+            }
+            accept(jobs, next_job, "turn-followup")
+            assert jobs.claim(first["session"], "app-server") is None
+            cfg = Config(path, "h" * 32, "r" * 32, ())
+            report = WorkflowReports(jobs, evidence, provision, cfg).read(key)
+            assert report["source_total"] == 3
+            assert report["source_state"] == "accepted"
+            assert removed["id"] not in {item["job"]["id"] for item in report["sources"]}
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_hold_blocks_only_target_workflow_and_uncertain_work_cannot_revise(tmp_path):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        store, jobs, _, provision, replanning = context(":memory:", root)
+        try:
+            original = await prepare(provision, root)
+            key = original["id"]
+            first = stage_job(jobs, key, "practice")
+            assert jobs.claim(first["session"], "app-server")
+            accept(jobs, first, "turn-practice")
+            review = stage_job(jobs, key, "review")
+            assert jobs.claim(review["session"], "app-server")
+            jobs.uncertain(review["id"])
+            state = replanning.control(key, {"action": "hold", "expected_revision": 1})
+            assert not state["can_revise"]
+            body = revision(state, original["assignments"])
+            with pytest.raises(ValueError):
+                replanning.apply(key, body)
+            independent = jobs.enqueue(
+                {"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"}
+            )
+            assert jobs.claim("unrelated", "app-server")["id"] == independent["id"]
+            assert jobs.get(review["id"])["state"] == "uncertain"
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

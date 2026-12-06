@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan, Profile, ProfileSave, PlanningRequest, PlanningResult } from '../../src/types/operator'
+import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan, Profile, ProfileSave, PlanningRequest, PlanningResult, RevisionState, RevisionRequest } from '../../src/types/operator'
 
 const credential = 'fixture-operator'
 const now = '2026-12-04T18:00:00Z'
@@ -21,7 +21,8 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
-    compositionEnabled: false, agentLifecycleEnabled: false, profilesEnabled: false, planningEnabled: false,
+    compositionEnabled: false, agentLifecycleEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
+    revision: null as RevisionState|null, revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
     planning: [] as PlanningResult[], planningRequests: [] as PlanningRequest[],
     profiles: [] as Profile[], profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
@@ -36,7 +37,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -107,6 +108,29 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path.startsWith('planning/')){
       const item=model.planning.find(item=>item.request.id===path.split('/')[1])
       return item?route.fulfill({json:item}):route.fulfill({status:404,json:{}})
+    }
+    if(path.startsWith('plans/')&&path.includes('/revision')){
+      const state=model.revision
+      if(!state||state.plan.id!==path.split('/')[1])return route.fulfill({status:409,json:{}})
+      if(path.endsWith('/control')){
+        if(state.revision!==body.expected_revision)return route.fulfill({status:409,json:{}})
+        model.revisionControls.push(body.action)
+        state.held=body.action==='hold'
+        state.can_revise=state.held
+        state.can_resume=state.held
+        model.workflows[0].held=state.held
+        return route.fulfill({json:state})
+      }
+      if(body){
+        if(!state.held||state.revision!==body.expected_revision||state.boundary!==body.boundary)return route.fulfill({status:409,json:{}})
+        model.revisionRequests.push(body)
+        state.plan={...state.plan,assignments:body.assignments}
+        state.revision++
+        state.boundary='next-boundary'
+        state.history.push({revision:state.revision,created:now,reason:body.reason})
+        model.workflows[0].plan_revision=state.revision
+      }
+      return route.fulfill({json:state})
     }
     if(path==='plans'&&body){
       model.plans.push(body)
@@ -671,4 +695,42 @@ test('AI planning proposal remains a draft until independent plan authorization'
   expect(plan.assignments[0].agent_id).toBe(plan.agents[0].id)
   expect(plan.assignments[0].task).toBe('Practice with user-selected examples')
   expect(plan.objective).toBe('Improve speaking')
+})
+
+test('revision preserves accepted stages and requires separate hold, authorization and resume',async({page})=>{
+  const model=await fixture(page)
+  model.revisionsEnabled=true
+  const workflow='revision-fixture'
+  const plan:ExecutionPlan={id:workflow,version:2,workspace_id:'alpha',objective:'Practice',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'first',agent_id:'agent',stage:'First',task:'Accepted task',acceptance:['Example'],depends_on:[]},{id:'second',agent_id:'agent',stage:'Second',task:'Future task',acceptance:['Feedback'],depends_on:['first']}]}
+  model.workflows.push({id:workflow,workspace_id:'alpha',state:'submitted',plan_revision:1,held:false,threads:[]})
+  model.revision={plan,revision:1,held:false,boundary:'boundary-1',can_revise:false,can_resume:false,stages:[{id:'first',job_id:'accepted-job',state:'accepted',turn:'first-turn',evidence:'Verified example'},{id:'second',job_id:'queued-job',state:'queued',turn:null,evidence:null}],history:[{revision:1,created:now,reason:'Original'}]}
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+workflow).click()
+  await page.getByTestId('revision-toggle').click()
+  await expect(page.getByTestId('revision-evidence')).toBeVisible()
+  await expect(page.getByTestId('revision-edit')).toBeDisabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-hold').click()
+  await expect(page.getByTestId('revision-edit')).toBeEnabled()
+  await page.getByTestId('revision-edit').click()
+  await expect(page.getByTestId('revision-locked-stage')).toHaveCount(1)
+  await expect(page.getByTestId('revision-locked-stage').getByTestId('revision-task')).toHaveCount(0)
+  await page.getByTestId('revision-future-stage').getByTestId('revision-task').fill('Revise future work')
+  await page.getByTestId('revision-reason').fill('Use reviewed example')
+  await page.getByTestId('revision-preview').click()
+  await expect(page.getByTestId('revision-preview-panel')).toBeVisible()
+  expect(model.revisionRequests).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-apply').click()
+  await expect.poll(()=>model.revisionRequests.length).toBe(1)
+  expect(model.revisionRequests[0].assignments[0]).toEqual(plan.assignments[0])
+  expect(model.revisionRequests[0].assignments[1].task).toBe('Revise future work')
+  expect(model.revision?.held).toBe(true)
+  expect(model.revisionControls).toEqual(['hold'])
+  await expect(page.getByTestId('revision-resume')).toBeEnabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-resume').click()
+  await expect.poll(()=>model.revision?.held).toBe(false)
+  expect(model.revisionControls).toEqual(['hold','resume'])
 })

@@ -133,3 +133,11 @@ Before App Server testing, record `codex --version` and run
     Import, edit, preview and explicitly authorize the resulting plan. Repeat
     with invalid JSON, over-budget graph, interrupted turn and capture disabled.
     No invalid output may dispatch a team; fixture tests do not verify inference.
+
+23. Evidence-driven revision: hold an executing version-2 workflow before
+    accepting its first completed stage; verify new dispatches remain held
+    after acceptance and restart. Revise only never-dispatched stages,
+    add or remove a future stage, check immutable evidence/history and
+    reject stale revision or reuse of removed stage ID. Authorize while held,
+    explicitly resume, verify the effective report and actual thread reuse.
+    Never rewrite uncertain or failed runtime history.
