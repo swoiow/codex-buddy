@@ -148,6 +148,7 @@ export const useOperatorStore = defineStore('operator', () => {
         uncertain.value = (reference ? reference + ': ' : '') + 'Delivery was not confirmed. Inspect the refreshed ledger before any new command.'
         error.value = describeError(cause)
       }
+      return undefined
     } finally {
       if (current === generation) {
         busy.value = false
