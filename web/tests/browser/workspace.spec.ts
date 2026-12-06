@@ -279,6 +279,8 @@ test('reusable thread creation, two tasks, pause resume and retirement',async({p
     await page.getByLabel('Task instruction').fill(instruction)
     await page.getByRole('button',{name:'Queue task',exact:true}).click()
     await expect.poll(()=>model.submissions.some(job=>job.prompt===instruction)).toBe(true)
+    await expect(page.getByLabel('Task instruction')).toHaveValue('')
+    await expect(page.getByLabel('Task instruction')).toBeEnabled()
   }
   expect(model.submissions.map(job=>job.session)).toEqual(['owned-reusable-thread','owned-reusable-thread'])
   expect(model.creations).toHaveLength(1)

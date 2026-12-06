@@ -23,6 +23,7 @@ const due = ref('')
 const predecessors = ref<string[]>([])
 const runtimeOnly = ref(false)
 const formError = ref('')
+const submitting = ref(false)
 const threadTargets = computed(() => {
   const bound = operator.snapshot?.role_threads[role.value]
   const configured = bound ? [bound] : operator.snapshot?.configured_threads ?? []
@@ -75,13 +76,17 @@ function chooseHook(event: Event) {
   // Set after target watcher; the watcher only clears dependencies for explicit target changes.
   hookTurn.value = chosen?.turn_id ?? ''
 }
-const valid = computed(() => operator.canMutate && prompt.value.trim().length > 0 &&
+const valid = computed(() => !submitting.value && operator.canMutate && prompt.value.trim().length > 0 &&
   prompt.value.trim().length <= 16000 && (transport.value === 'workspace'
     ? operator.dynamicEnabled && workspaces.value.some(item => item.id === workspace.value)
     : transport.value === 'app-server'
       ? threadTargets.value.includes(target.value) : Boolean(chosenHook.value)))
 async function submit() {
   if (!valid.value) return
+  submitting.value = true
+  try { await submitTask() } finally { submitting.value = false }
+}
+async function submitTask() {
   formError.value = ''
   let iso: string | undefined
   if (due.value) {
@@ -117,7 +122,7 @@ async function submit() {
   <section class="panel">
     <div class="mb-4"><h2 class="title">New task</h2><p class="help mt-1">Describe the work. Choose an owned execution target; Buddy queues it with a durable identity.</p></div>
     <form class="grid gap-4" @submit.prevent="submit">
-      <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
+      <fieldset :disabled="!operator.canMutate || submitting" class="grid gap-4 min-w-0">
         <div class="flex flex-wrap gap-1 rounded-lg bg-canvas p-1" role="group" aria-label="Execution mode">
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'"  :disabled="!threadTargets.length" @click="transport='app-server'">Existing thread</button>
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='workspace'?'bg-white shadow-sm':''" :aria-pressed="transport==='workspace'" :disabled="!operator.dynamicEnabled" @click="transport='workspace'">New workspace thread</button>
@@ -148,7 +153,7 @@ async function submit() {
           </div>
         </details>
         <p v-if="formError" role="alert" class="error">{{ formError }}</p>
-        <button class="btn btn-primary w-full" type="submit" :disabled="!valid">{{ operator.busy ? 'Submitting…' : 'Queue task' }}</button>
+        <button class="btn btn-primary w-full" type="submit" :disabled="!valid">{{ submitting || operator.busy ? 'Submitting…' : 'Queue task' }}</button>
       </fieldset>
     </form>
   </section>
