@@ -3,8 +3,8 @@
 Jobs is the durable dispatch authority. An authorized job carries a UUID,
 session, transport, role, prompt, dependencies and optional due time.
 Repeated submission with the same identity must match the existing job
-contract. The roles are operator, architect, analyst, backend, frontend
-and auditor.
+contract. Legacy configured routing roles are operator, architect, analyst, backend,
+frontend and auditor. They do not define the universe of agent expertise.
 
 ## Dispatch and acceptance
 
