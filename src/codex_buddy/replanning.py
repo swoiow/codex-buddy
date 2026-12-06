@@ -64,11 +64,7 @@ class Replanning:
             for item in stages.values()
         ) and all(
             (item["state"] == "queued" and not item["turn"] and not item["evidence"])
-            or (
-                item["state"] == "accepted"
-                and item["turn"]
-                and item["evidence"]
-            )
+            or (item["state"] == "accepted" and item["turn"] and item["evidence"])
             for item in stages.values()
         )
 

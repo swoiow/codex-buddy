@@ -84,8 +84,7 @@ class WorkflowReports:
             state = row["state"]
             counts[state] = counts.get(state, 0) + 1
         accepted = bool(sources) and all(
-            row["state"] == "accepted" and row["evidence"]
-            for row in sources
+            row["state"] == "accepted" and row["evidence"] for row in sources
         )
         policy = self.jobs.failure_policy(workflow)
         partial = (

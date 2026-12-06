@@ -121,4 +121,5 @@ jobs:
         run: |
           python -c 'from importlib.metadata import version; import beeapi, httpx; print("Bee-ASGI", version("bee-asgi"), "imports OK")'
           python -m pytest -q -W error --tb=no tests
-      # The suite includes the representative parallel project-audit workflow.
+      # Parallel audit scenarios exercise native policy inheritance and human approval
+      # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.

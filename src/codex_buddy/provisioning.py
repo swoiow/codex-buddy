@@ -8,7 +8,7 @@ from cells import json
 from .composition import allocation_map, allocation_selections, assignment_metadata, compile_plan
 from .jobs import utcnow
 from .models import validate_selection
-from .rpc import create_readonly_thread, supervise_connection
+from .rpc import create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions
 from .store import encode
 from .team import submit_team, validate_workflow
@@ -59,6 +59,14 @@ class ThreadProvisioning:
                 row[1] == "plan" for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
             ):
                 self.db.execute("ALTER TABLE dynamic_workflows ADD COLUMN plan TEXT")
+            if not any(
+                row[1] == "execution_mode"
+                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
+            ):
+                self.db.execute(
+                    "ALTER TABLE dynamic_workflows ADD COLUMN execution_mode "
+                    "TEXT NOT NULL DEFAULT 'read-only'"
+                )
             self.db.execute(
                 "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id IN "
                 "(SELECT workflow FROM thread_provisions WHERE state='creating')",
@@ -89,7 +97,7 @@ class ThreadProvisioning:
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
-            "SELECT id,state,created,updated,workspace,selection,plan "
+            "SELECT id,state,created,updated,workspace,selection,plan,execution_mode "
             "FROM dynamic_workflows WHERE id=?",
             (workflow,),
         ).fetchone()
@@ -139,6 +147,17 @@ class ThreadProvisioning:
             isinstance(thread_id, str)
             and self.db.execute(
                 "SELECT 1 FROM thread_provisions WHERE thread_id=?", (thread_id,)
+            ).fetchone()
+            is not None
+        )
+
+    def is_native_thread(self, thread_id):
+        """Keep the authorized execution mode durable across reconnects and upgrades."""
+        return (
+            self.db.execute(
+                "SELECT 1 FROM thread_provisions p JOIN dynamic_workflows w ON w.id=p.workflow "
+                "WHERE p.thread_id=? AND w.execution_mode='native'",
+                (thread_id,),
             ).fetchone()
             is not None
         )
@@ -235,9 +254,18 @@ class ThreadProvisioning:
             now = utcnow()
             self.db.execute(
                 "INSERT INTO dynamic_workflows "
-                "(id,manifest,workspace,state,created,updated,selection,plan) "
-                "VALUES(?,?,?,'queued',?,?,?,?)",
-                (workflow, manifest, workspace, now, now, selected, snapshot),
+                "(id,manifest,workspace,state,created,updated,selection,plan,execution_mode) "
+                "VALUES(?,?,?,'queued',?,?,?,?,?)",
+                (
+                    workflow,
+                    manifest,
+                    workspace,
+                    now,
+                    now,
+                    selected,
+                    snapshot,
+                    "native" if plan is not None else "read-only",
+                ),
             )
             self.db.executemany(
                 "INSERT INTO thread_provisions VALUES(?,?,'queued',NULL)",
@@ -254,7 +282,7 @@ class ThreadProvisioning:
             return None
         return {"plan": json.loads(row["plan"]), "selection": json.loads(row["selection"])}
 
-    async def advance(self, allowed_roots, create):
+    async def advance(self, allowed_roots, create, *, create_native=None):
         """Advance reusable or workflow provisioning through one allocator."""
 
         async def allocate(workspace, selection):
@@ -302,7 +330,10 @@ class ThreadProvisioning:
                     (workflow, step),
                 )
             try:
-                thread_id = await allocate(workspace, bindings.get(step, selection))
+                allocator = create_native if row["execution_mode"] == "native" else create
+                if allocator is None:
+                    raise ValueError("Native allocation is not configured")
+                thread_id = await self.allocate(workspace, allocator, bindings.get(step, selection))
                 with self.db:
                     self.db.execute(
                         "UPDATE thread_provisions SET state='ready',thread_id=? "
@@ -377,13 +408,20 @@ class ThreadProvisioning:
         return validate_selection(json.loads(row["selection"]), self.providers) if row else {}
 
 
-async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, provisioning):
+async def provision_teams(
+    ctx, status, cfg, store, jobs, connections, evidence, provisioning, *, approvals=None
+):
     """Prepare threads and supervise allocated jobs using the same connection loop."""
     tasks = {}
     status.started(None)
 
     async def create(workspace, selection=None):
-        return await create_readonly_thread(replace(cfg, dynamic_workspace=workspace), selection)
+        return await create_workspace_thread(replace(cfg, dynamic_workspace=workspace), selection)
+
+    async def create_native(workspace, selection=None):
+        return await create_workspace_thread(
+            replace(cfg, dynamic_workspace=workspace), selection, native=True
+        )
 
     try:
         while not ctx.stopping:
@@ -394,7 +432,7 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
                         allowed.add(root)
                 except ValueError:
                     continue
-            await provisioning.advance(allowed, create)
+            await provisioning.advance(allowed, create, create_native=create_native)
             active = {
                 thread: root for root in allowed for thread in provisioning.active_threads(root)
             }
@@ -412,6 +450,7 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
                     tasks.pop(thread_id)
             for thread_id in active.keys() - tasks.keys():
                 owned = replace(cfg, thread_id=thread_id, dynamic_workspace=active[thread_id])
+                native = provisioning.is_native_thread(thread_id)
                 tasks[thread_id] = asyncio.create_task(
                     supervise_connection(
                         ctx,
@@ -419,9 +458,10 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
                         store,
                         jobs,
                         connections,
-                        None,
+                        approvals if native else None,
                         evidence,
-                        readonly_thread=True,
+                        readonly_thread=not native,
+                        native_workspace=native,
                         selection=selections[thread_id],
                     )
                 )

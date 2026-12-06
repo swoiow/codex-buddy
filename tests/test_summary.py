@@ -180,7 +180,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
                 return f"thread-{len(calls)}"
 
             for _ in range(3):
-                await provision.advance({root}, create)
+                await provision.advance({root}, create, create_native=create)
             a, b = jobs.workflow_jobs(data["id"])
             complete(jobs, a, "turn-a")
             jobs.review(a["id"], "accepted", "Analysis checked")
@@ -252,7 +252,7 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
                 return thread
 
             for _ in range(5):
-                await provision.advance({root}, create)
+                await provision.advance({root}, create, create_native=create)
             rows = {job["session"]: job for job in jobs.workflow_jobs(data["id"])}
             a, b, c, d = [rows[thread] for thread in created]
             assert jobs.claim(a["session"], "app-server")["id"] == a["id"]
@@ -275,7 +275,7 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
             provision.enqueue_session(
                 {"id": str(uuid4()), "name": "Summary", "workspace_id": "one"}
             )
-            await provision.advance({root}, create)
+            await provision.advance({root}, create, create_native=create)
             report = reports.read(data["id"])
             assert report["source_state"] == "partial"
             summary = reports.enqueue(data["id"], created[-1])

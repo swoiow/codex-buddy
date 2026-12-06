@@ -63,7 +63,7 @@ async def prepare(provision, root):
         return allocated[-1]
 
     for _ in range(3):
-        await provision.advance({root}, create)
+        await provision.advance({root}, create, create_native=create)
     assert len(allocated) == 2
     return plan
 

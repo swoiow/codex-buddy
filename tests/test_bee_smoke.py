@@ -133,6 +133,8 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
         allocations = {}
         turns = {}
         delivered = {}
+        responses = {}
+        requests = []
         # Unique artifacts prove data transfer, not matching a prewritten UI string.
         findings = {key: str(uuid4()) for key in ("architecture", "frontend", "security")}
 
@@ -141,8 +143,12 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 message = json.loads(raw)
                 if "id" not in message:
                     continue
+                if "method" not in message:
+                    responses[message["id"]] = message
+                    continue
                 method = message["method"]
                 params = message["params"]
+                requests.append((method, params))
                 result = {}
                 if method == "thread/start":
                     thread = "thread-" + str(len(allocations) + 1)
@@ -152,8 +158,13 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 if method in ("thread/start", "thread/resume"):
                     result = {
                         "thread": {"id": thread, "status": {"type": "idle"}},
-                        "sandbox": {"type": "readOnly", "networkAccess": False},
-                        "approvalPolicy": "never",
+                        "cwd": allocations[thread]["cwd"],
+                        "sandbox": (
+                            {"type": "readOnly", "networkAccess": False}
+                            if thread == "thread-1"
+                            else {"type": "workspaceWrite", "networkAccess": False}
+                        ),
+                        "approvalPolicy": "never" if thread == "thread-1" else "on-request",
                     }
                 elif method == "turn/start":
                     turn = str(uuid4())
@@ -201,6 +212,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 operator_token="o" * 32,
                 app_server_url=f"ws://127.0.0.1:{port}",
                 capture_text=True,
+                enable_approvals=True,
                 workspaces=(("project", {"path": str(tmp_path.resolve())}),),
             )
             app = create_app(cfg)
@@ -286,6 +298,49 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                     roots = entries(running)
                     assert len({roots[key]["job"]["session"] for key in findings}) == 3
                     assert len(turns) == 3
+                    assert allocations[summary_thread]["sandbox"] == "read-only"
+                    assert response.json()["execution_mode"] == "native"
+                    native_threads = {roots[key]["job"]["session"] for key in findings}
+                    for thread in native_threads:
+                        assert not {"sandbox", "approvalPolicy"} & allocations[thread].keys()
+                    for method, params in requests:
+                        if method in ("thread/resume", "turn/start") and (
+                            params.get("threadId") in native_threads
+                        ):
+                            assert not {"sandbox", "sandboxPolicy", "approvalPolicy"} & params.keys()
+                    turn = roots["architecture"]["job"]["turn"]
+                    ws, thread, _ = turns[turn]
+                    await ws.send(
+                        encode(
+                            {
+                                "id": "native-approval",
+                                "method": "item/commandExecution/requestApproval",
+                                "params": {
+                                    "threadId": thread,
+                                    "turnId": turn,
+                                    "itemId": "command-1",
+                                    "command": "echo review",
+                                    "cwd": str(tmp_path.resolve()),
+                                },
+                            }
+                        )
+                    )
+                    pending = await wait_for(
+                        lambda: get("/api/v1/approvals"), lambda value: bool(value["pending"])
+                    )
+                    assert "native-approval" not in responses
+                    item = pending["pending"][0]
+                    decision = await client.post(
+                        "/api/v1/approvals/decide",
+                        json={"id": item["id"], "digest": item["digest"], "decision": "decline"},
+                    )
+                    assert decision.status_code == 200
+
+                    async def approval_result():
+                        return responses.get("native-approval")
+
+                    answer = await wait_for(approval_result, bool)
+                    assert answer["result"]["decision"] == "decline"
                     for key in ("security", "frontend", "architecture"):
                         state = "failed" if failed_branch and key == "security" else "completed"
                         await finish(roots[key]["job"]["turn"], state, findings[key])

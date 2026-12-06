@@ -533,7 +533,15 @@ def create_app(config=None):
         @app.service("dynamic-team-provisioning", depends_on=("events",))
         async def dynamic_team_service(ctx, status):
             await provision_teams(
-                ctx, status, cfg, store, jobs, connections, evidence, provisioning
+                ctx,
+                status,
+                cfg,
+                store,
+                jobs,
+                connections,
+                evidence,
+                provisioning,
+                approvals=approvals if cfg.enable_approvals else None,
             )
 
     if schedules:

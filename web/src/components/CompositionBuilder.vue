@@ -292,7 +292,7 @@ async function submit(){
     </section>
     <aside class="panel self-start grid gap-3 min-w-0">
       <h3 class="title">Authorization preview</h3>
-      <p v-if="!preview" class="help">Review the exact plan before it is queued. One independent read-only thread per agent; later stages on the same agent wait for its accepted previous stage.</p>
+      <p v-if="!preview" class="help">Review the exact plan before it is queued. Each new agent inherits the Codex runtime permission policy in the selected workspace. Later stages on the same agent wait for its completed previous stage.</p>
       <template v-else>
         <p class="whitespace-pre-wrap break-words">{{preview.objective}}</p>
         <article v-for="item in preview.assignments" :key="item.id" data-testid="plan-preview-assignment" class="rounded-lg border border-line p-3 grid gap-2">

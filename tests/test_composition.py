@@ -91,7 +91,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
                 return allocated[-1]
 
             for _ in range(3):
-                await provision.advance({root}, create)
+                await provision.advance({root}, create, create_native=create)
             assert len(allocated) == 2
             by_stage = {
                 json.loads(job["assignment"])["assignment_id"]: job
@@ -193,7 +193,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
             provision.enqueue(manifest, root, plan=normalized)
             assert provision.capacity_used() == 2
-            await provision.advance({root}, create)
+            await provision.advance({root}, create, create_native=create)
             assert not jobs.list()
         finally:
             store.close()
@@ -203,8 +203,8 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
-            await provision.advance({root}, create)
-            await provision.advance({root}, create)
+            await provision.advance({root}, create, create_native=create)
+            await provision.advance({root}, create, create_native=create)
             assert allocations == [agent["selection"] for agent in authored["agents"]]
             by_stage = {
                 json.loads(job["assignment"])["assignment_id"]: job
@@ -297,7 +297,7 @@ def test_revoked_provider_blocks_preparation_before_allocation(tmp_path):
                 calls.append(selection)
                 return "unexpected"
 
-            await provision.advance({root}, create)
+            await provision.advance({root}, create, create_native=create)
             assert not calls
             assert not jobs.list()
             assert provision.get(authored["id"])["state"] == "uncertain"
