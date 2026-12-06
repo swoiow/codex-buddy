@@ -135,3 +135,29 @@ configuration remains deployment-owned TOML. The shared model selector is availa
 dynamic teams; see the [App Server Contract](APP-SERVER-CONTRACT.md).
 Existing targets retain their runtime binding. Arbitrary workspace creation
 is not exposed.
+
+## Explicit task-driven composition
+
+POST /api/v1/plans accepts an authenticated operator-authorized version 1
+execution plan: UUID id, workspace_id, objective, role definitions
+(id, name, base_prompt), agent instances (id, role_id), stage assignments
+(id, agent_id, stage, task, acceptance, depends_on), and optional shared
+runtime selection. No role registration is required. Each role may have
+multiple agents; version 1 requires one assignment per agent and at most
+8 agents. Every role and agent must be used; missing references, duplicate
+IDs, cycles, empty criteria and excessive prompt size are rejected before
+provisioning. The runtime policy and workspace authority are unchanged.
+
+The normalized plan and selection are persisted with the existing dynamic
+workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with
+operator authentication. Reusing an ID requires identical normalized plan,
+workspace and runtime selection. Each assignment compiles to a manual-review
+job on its own independent thread; the generic operator routing role does
+not restrict descriptive expertise. The assembled prompt includes base,
+objective, stage, task and acceptance criteria. Job assignment metadata
+preserves agent, role and stage identity in reports and accepted handoff.
+
+The Teams workspace supports manual composition and explicit authorization
+preview. No execution occurs during drafting. Version 1 does not support
+persistent reusable role assets, multiple assignments sharing an agent
+thread, per-agent runtime selection, AI planning or adaptive replanning.

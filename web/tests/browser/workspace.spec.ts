@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession } from '../../src/types/operator'
+import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan } from '../../src/types/operator'
 
 const credential = 'fixture-operator'
 const now = '2026-12-04T18:00:00Z'
@@ -21,6 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
+    compositionEnabled: false, plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
@@ -33,7 +34,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -79,6 +80,12 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path==='approvals/decide'){
       model.decisions.push(body);model.approvals=[]
       return route.fulfill({json:{status:'decision_recorded'}})
+    }
+    if(path==='plans'&&body){
+      model.plans.push(body)
+      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,state:'queued',threads:body.assignments.map((item:{id:string})=>({step:item.id,state:'queued',thread_id:null}))}
+      model.workflows.unshift(workflow)
+      return route.fulfill({json:workflow})
     }
     if(path==='teams/dynamic'&&body){
       model.teams.push(body)
@@ -392,4 +399,43 @@ test('workflow report gates summary on independent review and preserves source i
   await expect(page.getByTestId('queue-summary')).toHaveCount(0)
   expect(model.summaryRequests).toHaveLength(1)
   expect(model.reviews.at(-1)?.id).toBe(summary.id)
+})
+
+test('custom roles and separate stage assignments require explicit plan authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-objective').fill('Improve an English speaking response')
+  await page.getByTestId('plan-add-role').click()
+  const role=page.getByTestId('plan-role')
+  await role.getByTestId('plan-role-name').fill('Conversation coach')
+  await role.getByTestId('plan-role-base').fill('Give evidence-based language feedback')
+  await role.getByTestId('plan-add-agent').click()
+  await role.getByTestId('plan-add-agent').click()
+  const items=page.getByTestId('plan-assignment')
+  await expect(items).toHaveCount(2)
+  await expect(page.getByTestId('plan-review')).toBeDisabled()
+  for(const [i,stage] of ['Practice','Feedback'].entries()){
+    const item=items.nth(i)
+    await item.getByTestId('plan-stage').fill(stage)
+    await item.getByTestId('plan-task').fill('Work on '+stage)
+    await item.getByTestId('plan-acceptance').fill('Provide a concrete example')
+  }
+  await items.nth(1).getByTestId('plan-dependency').check()
+  await page.getByTestId('plan-review').click()
+  await expect(page.getByTestId('plan-preview-assignment')).toHaveCount(2)
+  expect(model.plans).toHaveLength(0)
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.roles).toHaveLength(1)
+  expect(plan.agents).toHaveLength(2)
+  expect(new Set(plan.agents.map(item=>item.id)).size).toBe(2)
+  expect(plan.agents.every(item=>item.role_id===plan.roles[0].id)).toBe(true)
+  expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id])
+  expect(plan.assignments.map(item=>item.agent_id)).toEqual(plan.agents.map(item=>item.id))
+  expect(model.teams).toHaveLength(0)
 })
