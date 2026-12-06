@@ -31,9 +31,7 @@ def context(cfg, catalog=None):
     store = Store(cfg.database)
     jobs = Jobs(store)
     evidence = TurnEvidence(store)
-    provision = ThreadProvisioning(
-        store, jobs, cfg.managed_threads, catalog, cfg.app_server_url
-    )
+    provision = ThreadProvisioning(store, jobs, cfg.managed_threads, catalog, cfg.app_server_url)
     return store, jobs, evidence, provision, WorkflowReports(jobs, evidence, provision, cfg)
 
 
@@ -93,7 +91,8 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
         assert len(jobs.workflow_jobs(key)) == 3
         assert {item["job_id"] for item in jobs.handoff(summary)} == {a["id"], b["id"]}
         assert {item["evidence"] for item in jobs.handoff(summary)} == {
-            jobs.get(a["id"])["evidence"], jobs.get(b["id"])["evidence"]
+            jobs.get(a["id"])["evidence"],
+            jobs.get(b["id"])["evidence"],
         }
     finally:
         store.close()
@@ -146,7 +145,9 @@ def test_failed_source_and_capture_policy():
         assert report["source_state"] == "blocked"
         assert report["sources"][1]["unaccepted_dependencies"] == [a["id"]]
         assert report["sources"][0]["runtime"]["text"] is None
-        enabled = WorkflowReports(jobs, evidence, provision, replace(reports.cfg, capture_text=True))
+        enabled = WorkflowReports(
+            jobs, evidence, provision, replace(reports.cfg, capture_text=True)
+        )
         assert enabled.read(data["id"])["sources"][0]["runtime"]["text"] == "Captured analysis"
         assert jobs.claim(b["session"], "app-server") is None
         with pytest.raises(ValueError):
@@ -161,9 +162,10 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
         one.mkdir()
         two.mkdir()
         root = str(one.resolve())
-        catalog = {"one": {"path": root, "label": "One"}, "two": {
-            "path": str(two.resolve()), "label": "Two"
-        }}
+        catalog = {
+            "one": {"path": root, "label": "One"},
+            "two": {"path": str(two.resolve()), "label": "Two"},
+        }
         cfg = config()
         store, jobs, _, provision, reports = context(cfg, catalog)
         try:
@@ -185,7 +187,9 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             jobs.review(b["id"], "accepted", "Audit checked")
             assert not reports.read(data["id"])["can_summarize"]
             for workspace in ("one", "two"):
-                provision.enqueue_session({"id": str(uuid4()), "name": workspace, "workspace_id": workspace})
+                provision.enqueue_session(
+                    {"id": str(uuid4()), "name": workspace, "workspace_id": workspace}
+                )
                 await provision.advance({root, str(two.resolve())}, create)
             targets = reports.read(data["id"])["summary_targets"]
             assert len(targets) == 1
