@@ -12,6 +12,7 @@ def capabilities(cfg, catalog, providers):
             "hook_continuation": cfg.enable_write,
             "static_teams": bool(cfg.role_threads),
             "dynamic_teams": bool(catalog),
+            "manual_composition": bool(catalog),
             "manual_approvals": cfg.enable_approvals,
             "runtime_text": cfg.capture_text,
             "facts": bool(providers),

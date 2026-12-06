@@ -48,6 +48,11 @@ class ThreadProvisioning:
                 self.db.execute(
                     "ALTER TABLE dynamic_workflows ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
                 )
+            if not any(
+                row[1] == "plan"
+                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
+            ):
+                self.db.execute("ALTER TABLE dynamic_workflows ADD COLUMN plan TEXT")
             self.db.execute(
                 "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id IN "
                 "(SELECT workflow FROM thread_provisions WHERE state='creating')",
@@ -150,23 +155,25 @@ class ThreadProvisioning:
             raise ValueError("Invalid or duplicate provisioned thread")
         return thread_id
 
-    def enqueue(self, data, workspace, selection=None):
+    def enqueue(self, data, workspace, selection=None, *, plan=None):
         """Validate and persist an immutable workflow before creating any thread."""
         workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
         manifest = encode({"id": workflow, "steps": steps})
         selected = encode(
             validate_selection(selection if selection is not None else {}, self.providers)
         )
+        snapshot = encode(plan) if plan is not None else None
         with self.db:
             existing = self.db.execute(
-                "SELECT manifest,workspace,selection FROM dynamic_workflows WHERE id=?", (workflow,)
+                "SELECT manifest,workspace,selection,plan FROM dynamic_workflows WHERE id=?", (workflow,)
             ).fetchone()
             if existing:
-                if (existing["manifest"], existing["workspace"], existing["selection"]) != (
-                    manifest,
-                    workspace,
-                    selected,
-                ):
+                if (
+                    existing["manifest"],
+                    existing["workspace"],
+                    existing["selection"],
+                    existing["plan"],
+                ) != (manifest, workspace, selected, snapshot):
                     raise ValueError("Dynamic workflow idempotency conflict")
                 return self.get(workflow)
             if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
@@ -176,15 +183,24 @@ class ThreadProvisioning:
             now = utcnow()
             self.db.execute(
                 "INSERT INTO dynamic_workflows "
-                "(id,manifest,workspace,state,created,updated,selection) "
-                "VALUES(?,?,?,'queued',?,?,?)",
-                (workflow, manifest, workspace, now, now, selected),
+                "(id,manifest,workspace,state,created,updated,selection,plan) "
+                "VALUES(?,?,?,'queued',?,?,?,?)",
+                (workflow, manifest, workspace, now, now, selected, snapshot),
             )
             self.db.executemany(
                 "INSERT INTO thread_provisions VALUES(?,?,'queued',NULL)",
                 [(workflow, step["id"]) for step in steps],
             )
         return self.get(workflow)
+
+    def read_plan(self, workflow):
+        """Read the immutable authored plan without exposing local roots."""
+        row = self.db.execute(
+            "SELECT plan,selection FROM dynamic_workflows WHERE id=?", (workflow,)
+        ).fetchone()
+        if row is None or row["plan"] is None:
+            return None
+        return {"plan": json.loads(row["plan"]), "selection": json.loads(row["selection"])}
 
     async def advance(self, allowed_roots, create):
         """Advance reusable or workflow provisioning through one allocator."""

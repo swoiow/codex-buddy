@@ -10,6 +10,7 @@ from cells import json
 
 from .approval import ApprovalBroker
 from .capabilities import capabilities
+from .composition import compile_plan
 from .config import Config
 from .events import validate_hook
 from .evidence import TurnEvidence
@@ -293,6 +294,28 @@ def create_app(config=None):
             return provisioning.enqueue(data, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
+
+    @app.post("/api/v1/plans")
+    async def submit_plan(request):
+        operator(request)
+        if not catalog:
+            raise HTTPError(403, "Adaptive composition is not enabled")
+        try:
+            data = await request.json()
+            workspace = select_workspace(catalog, data)
+            selection = model_catalog.authorize(data.pop("selection", {}))
+            plan, manifest = compile_plan(data)
+            return provisioning.enqueue(manifest, workspace, selection, plan=plan)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
+
+    @app.get("/api/v1/plans/{workflow_id}")
+    async def read_plan(request):
+        operator(request)
+        result = provisioning.read_plan(request.params["workflow_id"])
+        if result is None:
+            raise HTTPError(404, "Unknown execution plan")
+        return result
 
     @app.post("/api/v1/teams")
     async def teams(request):
