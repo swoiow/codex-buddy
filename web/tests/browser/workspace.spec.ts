@@ -21,6 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
+    reportsEnabled: false, summaryRequests: [] as {session:string}[],
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
   }
@@ -32,7 +33,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -93,6 +94,23 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
         workflow:body.id,
       }))
       model.jobs.unshift(...jobs);return route.fulfill({json:{jobs}})
+    }
+    if(path.startsWith('workflows/')){
+      const workflow=path.split('/')[1]
+      const sources=model.jobs.filter(job=>job.workflow===workflow&&job.kind!=='summary')
+      const summary=model.jobs.find(job=>job.workflow===workflow&&job.kind==='summary')
+      const accepted=sources.length>0&&sources.every(job=>job.state==='accepted')
+      const entry=(job:Job)=>({job,dependencies:JSON.parse(job.dependencies),unaccepted_dependencies:JSON.parse(job.dependencies).filter((id:string)=>!sources.some(item=>item.id===id&&item.state==='accepted')),runtime:null})
+      if(path.endsWith('/summary')){
+        if(!accepted||summary||body.session!=='primary-thread')return route.fulfill({status:409,json:{}})
+        model.summaryRequests.push(body)
+        const job:Job={...jobFrom({id:'summary-fixture',session:body.session,transport:'app-server',role:'operator',prompt:'Synthesize',depends_on:sources.map(item=>item.id)}),workflow,kind:'summary'}
+        model.jobs.unshift(job)
+        return route.fulfill({json:job})
+      }
+      const counts:Record<string,number>={}
+      for(const job of sources)counts[job.state]=(counts[job.state]??0)+1
+      return route.fulfill({json:{workflow_id:workflow,source_state:accepted?'accepted':'verifying',source_counts:counts,source_total:sources.length,preparation:null,sources:sources.map(entry),summary:summary?entry(summary):null,summary_targets:accepted&&!summary?[{session:'primary-thread',label:'Independent summary'}]:[],can_summarize:accepted&&!summary}})
     }
     if(path==='turns/evidence')return route.fulfill({json:{
       thread_id:body.thread_id,turn_id:body.turn_id,turn_status:'completed',state:'complete',
@@ -336,4 +354,42 @@ test('provider-scoped model selection cannot silently fall back or bypass discov
   await expect.poll(()=>model.creations.length).toBe(1)
   expect(model.creations[0]).toMatchObject({selection:{provider:'local-b',model:'model-b'}})
   await expect(page.getByTestId('managed-thread-'+model.sessions[0].id)).toBeVisible()
+})
+
+test('workflow report gates summary on independent review and preserves source identity',async({page})=>{
+  const model=await fixture(page)
+  model.reportsEnabled=true
+  const workflow='workflow-fixture'
+  const sourceA:Job={...jobFrom({id:'source-a',session:'analyst-thread',transport:'app-server',role:'analyst',prompt:'Analyze'}),workflow,state:'accepted',evidence:'Verified analysis'}
+  const sourceB:Job={...jobFrom({id:'source-b',session:'auditor-thread',transport:'app-server',role:'auditor',prompt:'Audit',depends_on:[sourceA.id]}),workflow,state:'verifying',turn:'audit-turn'}
+  model.jobs.push(sourceA,sourceB)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+workflow).click()
+  await page.getByTestId('toggle-report').click()
+  await expect(page.getByTestId('report-source-'+sourceA.id)).toBeVisible()
+  await expect(page.getByTestId('report-source-'+sourceB.id)).toBeVisible()
+  await expect(page.getByTestId('queue-summary')).toBeDisabled()
+  expect(model.summaryRequests).toHaveLength(0)
+  sourceB.state='accepted';sourceB.evidence='Verified audit'
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('summary-target')).toBeEnabled()
+  await page.getByTestId('summary-target').selectOption('primary-thread')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('queue-summary').click()
+  await expect(page.getByTestId('report-summary')).toBeVisible()
+  expect(model.summaryRequests).toEqual([{session:'primary-thread'}])
+  const summary=model.jobs.find(job=>job.kind==='summary')!
+  expect(new Set(JSON.parse(summary.dependencies))).toEqual(new Set([sourceA.id,sourceB.id]))
+  summary.state='verifying';summary.turn='summary-turn'
+  await page.getByTestId('task-refresh').click()
+  const report=page.getByTestId('report-summary')
+  await report.getByTestId('open-review').click()
+  await report.getByTestId('review-evidence').fill('Independent synthesis verification')
+  page.once('dialog',dialog=>dialog.accept())
+  await report.getByTestId('review-accept').click()
+  await expect.poll(()=>summary.state).toBe('accepted')
+  await expect(page.getByTestId('queue-summary')).toHaveCount(0)
+  expect(model.summaryRequests).toHaveLength(1)
+  expect(model.reviews.at(-1)?.id).toBe(summary.id)
 })

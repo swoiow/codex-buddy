@@ -89,6 +89,37 @@ Examples: [static DAG](../../examples/team-dag.json),
 [sequential workflow](../../examples/team-workflow.json).
 
 
+## Result aggregation and summary
+
+GET /api/v1/workflows/{workflow_id}/report reads the full bounded workflow
+(up to 32 source jobs and one summary job) independently of the recent
+queue. The report contains preparation state, source status counts, source
+job/role/turn identities, predecessor IDs, unaccepted dependencies,
+operator review evidence and exact-turn runtime projection. Runtime text
+obeys the capture flag, and missing/partial/truncated output is not
+acceptance. Failed/cancelled source work blocks summary authorization.
+The report is a projection, not a new state machine.
+
+POST /api/v1/workflows/{workflow_id}/summary accepts only a server-authorized
+session. All original source jobs must be manually accepted with evidence.
+The summary is a distinct kind of ordinary Jobs Ledger job in the same
+workflow, depends on every original source, uses a stable derived UUID and
+requires manual review. One summary per workflow, including a failed or
+cancelled summary; repeating the same target returns the existing job,
+changing the target is rejected. Original DAG replay still checks only
+the source step set. No background summary call or automatic acceptance.
+
+The summary thread must be distinct from every source thread. Static
+workflows may use configured eligible operator targets or ready reusable
+threads. Dynamic workflows require a ready reusable thread in the same
+authorized workspace; create it from Threads if necessary. The summary
+inherits that thread's existing execution policy and model binding.
+Configured static threads are not a new read-only security boundary.
+The summary prompt sends accepted review evidence and source job IDs via
+the existing handoff mechanism, not raw captured runtime text. Summary
+output is a synthesis, not independent audit or proof of source acceptance.
+Review both source evidence and the resulting synthesis before use.
+
 ## Browser workspace
 
 The task composer selects configured execution targets and observed CLI

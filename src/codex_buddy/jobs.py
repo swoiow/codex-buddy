@@ -160,7 +160,15 @@ class Jobs:
                 old["completion_policy"],
                 old["kind"],
             ) != (
-                session, transport, role, prompt, encode(deps), after_turn, workflow, policy, kind
+                session,
+                transport,
+                role,
+                prompt,
+                encode(deps),
+                after_turn,
+                workflow,
+                policy,
+                kind,
             ) or (
                 "due" in data and old["due"] != due
             ):

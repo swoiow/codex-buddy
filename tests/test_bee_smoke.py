@@ -67,6 +67,14 @@ def test_operator_capability_projection():
                 assert (
                     await client.post("/api/v1/sessions", headers=headers, json={})
                 ).status_code == 403
+                report_path = f"/api/v1/workflows/{uuid4()}/report"
+                assert (await client.get(report_path)).status_code == 401
+                assert (await client.get(report_path, headers=headers)).status_code == 404
+                summary_path = report_path.removesuffix("report") + "summary"
+                assert (await client.post(summary_path, json={})).status_code == 401
+                assert (
+                    await client.post(summary_path, json={"session": "unknown"}, headers=headers)
+                ).status_code == 409
                 response = await client.get("/api/v1/threads", headers=headers)
                 assert response.status_code == 200
                 assert not response.json()["threads"]

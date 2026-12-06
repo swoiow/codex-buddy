@@ -97,3 +97,14 @@ Before App Server testing, record `codex --version` and run
     missing/mismatched response and changed allowlist. Discovery alone is not
     a successful inference test. No credentials or raw provider config should
     be returned to the browser.
+
+19. Workflow report and summary: run a multi-step team with independent
+    review. Check the report during preparation, runtime completion and
+    partial acceptance; a summary must not be authorized until all source
+    jobs are manually accepted. Select a distinct eligible thread (for
+    dynamic work, a reusable thread in the same workspace). Queue once,
+    verify the same job identity on replay, confirm the handoff references
+    every source and no unaccepted runtime text, complete the summary turn
+    and independently review it. Verify that a failed summary does not
+    change accepted source jobs. Disable capture and check that retained
+    runtime text is suppressed in the report.

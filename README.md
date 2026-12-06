@@ -79,3 +79,7 @@ and trusted TLS for remote access; do not expose App Server directly.
 See [engineering instructions](AGENTS.md) and [verification procedures](.github/README.md).
 This is development software; consult the verification procedures before
 relying on a particular Codex or Bee-ASGI runtime.
+
+For a submitted team workflow, open its Workflow report in Tasks to inspect
+source results and review evidence, then explicitly queue a summary on an
+eligible independent thread after all sources are accepted.

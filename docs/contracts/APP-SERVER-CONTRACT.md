@@ -28,7 +28,8 @@ GET `/api/v1/capabilities` returns contract version 1, configured feature
 flags and workspace identities, labels and read-only policy. It does not
 imply runtime connectivity or expose workspace roots. Model selection and
 reusable threads require authorized workspace roots. Named provider selection
-requires a deployment allowlist. Schedule editing and summary remain disabled.
+requires a deployment allowlist. Schedule editing and automatic summary remain disabled; workflow reports
+and explicit summary job capability are advertised separately.
 
 - GET `/api/v1/threads` lists connected owned threads and observed active turns.
   The authenticated response also includes `configured_threads`,
