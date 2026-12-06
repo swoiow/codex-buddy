@@ -10,8 +10,7 @@ def validate_providers(providers):
     if (
         len(providers) > 16
         or any(
-            not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", p)
-            for p in providers
+            not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", p) for p in providers
         )
         or len(set(providers)) != len(providers)
     ):
@@ -92,6 +91,7 @@ class ModelCatalog:
     """Provider-scoped cache; discovery is not an inference entitlement check."""
 
     def __init__(self, providers, discover, *, ttl=120, clock=monotonic):
+        """Bind the deployment allowlist, discovery transport and cache clock."""
         self.providers = tuple(providers)
         validate_providers(self.providers)
         self.discover = discover

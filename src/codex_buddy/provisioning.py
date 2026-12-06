@@ -42,7 +42,8 @@ class ThreadProvisioning:
                 );
             """)
             if not any(
-                row[1] == "selection" for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
+                row[1] == "selection"
+                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
             ):
                 self.db.execute(
                     "ALTER TABLE dynamic_workflows ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
@@ -61,8 +62,7 @@ class ThreadProvisioning:
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
-            "SELECT id,state,created,updated,workspace,selection "
-            "FROM dynamic_workflows WHERE id=?",
+            "SELECT id,state,created,updated,workspace,selection FROM dynamic_workflows WHERE id=?",
             (workflow,),
         ).fetchone()
         if row is None:
@@ -175,7 +175,8 @@ class ThreadProvisioning:
                 raise ValueError("Dynamic thread capacity exceeded")
             now = utcnow()
             self.db.execute(
-                "INSERT INTO dynamic_workflows (id,manifest,workspace,state,created,updated,selection) "
+                "INSERT INTO dynamic_workflows "
+                "(id,manifest,workspace,state,created,updated,selection) "
                 "VALUES(?,?,?,'queued',?,?,?)",
                 (workflow, manifest, workspace, now, now, selected),
             )
@@ -276,7 +277,6 @@ class ThreadProvisioning:
                     (utcnow(), workflow),
                 )
 
-
     def selection_for_thread(self, thread):
         """Restore the immutable selection for an owned thread."""
         row = self.db.execute(
@@ -285,7 +285,8 @@ class ThreadProvisioning:
         if row is None:
             row = self.db.execute(
                 "SELECT w.selection FROM dynamic_workflows w JOIN thread_provisions p "
-                "ON p.workflow=w.id WHERE p.thread_id=?", (thread,)
+                "ON p.workflow=w.id WHERE p.thread_id=?",
+                (thread,)
             ).fetchone()
         return validate_selection(json.loads(row["selection"]), self.providers) if row else {}
 

@@ -15,9 +15,10 @@ def validate_workflow(data, *, max_steps=32):
         raise ValueError("Invalid team size")
     by_id = {}
     for step in steps:
-        if not isinstance(step, dict) or {
-            "selection", "model", "provider", "modelProvider"
-        } & step.keys():
+        if (
+            not isinstance(step, dict)
+            or {"selection", "model", "provider", "modelProvider"} & step.keys()
+        ):
             raise ValueError("Per-step runtime overrides are not supported")
         name, role, prompt = step["id"], step["role"], step["prompt"]
         deps = step.get("depends_on", [])

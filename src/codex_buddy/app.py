@@ -38,7 +38,9 @@ def create_app(config=None):
     schedules = prepare(cfg)
     providers = prepare_providers(cfg.fact_providers)
     fact_slots = asyncio.Semaphore(2)
-    model_catalog = ModelCatalog(cfg.model_providers, lambda provider: discover_models(cfg, provider))
+    model_catalog = ModelCatalog(
+        cfg.model_providers, lambda provider: discover_models(cfg, provider)
+    )
     app = AsyncApp(max_body_bytes=128_000)
     store = None
     jobs = None

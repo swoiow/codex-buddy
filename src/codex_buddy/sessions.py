@@ -30,7 +30,8 @@ class ManagedSessions:
                 )
             """)
             if not any(
-                row[1] == "selection" for row in self.db.execute("PRAGMA table_info(managed_sessions)")
+                row[1] == "selection"
+                for row in self.db.execute("PRAGMA table_info(managed_sessions)")
             ):
                 self.db.execute(
                     "ALTER TABLE managed_sessions ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
