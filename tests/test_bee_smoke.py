@@ -69,14 +69,9 @@ def test_operator_capability_projection():
                 ).status_code == 403
                 response = await client.get("/api/v1/threads", headers=headers)
                 assert response.status_code == 200
-                assert response.json() == {
-                    "threads": [],
-                    "configured_threads": [],
-                    "role_threads": {},
-                    "default_thread": None,
-                    "capture_text": False,
-                    "approvals_enabled": False,
-                }
+                assert not response.json()["threads"]
+                assert not response.json()["configured_threads"]
+                assert not response.json()["approvals_enabled"]
         finally:
             await app.stop()
 

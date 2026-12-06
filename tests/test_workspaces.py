@@ -46,11 +46,12 @@ def test_catalog_authority_and_projection(tmp_path):
     result = capabilities(cfg, catalog, {})
     assert result["features"]["dynamic_teams"]
     assert not result["features"]["static_jobs"]
-    assert not result["features"]["model_selection"]
-    assert result["workspaces"] == [
-        {"id": "alpha", "label": "Alpha", "policy": "read-only"},
-        {"id": "beta", "label": "Beta", "policy": "read-only"},
-    ]
+    assert {item["id"] for item in result["workspaces"]} == set(catalog)
+    assert all(item["policy"] == "read-only" for item in result["workspaces"])
+    assert all("path" not in item for item in result["workspaces"])
+    unavailable = capabilities(cfg, {}, {})
+    assert not unavailable["features"]["dynamic_teams"]
+    assert not unavailable["features"]["reusable_threads"]
     with pytest.raises(ValueError):
         replace(cfg, enable_write=False).validated()
     with pytest.raises(ValueError):

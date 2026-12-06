@@ -32,7 +32,8 @@ def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
                 ],
             }
             initial = provisioning.enqueue(workflow, root)
-            assert provisioning.enqueue(workflow, root) == initial
+            assert provisioning.enqueue(workflow, root)["id"] == initial["id"]
+            assert len(provisioning.list()) == 1
             ids = iter(["thread-a", "thread-b", "thread-c"])
 
             async def create(workspace):

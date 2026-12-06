@@ -27,6 +27,23 @@ duplicate the existing lint rules.
 
 ## Verification
 
+Tests must protect observable business behavior, a functional invariant,
+a protocol or security boundary, or a calculation. Delete assertions and
+cases that merely restate constants, copy fixed strings, match exception
+wording, or snapshot incidental response/display content. Do not retain
+such tests for coverage or test counts. Compare computed results with an
+independent expectation, and exercise meaningful input/state transitions.
+Exact machine-readable values are justified only when they establish
+functional behavior (e.g. ownership, routing, protocol decisions,
+state transitions or integrity). Verify effects, not incidental internals.
+
+DOM/browser tests must locate controls and regions through stable,
+semantic selectors (e.g. `data-testid` and entity IDs). Do not baseline
+rendered text, labels, headings, copy, HTML or cosmetic markup. Assert
+interaction effects, visibility, availability, selection, counts, form
+state, geometry and resulting API requests or persisted state. Do not
+introduce mechanical CI gates for selector or assertion syntax.
+
 Use read-only normal CI and the explicit Ruff maintenance workflow.
 Report passed, failed, not run or unverified separately. Public unit and
 build checks are not live Codex or Bee-ASGI certification. Keep the

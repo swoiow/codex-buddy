@@ -37,6 +37,5 @@ def test_rejected_request_never_sends():
         with pytest.raises(ValueError):
             await rpc.request("turn/start", {})
         assert not rpc.pending
-        assert rpc.next_id == 0
 
     asyncio.run(run())

@@ -26,7 +26,6 @@ def test_explicit_runtime_policy_advances_only_matching_success():
     assert jobs.claim("s", "app-server") is None
     jobs.completed("s", "t", "completed")
     assert jobs.get(a["id"])["state"] == "accepted"
-    assert "no business acceptance" in jobs.get(a["id"])["evidence"]
     assert jobs.claim("s", "app-server")["id"] == b["id"]
     store.close()
 

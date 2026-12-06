@@ -282,6 +282,7 @@ test('reusable thread creation, two tasks, pause resume and retirement',async({p
     await expect(page.getByTestId('task-instruction')).toBeEnabled()
   }
   expect(model.submissions.map(job=>job.session)).toEqual(['owned-reusable-thread','owned-reusable-thread'])
+  expect(new Set(model.submissions.map(job=>job.id)).size).toBe(2)
   expect(model.creations).toHaveLength(1)
   await page.getByTestId('nav-threads').click()
   await expect(page.getByTestId('pause-thread')).toBeDisabled()

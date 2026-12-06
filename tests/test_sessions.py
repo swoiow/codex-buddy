@@ -36,7 +36,8 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         try:
             initial = provision.enqueue_session(data)
             assert initial["state"] == "queued"
-            assert provision.enqueue_session(data) == initial
+            assert provision.enqueue_session(data)["id"] == initial["id"]
+            assert provision.sessions.capacity() == 1
             await provision.advance({root}, create)
             ready = provision.sessions.get(data["id"])
             assert ready["available"]

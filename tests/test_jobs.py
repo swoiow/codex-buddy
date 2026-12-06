@@ -55,7 +55,9 @@ def test_idempotency_and_role():
     s = Store(":memory:")
     j = Jobs(s)
     data = job()
-    assert j.enqueue(data) == j.enqueue(data)
+    first = j.enqueue(data)
+    assert j.enqueue(data)["id"] == first["id"]
+    assert len(j.list()) == 1
     with pytest.raises(ValueError):
         j.enqueue({**data, "prompt": "changed"})
     with pytest.raises(ValueError):
