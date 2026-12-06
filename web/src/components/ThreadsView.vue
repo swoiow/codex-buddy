@@ -24,7 +24,8 @@ async function create(){
   if(result)name.value=''
 }
 async function lifecycle(item:ManagedSession, action:'pause'|'resume'|'retire'){
-  if(!operator.canMutate||!item['can_'+action])return
+  const allowed = { pause: item.can_pause, resume: item.can_resume, retire: item.can_retire }
+  if(!operator.canMutate||!allowed[action])return
   if(action==='retire'&&!window.confirm('Retire this Buddy-managed thread? Its Codex history will not be deleted, but Buddy will not reuse it.'))return
   await operator.mutate('sessions/'+encodeURIComponent(item.id)+'/lifecycle',{action},
     action==='resume'?'Thread management resumed. Connection is supervised separately.':
