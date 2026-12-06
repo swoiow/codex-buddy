@@ -27,9 +27,7 @@ class Replanning:
 
     def _context(self, workflow):
         key = str(UUID(workflow))
-        row = self.db.execute(
-            "SELECT * FROM dynamic_workflows WHERE id=?", (key,)
-        ).fetchone()
+        row = self.db.execute("SELECT * FROM dynamic_workflows WHERE id=?", (key,)).fetchone()
         if row is None or row["state"] != "submitted" or not row["plan"]:
             raise ValueError("A submitted execution plan is required")
         original = json.loads(row["plan"])
@@ -61,18 +59,15 @@ class Replanning:
         return sha256(encode(list(stages.values())).encode()).hexdigest()
 
     def _safe(self, stages):
-        return (
-            any(item["state"] == "accepted" for item in stages.values())
-            and all(
-                (item["state"] == "queued" and not item["turn"] and not item["evidence"])
-                or (
-                    item["state"] == "accepted"
-                    and item["completion_policy"] == "manual"
-                    and item["turn"]
-                    and item["evidence"]
-                )
-                for item in stages.values()
+        return any(item["state"] == "accepted" for item in stages.values()) and all(
+            (item["state"] == "queued" and not item["turn"] and not item["evidence"])
+            or (
+                item["state"] == "accepted"
+                and item["completion_policy"] == "manual"
+                and item["turn"]
+                and item["evidence"]
             )
+            for item in stages.values()
         )
 
     def read(self, workflow):
@@ -154,9 +149,7 @@ class Replanning:
             if revision != data["expected_revision"]:
                 raise ValueError("Revision changed")
             if data["action"] == "hold":
-                self.db.execute(
-                    "INSERT OR IGNORE INTO workflow_holds VALUES(?)", (row["id"],)
-                )
+                self.db.execute("INSERT OR IGNORE INTO workflow_holds VALUES(?)", (row["id"],))
             else:
                 self._authority(row, plan)
                 self.db.execute("DELETE FROM workflow_holds WHERE workflow=?", (row["id"],))
@@ -212,7 +205,8 @@ class Replanning:
             allocated = {
                 item["step"]: item["thread_id"]
                 for item in self.db.execute(
-                    "SELECT step,thread_id FROM thread_provisions WHERE workflow=? AND state='ready'",
+                    "SELECT step,thread_id FROM thread_provisions "
+                    "WHERE workflow=? AND state='ready'",
                     (key,),
                 )
             }

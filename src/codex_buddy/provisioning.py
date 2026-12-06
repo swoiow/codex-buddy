@@ -81,9 +81,10 @@ class ThreadProvisioning:
 
     def held(self, workflow):
         """Report the durable claim gate for a workflow."""
-        return self.db.execute(
-            "SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)
-        ).fetchone() is not None
+        return (
+            self.db.execute("SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)).fetchone()
+            is not None
+        )
 
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
