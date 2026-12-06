@@ -6,6 +6,7 @@ import type { Job, TeamWorkflow } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 import TaskDetail from './TaskDetail.vue'
 import WorkflowReport from './WorkflowReport.vue'
+import RevisionPanel from './RevisionPanel.vue'
 const props=defineProps<{selected:string}>()
 const emit=defineEmits<{select:[id:string]}>()
 const operator=useOperatorStore()
@@ -64,6 +65,7 @@ const counts=computed(()=>({
         <p v-if="group.preparation.state==='uncertain'" class="alert mb-3">Allocation may have occurred. Inspect the runtime before creating another workflow.</p>
         <div class="border-t border-line my-3"></div>
       </template>
+      <RevisionPanel v-if="operator.capabilities?.features.plan_revisions && group.preparation?.plan_revision && group.preparation.state==='submitted'" :key="group.id" :workflow="group.id"/>
       <WorkflowReport v-if="operator.capabilities?.features.workflow_reports && (group.preparation || group.jobs.some(j=>j.workflow))" :key="group.id" :workflow="group.id"/>
       <div v-if="group.jobs.length>1" class="grid gap-2 mb-4">
         <h3 class="section-title">Team steps</h3>

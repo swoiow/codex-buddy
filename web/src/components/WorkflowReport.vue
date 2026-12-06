@@ -106,7 +106,8 @@ async function summarize(){
         <div v-else class="border-t border-line pt-3 grid gap-3">
           <h4 class="section-title">Create summary</h4>
           <p class="help">Only accepted review evidence is sent to the selected thread. Captured runtime text remains separate. No automatic model call or automatic acceptance.</p>
-          <p v-if="report.source_state!=='accepted'" class="alert">All source jobs must receive independent acceptance.</p>
+          <p v-if="report.preparation?.held" class="alert">Workflow dispatch is held; resume the authorized graph before creating a summary.</p>
+          <p v-else-if="report.source_state!=='accepted'" class="alert">All source jobs must receive independent acceptance.</p>
           <p v-else-if="!report.summary_targets.length" class="alert">No independent eligible summary thread. For a dynamic workflow, create a reusable thread in the same workspace.</p>
           <label class="field">Summary thread<select v-model="target" data-testid="summary-target" :disabled="!operator.canMutate||loading||!report.can_summarize"><option value="">Select eligible thread</option><option v-for="item in report.summary_targets" :key="item.session" :value="item.session">{{item.label}}</option></select></label>
           <button class="btn btn-primary" data-testid="queue-summary" :disabled="!canSubmit" @click="summarize()">Queue summary</button>

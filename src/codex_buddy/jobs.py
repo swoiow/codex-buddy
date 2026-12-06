@@ -95,7 +95,10 @@ class Jobs:
     def list(self):
         """Return a bounded queue snapshot ordered by creation time."""
         return [
-            dict(r) for r in self.db.execute("SELECT * FROM jobs WHERE kind!='superseded' ORDER BY created DESC LIMIT 200")
+            dict(r)
+            for r in self.db.execute(
+                "SELECT * FROM jobs WHERE kind!='superseded' ORDER BY created DESC LIMIT 200"
+            )
         ]
 
     def enqueue(self, data, *, commit=True, kind="task", assignment=None):

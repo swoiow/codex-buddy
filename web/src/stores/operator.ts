@@ -155,6 +155,17 @@ export const useOperatorStore = defineStore('operator', () => {
       }
     }
   }
+  async function readRevision<T>(workflow: string, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.plan_revisions) return null
+    const current = generation
+    try {
+      const value = await operatorRequest<T>(credential, 'plans/'+encodeURIComponent(workflow)+'/revision', undefined, signal)
+      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
+    } catch (cause) {
+      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+      throw cause
+    }
+  }
   async function readPlanning<T>(id?: string, signal?: AbortSignal) {
     if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.ai_planning) return null
     const current = generation
@@ -221,5 +232,5 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
-    readPlanning, readProfiles, readReport, readModels, readEvidence, readFact, reconcile }
+    readRevision, readPlanning, readProfiles, readReport, readModels, readEvidence, readFact, reconcile }
 })

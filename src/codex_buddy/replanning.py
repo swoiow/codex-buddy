@@ -165,7 +165,11 @@ class Replanning:
     def apply(self, workflow, data):
         """Append a revision and atomically change only the queued assignment graph."""
         if not isinstance(data, dict) or set(data) != {
-            "id", "expected_revision", "boundary", "reason", "assignments"
+            "id",
+            "expected_revision",
+            "boundary",
+            "reason",
+            "assignments",
         }:
             raise ValueError("Invalid revision request")
         request_id = str(UUID(data["id"]))
@@ -245,8 +249,11 @@ class Replanning:
                 else:
                     self.jobs.enqueue(
                         {
-                            "id": ids[name], "session": session, "workflow": key,
-                            "prompt": step["prompt"], "depends_on": deps,
+                            "id": ids[name],
+                            "session": session,
+                            "workflow": key,
+                            "prompt": step["prompt"],
+                            "depends_on": deps,
                         },
                         commit=False,
                         assignment=metadata[name],
@@ -254,13 +261,24 @@ class Replanning:
             if self.provisioning.capacity_used() > MAX_PENDING_THREADS:
                 raise ValueError("Reactivated agent capacity exceeded")
             evidence = [
-                {"assignment_id": name, "job_id": item["id"], "turn": item["turn"],
-                 "evidence": item["evidence"]}
+                {
+                    "assignment_id": name,
+                    "job_id": item["id"],
+                    "turn": item["turn"],
+                    "evidence": item["evidence"],
+                }
                 for name, item in accepted.items()
             ]
             self.db.execute(
                 "INSERT INTO plan_revisions VALUES(?,?,?,?,?,?,?)",
-                (key, revision + 1, request_id, encode(request), encode(revised),
-                 encode(evidence), utcnow()),
+                (
+                    key,
+                    revision + 1,
+                    request_id,
+                    encode(request),
+                    encode(revised),
+                    encode(evidence),
+                    utcnow(),
+                ),
             )
         return self.read(key)

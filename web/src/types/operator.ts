@@ -23,6 +23,8 @@ export interface TeamWorkflow {
   id: string
   selection?: Partial<ModelSelection>
   workspace_id?: string | null
+  plan_revision?: number
+  held?: boolean
   state: string
   threads: { step: string; state: string; thread_id: string | null; agent_id?: string; role_name?: string; assignments?: string[]; selection?: Partial<ModelSelection> }[]
 }
@@ -124,6 +126,7 @@ export interface Capabilities {
     agent_lifecycle?: boolean
     profile_assets?: boolean
     ai_planning?: boolean
+    plan_revisions?: boolean
     manual_approvals: boolean
     runtime_text: boolean
     facts: boolean
@@ -216,4 +219,22 @@ export interface PlanningResult {
   state:JobState|'projecting'|'proposed'|'invalid'|'unavailable'
   proposal:PlanningProposal|null
   digest:string|null
+}
+
+export interface RevisionState {
+  plan:ExecutionPlan
+  revision:number
+  held:boolean
+  boundary:string
+  can_revise:boolean
+  can_resume:boolean
+  stages:{id:string;job_id:string;state:JobState;turn:string|null;evidence:string|null}[]
+  history:{revision:number;created:string;reason:string}[]
+}
+export interface RevisionRequest {
+  id:string
+  expected_revision:number
+  boundary:string
+  reason:string
+  assignments:StageAssignment[]
 }
