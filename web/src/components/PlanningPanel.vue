@@ -44,15 +44,17 @@ async function refresh(){
 }
 watch(selected,()=>{result.value=null;void refresh()})
 watch(()=>operator.status,status=>{if(status==='ready')void refresh();else{stop();loading.value=false;requests.value=[];result.value=null}},{immediate:true})
-watch(()=>[props.workspace,props.objective],()=>{selected.value='';result.value=null;session.value='';void refresh()})
-watch(()=>props.library,items=>{refs.value=refs.value.filter(id=>items.some(item=>item.id===id))})
+watch(()=>[props.workspace,props.objective],()=>{selected.value='';result.value=null})
+watch(()=>props.workspace,()=>{session.value=''})
+function referenceKey(item:ProfileMeta){return item.id+':'+item.revision}
+watch(()=>props.library,items=>{refs.value=refs.value.filter(key=>items.some(item=>referenceKey(item)===key))})
 const jobState=computed(()=>operator.jobs.find(job=>job.id===selected.value)?.state)
 watch(jobState,()=>{if(selected.value&&operator.status==='ready'&&!submitting.value)void refresh()})
 onUnmounted(()=>{mounted=false;stop()})
 async function generate(){
   if(!canStart.value)return
   if(!window.confirm('Run one planning turn on this existing read-only thread? The selected profile contents and task objective will be sent to its model. No team will be started.'))return
-  const body:PlanningRequest={id:crypto.randomUUID(),session:session.value,workspace_id:props.workspace,objective:props.objective.trim(),max_agents:maxAgents.value,max_stages:maxStages.value,profiles:refs.value.map(id=>{const p=props.library.find(item=>item.id===id)!;return {id:p.id,revision:p.revision}})}
+  const body:PlanningRequest={id:crypto.randomUUID(),session:session.value,workspace_id:props.workspace,objective:props.objective.trim(),max_agents:maxAgents.value,max_stages:maxStages.value,profiles:refs.value.map(key=>{const p=props.library.find(item=>referenceKey(item)===key)!;return {id:p.id,revision:p.revision}})}
   submitting.value=true
   try{
     const value=await operator.mutate<PlanningResult>('planning',body,'Planning turn queued.','Planning '+body.id)
@@ -74,7 +76,7 @@ function importProposal(){
     <label class="field">Planner thread<select v-model="session" data-testid="planner-thread"><option value="">Select idle reusable thread</option><option v-for="item in targets" :key="item.id" :value="item.thread_id">{{item.name}}</option></select></label>
     <p v-if="!targets.length" class="alert">Create or resume an idle reusable thread from Threads in this workspace.</p>
     <div class="grid grid-cols-2 gap-2"><label class="field">Max agents<input type="number" min="1" max="8" v-model.number="maxAgents" data-testid="planner-agent-budget"/></label><label class="field">Max stages<input type="number" min="1" max="32" v-model.number="maxStages" data-testid="planner-stage-budget"/></label></div>
-    <div v-if="library.length" class="grid gap-1"><p class="help">Optional reference assets (up to two exact revisions)</p><label v-for="item in library" :key="item.id" class="flex gap-2 items-start text-sm"><input type="checkbox" :value="item.id" v-model="refs" :disabled="refs.length>=2&&!refs.includes(item.id)" data-testid="planner-profile"/>{{item.name}} · r{{item.revision}}</label></div>
+    <div v-if="library.length" class="grid gap-1"><p class="help">Optional reference assets (up to two exact revisions)</p><label v-for="item in library" :key="item.id" class="flex gap-2 items-start text-sm"><input type="checkbox" :value="referenceKey(item)" v-model="refs" :disabled="refs.length>=2&&!refs.includes(referenceKey(item))" data-testid="planner-profile"/>{{item.name}} · r{{item.revision}}</label></div>
     <button class="btn" type="button" data-testid="planner-generate" :disabled="!canStart" @click="generate">Generate proposal</button>
     <div class="flex gap-2 items-end"><label class="field flex-1 min-w-0">Prior requests<select data-testid="planner-request" v-model="selected"><option value="">Select request for this objective</option><option v-for="item in matches" :key="item.id" :value="item.id">{{item.id.slice(0,8)}} · {{item.max_agents}} agents max</option></select></label><button class="btn" type="button" data-testid="planner-refresh" :disabled="loading||submitting" @click="refresh">Refresh</button></div>
     <p v-if="error" role="alert" class="error" data-testid="planner-error">{{error}}</p>

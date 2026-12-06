@@ -124,3 +124,12 @@ Before App Server testing, record `codex --version` and run
     and runtime authorization. Confirm an already authorized plan retains
     its copied instructions after asset revision. Verify restart persistence
     and operator-only access; no actual inference is needed for asset CRUD.
+
+22. AI planning: enable runtime text capture, create an idle dedicated reusable
+    planner thread in an authorized workspace, choose a small agent/stage budget
+    and optionally reference saved profile revisions. Generate a proposal;
+    confirm only one planner turn is dispatched and no team workflow is created.
+    Verify the installed runtime returns a complete final-answer JSON item.
+    Import, edit, preview and explicitly authorize the resulting plan. Repeat
+    with invalid JSON, over-budget graph, interrupted turn and capture disabled.
+    No invalid output may dispatch a team; fixture tests do not verify inference.

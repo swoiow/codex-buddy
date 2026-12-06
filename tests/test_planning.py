@@ -1,0 +1,247 @@
+import asyncio
+from copy import deepcopy
+from uuid import uuid4
+
+import pytest
+
+from codex_buddy.evidence import TurnEvidence
+from codex_buddy.jobs import Jobs
+from codex_buddy.planning import Planning, parse_proposal
+from codex_buddy.profiles import Profiles
+from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.store import Store, encode
+
+
+def proposal():
+    return {
+        "rationale": "One specialist suffices.",
+        "roles": [{"id": "coach", "name": "Coach", "base_prompt": "Teach using examples."}],
+        "agents": [{"id": "agent", "role_id": "coach"}],
+        "assignments": [
+            {
+                "id": "practice",
+                "agent_id": "agent",
+                "stage": "Practice",
+                "task": "Design a speaking exercise.",
+                "acceptance": ["Include an example."],
+                "depends_on": [],
+            },
+            {
+                "id": "review",
+                "agent_id": "agent",
+                "stage": "Review",
+                "task": "Review the exercise.",
+                "acceptance": ["Identify an improvement."],
+                "depends_on": [],
+            },
+        ],
+    }
+
+
+def request():
+    return {
+        "id": str(uuid4()),
+        "session": "planner-thread",
+        "workspace_id": "learning",
+        "objective": "Improve spoken English",
+        "max_agents": 1,
+        "max_stages": 2,
+        "profiles": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda p: p.update(workspace_id="elsewhere"),
+        lambda p: p.update(objective="Different task"),
+        lambda p: p["agents"][0].update(selection={"model": "x", "provider": None}),
+        lambda p: p["agents"][0].update(thread_id="existing"),
+        lambda p: p["assignments"][0].update(depends_on=["review"]),
+        lambda p: p["assignments"][0].update(acceptance=[]),
+        lambda p: p["agents"].append({"id": "extra", "role_id": "coach"}),
+        lambda p: p["assignments"].append({**p["assignments"][1], "id": "extra"}),
+    ],
+)
+def test_proposal_rejects_invalid_structure_and_authority(change):
+    output = proposal()
+    change(output)
+    with pytest.raises(ValueError):
+        parse_proposal(encode(output), request())
+
+
+def test_parser_accepts_one_agent_and_adds_required_stage_dependency():
+    output = proposal()
+    parsed = parse_proposal(encode(output), request())
+    assert len(parsed["agents"]) == 1
+    assert parsed["assignments"][1]["depends_on"] == ["practice"]
+    for text in ("not JSON", "{}", "```json\n" + encode(output) + "\n```"):
+        with pytest.raises((ValueError, TypeError)):
+            parse_proposal(text, request())
+
+
+def test_planner_turn_is_not_execution_authorization(tmp_path):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        catalog = {"learning": {"path": root, "label": "Learning"}}
+        url = "ws://127.0.0.1:32008"
+        database = str(tmp_path / "planner.db")
+        store = Store(database)
+        try:
+            jobs = Jobs(store)
+            evidence = TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, (), catalog, url)
+            profiles = Profiles(store)
+            planning = Planning(jobs, evidence, provision.sessions, profiles)
+            data = request()
+            provision.enqueue_session(
+                {"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"}
+            )
+
+            async def create(workspace, selection):
+                assert workspace == root
+                return data["session"]
+
+            await provision.advance({root}, create)
+            asset = {
+                "id": str(uuid4()),
+                "kind": "role",
+                "name": "Coach",
+                "expected_revision": 0,
+                "content": {"name": "Coach", "base_prompt": "Use examples."},
+            }
+            saved = profiles.save(asset)
+            data["profiles"] = [{"id": saved["id"], "revision": saved["revision"]}]
+            wrong = deepcopy(data)
+            wrong["workspace_id"] = "other"
+            with pytest.raises(ValueError):
+                planning.enqueue(wrong)
+            assert not jobs.list()
+            queued = planning.enqueue(data)
+            assert queued["state"] == "queued"
+            assert planning.enqueue(data) == queued
+            assert len(jobs.list()) == 1
+            assert not provision.list()
+            assert provision.capacity_used() == 1
+            with pytest.raises(ValueError):
+                planning.enqueue({**data, "id": str(uuid4())})
+            asset["expected_revision"] = 1
+            asset["content"]["base_prompt"] = "New method"
+            profiles.save(asset)
+            job = jobs.claim(data["session"], "app-server")
+            assert job["kind"] == "planner"
+            assert saved["content"]["base_prompt"] in job["prompt"]
+            assert asset["content"]["base_prompt"] not in job["prompt"]
+            jobs.bind(job["id"], "plan-turn")
+            jobs.completed(job["session"], "plan-turn", "completed")
+            evidence.register(job["session"], "plan-turn", "completed", True)
+            assert planning.read(job["id"])["state"] == "projecting"
+
+            class Runtime:
+                thread = job["session"]
+
+                async def request(self, method, params):
+                    return {
+                        "data": [
+                            {
+                                "id": "answer",
+                                "type": "agentMessage",
+                                "text": encode(proposal()),
+                                "phase": "final_answer",
+                            }
+                        ],
+                        "nextCursor": None,
+                    }
+
+            await evidence.project(Runtime(), "plan-turn")
+            result = planning.read(job["id"])
+            assert result["state"] == "proposed"
+            assert result["proposal"]["assignments"][1]["depends_on"] == ["practice"]
+            assert result["digest"]
+            assert not provision.list()
+            assert len(jobs.list()) == 1
+            with pytest.raises(ValueError):
+                jobs.enqueue(
+                    {
+                        "id": str(uuid4()),
+                        "session": job["session"],
+                        "prompt": "Execute",
+                        "depends_on": [job["id"]],
+                    }
+                )
+        finally:
+            store.close()
+
+        store = Store(database)
+        try:
+            jobs = Jobs(store)
+            evidence = TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, (), catalog, url)
+            planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
+            assert planning.read(data["id"]) == result
+            assert planning.list()[0]["id"] == data["id"]
+            assert not provision.list()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("phase", "text", "expected"),
+    [
+        ("commentary", encode(proposal()), "unavailable"),
+        ("final_answer", "not JSON", "invalid"),
+        ("final_answer", "x" * 16001, "unavailable"),
+    ],
+)
+def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, text, expected):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        store = Store(":memory:")
+        try:
+            jobs = Jobs(store)
+            evidence = TurnEvidence(store)
+            provision = ThreadProvisioning(
+                store,
+                jobs,
+                (),
+                {"learning": {"path": root, "label": "Learning"}},
+                "ws://127.0.0.1:32008",
+            )
+            data = request()
+            provision.enqueue_session(
+                {"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"}
+            )
+
+            async def create(workspace, selection):
+                return data["session"]
+
+            await provision.advance({root}, create)
+            planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
+            planning.enqueue(data)
+            job = jobs.claim(data["session"], "app-server")
+            jobs.bind(job["id"], "turn")
+            jobs.completed(job["session"], "turn", "completed")
+            evidence.register(job["session"], "turn", "completed", True)
+
+            class Runtime:
+                thread = job["session"]
+
+                async def request(self, method, params):
+                    return {
+                        "data": [
+                            {"id": "answer", "type": "agentMessage", "text": text, "phase": phase}
+                        ],
+                        "nextCursor": None,
+                    }
+
+            await evidence.project(Runtime(), "turn")
+            result = planning.read(job["id"])
+            assert result["state"] == expected
+            assert result["proposal"] is None
+            assert not provision.list()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

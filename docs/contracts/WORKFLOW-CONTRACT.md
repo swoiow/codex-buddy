@@ -170,8 +170,8 @@ preserves agent, role and stage identity in reports and accepted handoff.
 
 The Teams workspace supports manual composition and explicit authorization
 preview. No execution occurs during drafting. Version 2 exposes agent instances separately from stage assignments in the
-editor and records effective selection in the authorization preview. AI planning, adaptive replanning and reuse of a plan-owned agent across
-separate workflows are not yet supported.
+editor and records effective selection in the authorization preview. Adaptive replanning and reuse of a plan-owned agent across separate workflows
+are not yet supported.
 
 ## Optional profile assets
 
@@ -203,3 +203,42 @@ normal plan preview, workspace and runtime checks. The execution plan
 contains the copied content, not live profile references. Editing an asset
 cannot alter a queued or executing plan. Historical revisions are readable
 through the API; the editor loads the latest revision.
+
+## Task-driven initial planning
+
+AI planning is optional and advertised only with authorized workspaces and
+runtime text capture. POST /api/v1/planning accepts a UUID request id,
+session (an idle ready reusable read-only thread in the same workspace),
+workspace_id, objective, max_agents (1–8), max_stages (1–32), and up to two
+explicit profile id/revision references. The selected planner inherits its
+existing runtime binding. The prompt includes only the supplied objective,
+budget and selected exact profile content; context is limited to 16,000
+characters. Existing thread conversation can influence the model; use a
+dedicated planner session to isolate unrelated context. The read-only
+sandbox and approval policy remain unchanged; a prompt alone cannot prevent
+external tool access or guarantee inference budget.
+
+The request and one kind=planner job are persisted atomically, with exact
+idempotent replay. The standalone job uses runtime-only completion, not
+business acceptance, and cannot be a predecessor of a business job.
+GET /api/v1/planning lists the latest 50 requests; GET /api/v1/planning/{id}
+reads the exact request and derived result. All routes require operator
+authority and capture consent. No new workflow or team thread is allocated
+by generating a proposal.
+
+Only a completed exact-turn, complete, nontruncated final-answer projection
+can become a proposal. The output must be a JSON object containing rationale,
+roles, agents and assignments only, with no model selection, workspace,
+permissions or execution identity. The normal plan compiler validates
+references, DAG, stage order, prompt sizes and the requested member/stage
+bounds. Invalid, incomplete, missing or uncertain output produces no proposal
+and does not retry automatically. The evidence digest identifies the source
+output, not business acceptance. Planner output is not trusted instructions.
+
+The editor previews the proposal and imports a detached draft, remapping
+all identities and dependencies, clearing runtime selections. Import is
+limited to the current objective/workspace; an existing draft requires
+replacement confirmation. Users can edit the draft, then explicitly review
+and authorize it through POST /api/v1/plans. Proposal generation budgets
+apply to model output; subsequent human edits follow the normal plan limits.
+No automatic profile save, execution, replanning, or model inference retry.

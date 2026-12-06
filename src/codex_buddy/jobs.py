@@ -122,7 +122,10 @@ class Jobs:
         ):
             raise ValueError("Invalid summary job")
         if kind == "planner" and (
-            workflow or deps or role != "operator" or transport != "app-server"
+            workflow
+            or deps
+            or role != "operator"
+            or transport != "app-server"
             or policy != "runtime_completed"
         ):
             raise ValueError("Invalid planner job")
