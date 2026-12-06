@@ -54,7 +54,9 @@ def create_app(config=None):
             jobs = Jobs(store)
             approvals = ApprovalBroker(store, cfg.approval_timeout)
             evidence = TurnEvidence(store)
-            provisioning = ThreadProvisioning(store, jobs, cfg.managed_threads, catalog)
+            provisioning = ThreadProvisioning(
+                store, jobs, cfg.managed_threads, catalog, cfg.app_server_url
+            )
             yield store
         finally:
             store.close()
@@ -100,11 +102,49 @@ def create_app(config=None):
             "approvals_enabled": cfg.enable_approvals,
         }
 
+    @app.get("/api/v1/sessions")
+    async def managed_sessions(request):
+        operator(request)
+        return {"sessions": provisioning.sessions.list(connections.list())}
+
+    @app.post("/api/v1/sessions")
+    async def create_session(request):
+        operator(request)
+        if not catalog:
+            raise HTTPError(403, "Reusable sessions are not enabled")
+        try:
+            return provisioning.enqueue_session(await request.json())
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid session or capacity exceeded") from None
+
+    @app.post("/api/v1/sessions/{session_id}/lifecycle")
+    async def session_lifecycle(request):
+        operator(request)
+        try:
+            data = await request.json()
+            key = request.params["session_id"]
+            record = provisioning.sessions.get(key)
+            if not record:
+                raise ValueError()
+            live = next(
+                (item for item in connections.list() if item["thread_id"] == record["thread_id"]),
+                None,
+            )
+            if not isinstance(data, dict) or set(data) != {"action"}:
+                raise ValueError()
+            return provisioning.sessions.transition(key, data["action"], live)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Invalid or blocked session lifecycle action") from None
+
     @app.post("/api/v1/turns/control")
     async def turn_control(request):
         operator(request)
         try:
             data = await request.json()
+            if provisioning.sessions.owns(
+                data["thread_id"]
+            ) and not provisioning.sessions.eligible(data["thread_id"]):
+                raise ValueError("Session is not available")
             await control_turn(
                 connections,
                 data["thread_id"],
@@ -164,10 +204,12 @@ def create_app(config=None):
             if not isinstance(data, dict):
                 raise ValueError()
             if data.get("transport", "app-server") == "app-server":
-                if data.get("session") not in cfg.managed_threads:
-                    raise ValueError()
-                role_thread = dict(cfg.role_threads).get(data.get("role", "operator"))
-                if role_thread and data.get("session") != role_thread:
+                session = data.get("session")
+                if session in cfg.managed_threads:
+                    role_thread = dict(cfg.role_threads).get(data.get("role", "operator"))
+                    if role_thread and session != role_thread:
+                        raise ValueError()
+                elif not provisioning.sessions.eligible(session):
                     raise ValueError()
             elif data.get("session") in cfg.managed_threads or provisioning.owns(
                 data.get("session")

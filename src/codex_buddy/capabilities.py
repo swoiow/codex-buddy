@@ -17,7 +17,7 @@ def capabilities(cfg, catalog, providers):
             "facts": bool(providers),
             "model_selection": False,
             "provider_selection": False,
-            "reusable_threads": False,
+            "reusable_threads": bool(catalog),
             "schedule_editing": False,
             "automatic_summary": False,
         },

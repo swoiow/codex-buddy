@@ -7,6 +7,7 @@ from cells import json
 
 from .jobs import utcnow
 from .rpc import create_readonly_thread, supervise_connection
+from .sessions import ManagedSessions
 from .store import encode
 from .team import submit_team, validate_workflow
 from .workspaces import canonical_root
@@ -19,7 +20,7 @@ MAX_PENDING_THREADS = 16
 class ThreadProvisioning:
     """Persist workflow preparation and never replay ambiguous thread creation."""
 
-    def __init__(self, store, jobs, reserved_threads=(), catalog=None):
+    def __init__(self, store, jobs, reserved_threads=(), catalog=None, runtime_url=""):
         """Recover durable allocations without repeating external side effects."""
         self.db = store.db
         self.jobs = jobs
@@ -43,8 +44,9 @@ class ThreadProvisioning:
             )
             self.db.execute("UPDATE thread_provisions SET state='uncertain' WHERE state='creating'")
 
+        self.sessions = ManagedSessions(self.db, catalog or {}, runtime_url)
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
-            raise ValueError("Static and dynamic thread ownership overlap")
+            raise ValueError("Static and provisioned thread ownership overlap")
 
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
@@ -76,7 +78,7 @@ class ThreadProvisioning:
 
     def owns(self, thread_id):
         """Identify persistently allocated threads, including inactive workflows."""
-        return (
+        return self.sessions.owns(thread_id) or (
             isinstance(thread_id, str)
             and self.db.execute(
                 "SELECT 1 FROM thread_provisions WHERE thread_id=?", (thread_id,)
@@ -107,6 +109,33 @@ class ThreadProvisioning:
             )
         ]
 
+    def capacity_used(self):
+        """Count workflow allocations and reusable reservations against one limit."""
+        preparing = self.db.execute("""
+            SELECT COUNT(*) FROM thread_provisions p
+            JOIN dynamic_workflows w ON w.id=p.workflow
+            WHERE w.state IN ('queued','uncertain')
+        """).fetchone()[0]
+        return preparing + len(self.active_threads()) + self.sessions.capacity()
+
+    def enqueue_session(self, data):
+        """Reserve a reusable thread within the same provisioning capacity."""
+        return self.sessions.enqueue(
+            data, capacity_available=self.capacity_used() < MAX_PENDING_THREADS
+        )
+
+    async def allocate(self, workspace, create):
+        """Validate identity once for either allocation purpose."""
+        thread_id = await create(workspace)
+        if (
+            not isinstance(thread_id, str)
+            or not 0 < len(thread_id) <= 256
+            or thread_id in self.reserved_threads
+            or self.owns(thread_id)
+        ):
+            raise ValueError("Invalid or duplicate provisioned thread")
+        return thread_id
+
     def enqueue(self, data, workspace):
         """Validate and persist an immutable workflow before creating any thread."""
         workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
@@ -121,11 +150,7 @@ class ThreadProvisioning:
                 return self.get(workflow)
             if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
                 raise ValueError("Workflow ID already used by a submitted team")
-            preparing = self.db.execute("""
-                SELECT COUNT(*) FROM thread_provisions p
-                JOIN dynamic_workflows w ON w.id=p.workflow WHERE w.state='queued'
-            """).fetchone()[0]
-            if preparing + len(self.active_threads()) + len(steps) > MAX_PENDING_THREADS:
+            if self.capacity_used() + len(steps) > MAX_PENDING_THREADS:
                 raise ValueError("Dynamic thread capacity exceeded")
             now = utcnow()
             self.db.execute(
@@ -139,7 +164,13 @@ class ThreadProvisioning:
         return self.get(workflow)
 
     async def advance(self, allowed_roots, create):
-        """Create at most one thread or atomically submit one prepared workflow."""
+        """Advance reusable or workflow provisioning through one allocator."""
+
+        async def allocate(workspace):
+            return await self.allocate(workspace, create)
+
+        if await self.sessions.advance(allowed_roots, allocate):
+            return
         row = self.db.execute(
             "SELECT * FROM dynamic_workflows WHERE state='queued' ORDER BY created LIMIT 1"
         ).fetchone()
@@ -174,14 +205,7 @@ class ThreadProvisioning:
                     (workflow, step),
                 )
             try:
-                thread_id = await create(workspace)
-                if (
-                    not isinstance(thread_id, str)
-                    or not 0 < len(thread_id) <= 256
-                    or thread_id in self.reserved_threads
-                    or self.owns(thread_id)
-                ):
-                    raise ValueError("Invalid or duplicate provisioned thread")
+                thread_id = await allocate(workspace)
                 with self.db:
                     self.db.execute(
                         "UPDATE thread_provisions SET state='ready',thread_id=? "
@@ -251,6 +275,7 @@ async def provision_teams(ctx, status, cfg, store, jobs, connections, evidence, 
             active = {
                 thread: root for root in allowed for thread in provisioning.active_threads(root)
             }
+            active.update(provisioning.sessions.active(allowed))
             for thread_id, task in tuple(tasks.items()):
                 if thread_id not in active or task.done():
                     task.cancel()

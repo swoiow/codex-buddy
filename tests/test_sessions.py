@@ -1,0 +1,155 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+
+from codex_buddy.evidence import TurnEvidence
+from codex_buddy.jobs import Jobs
+from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
+from codex_buddy.store import Store
+
+
+def setup(path, root, url="ws://127.0.0.1:32008"):
+    store = Store(path)
+    jobs = Jobs(store)
+    TurnEvidence(store)
+    catalog = {"project": {"path": root, "label": "Project"}}
+    return store, jobs, ThreadProvisioning(store, jobs, ("static",), catalog, url)
+
+
+def request():
+    return {"id": str(uuid4()), "name": "Research session", "workspace_id": "project"}
+
+
+def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        database = str(tmp_path / "sessions.db")
+        data = request()
+        store, jobs, provision = setup(database, root)
+        calls = []
+
+        async def create(path):
+            calls.append(path)
+            return "owned-thread"
+
+        try:
+            initial = provision.enqueue_session(data)
+            assert initial["state"] == "queued"
+            assert provision.enqueue_session(data) == initial
+            await provision.advance({root}, create)
+            ready = provision.sessions.get(data["id"])
+            assert ready["available"]
+            assert ready["thread_id"] == "owned-thread"
+            assert provision.owns("owned-thread")
+            assert provision.sessions.active({root}) == {"owned-thread": root}
+            assert "root" not in ready and "runtime_url" not in ready
+            assert provision.sessions.eligible("owned-thread")
+            for index in range(2):
+                job = jobs.enqueue(
+                    {
+                        "id": str(uuid4()),
+                        "session": "owned-thread",
+                        "prompt": f"Work {index}",
+                    }
+                )
+                with pytest.raises(ValueError):
+                    provision.sessions.transition(data["id"], "pause")
+                assert jobs.claim("owned-thread", "app-server")["id"] == job["id"]
+                jobs.bind(job["id"], f"turn-{index}")
+                jobs.completed("owned-thread", f"turn-{index}", "completed")
+                assert jobs.get(job["id"])["state"] == "verifying"
+                with pytest.raises(ValueError):
+                    provision.sessions.transition(data["id"], "retire")
+                jobs.review(job["id"], "accepted", "verified")
+            with pytest.raises(ValueError):
+                provision.sessions.transition(
+                    data["id"], "pause", {"busy": True, "active_turn": "external"}
+                )
+            assert provision.sessions.transition(data["id"], "pause")["state"] == "paused"
+            assert not provision.sessions.eligible("owned-thread")
+            assert not provision.sessions.active({root})
+        finally:
+            store.close()
+
+        store, _, provision = setup(database, root)
+        try:
+            assert provision.sessions.get(data["id"])["state"] == "paused"
+            assert provision.sessions.transition(data["id"], "resume")["thread_id"] == "owned-thread"
+            await provision.advance({root}, create)
+            assert calls == [root]
+            assert provision.sessions.transition(data["id"], "retire")["state"] == "retired"
+            assert provision.owns("owned-thread")
+            assert not provision.sessions.eligible("owned-thread")
+            with pytest.raises(ValueError):
+                provision.sessions.transition(data["id"], "resume")
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_session_uncertain_and_runtime_binding(tmp_path):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        database = str(tmp_path / "sessions.db")
+        data = request()
+        store, _, provision = setup(database, root)
+        try:
+            provision.enqueue_session(data)
+
+            async def create(_):
+                return "owned-thread"
+
+            await provision.advance({root}, create)
+            second = request()
+            provision.enqueue_session(second)
+
+            async def duplicate(_):
+                return "owned-thread"
+
+            await provision.advance({root}, duplicate)
+            assert provision.sessions.get(second["id"])["state"] == "uncertain"
+            third = request()
+            provision.enqueue_session(third)
+            with store.db:
+                store.db.execute(
+                    "UPDATE managed_sessions SET state='creating' WHERE id=?", (third["id"],)
+                )
+        finally:
+            store.close()
+
+        store, _, provision = setup(database, root, "ws://127.0.0.1:32108")
+        try:
+            assert provision.sessions.get(third["id"])["state"] == "uncertain"
+            assert not provision.sessions.eligible("owned-thread")
+            assert not provision.sessions.active({root})
+            with pytest.raises(ValueError):
+                provision.enqueue_session(data)
+            with pytest.raises(ValueError):
+                provision.sessions.transition(second["id"], "retire")
+            assert provision.owns("owned-thread")
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_capacity_shared_with_dynamic_workflows(tmp_path):
+    root = str(tmp_path.resolve())
+    store, _, provision = setup(":memory:", root)
+    try:
+        for _ in range(MAX_PENDING_THREADS - 1):
+            provision.enqueue_session(request())
+        workflow = {
+            "id": str(uuid4()),
+            "steps": [{"id": "one", "role": "analyst", "prompt": "review"}],
+        }
+        provision.enqueue(workflow, root)
+        assert provision.capacity_used() == MAX_PENDING_THREADS
+        with pytest.raises(ValueError):
+            provision.enqueue_session(request())
+        with pytest.raises(ValueError):
+            provision.enqueue({**workflow, "id": str(uuid4())}, root)
+    finally:
+        store.close()

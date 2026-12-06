@@ -1,0 +1,222 @@
+"""Durable reusable thread ownership, separate from jobs and transport."""
+
+import asyncio
+from uuid import UUID
+
+from .jobs import utcnow
+from .workspaces import canonical_root, select_workspace
+
+
+class ManagedSessions:
+    """Persist creation intent, workspace identity and local lifecycle state."""
+
+    def __init__(self, db, catalog, runtime_url):
+        """Restore ownership; an interrupted external allocation is never replayed."""
+        self.db = db
+        self.catalog = catalog
+        self.runtime_url = runtime_url
+        with self.db:
+            self.db.execute("""
+                CREATE TABLE IF NOT EXISTS managed_sessions (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    workspace_id TEXT NOT NULL, root TEXT NOT NULL,
+                    runtime_url TEXT NOT NULL, thread_id TEXT UNIQUE,
+                    state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
+                )
+            """)
+            self.db.execute(
+                "UPDATE managed_sessions SET state='uncertain',updated=? WHERE state='creating'",
+                (utcnow(),),
+            )
+
+    def _row(self, key):
+        return self.db.execute(
+            "SELECT * FROM managed_sessions WHERE id=?", (key,)
+        ).fetchone()
+
+    def _allowed(self, row, allowed_roots=None):
+        item = self.catalog.get(row["workspace_id"])
+        if (
+            not item
+            or item["path"] != row["root"]
+            or not self.runtime_url
+            or self.runtime_url != row["runtime_url"]
+            or (allowed_roots is not None and row["root"] not in allowed_roots)
+        ):
+            return False
+        try:
+            return canonical_root(row["root"]) == row["root"]
+        except ValueError:
+            return False
+
+    def _quiescent(self, thread):
+        if not thread:
+            return True
+        if self.db.execute(
+            "SELECT 1 FROM jobs WHERE session=? AND state NOT IN "
+            "('accepted','failed','cancelled') LIMIT 1",
+            (thread,),
+        ).fetchone():
+            return False
+        return not self.db.execute(
+            "SELECT 1 FROM turn_evidence WHERE thread_id=? AND state='queued' LIMIT 1",
+            (thread,),
+        ).fetchone()
+
+    def _project(self, row, live=None):
+        state, thread = row["state"], row["thread_id"]
+        allowed = self._allowed(row)
+        busy = bool(live and (live["busy"] or live["active_turn"]))
+        idle = not busy and self._quiescent(thread)
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "workspace_id": row["workspace_id"],
+            "thread_id": thread,
+            "state": state,
+            "created": row["created"],
+            "updated": row["updated"],
+            "available": state == "ready" and allowed,
+            "configuration_available": allowed,
+            "connected": live is not None,
+            "busy": busy,
+            "can_pause": state == "ready" and idle,
+            "can_resume": state == "paused" and allowed and idle,
+            "can_retire": state in ("queued", "ready", "paused") and idle,
+        }
+
+    def get(self, key, live=None):
+        """Read metadata without filesystem roots or runtime URLs."""
+        row = self._row(key)
+        return self._project(row, live) if row else None
+
+    def list(self, connections=()):
+        """Return all non-retired records plus the latest 50 retired tombstones."""
+        live = {item["thread_id"]: item for item in connections}
+        rows = self.db.execute("""
+            SELECT * FROM managed_sessions WHERE state!='retired' ORDER BY created DESC
+        """).fetchall()
+        rows.extend(
+            self.db.execute(
+                "SELECT * FROM managed_sessions WHERE state='retired' "
+                "ORDER BY updated DESC LIMIT 50"
+            ).fetchall()
+        )
+        return [self._project(row, live.get(row["thread_id"])) for row in rows]
+
+    def owns(self, thread):
+        """Retired threads remain owned; they cannot be converted into hook targets."""
+        return (
+            isinstance(thread, str)
+            and self.db.execute(
+                "SELECT 1 FROM managed_sessions WHERE thread_id=?", (thread,)
+            ).fetchone()
+            is not None
+        )
+
+    def eligible(self, thread):
+        """Authorize only ready threads bound to the unchanged deployment."""
+        if not isinstance(thread, str):
+            return False
+        row = self.db.execute(
+            "SELECT * FROM managed_sessions WHERE thread_id=? AND state='ready'", (thread,)
+        ).fetchone()
+        return row is not None and self._allowed(row)
+
+    def capacity(self):
+        """Reserve capacity even for paused or uncertain allocations."""
+        return self.db.execute(
+            "SELECT COUNT(*) FROM managed_sessions WHERE state!='retired'"
+        ).fetchone()[0]
+
+    def enqueue(self, data, *, capacity_available):
+        """Persist an idempotent creation request before any RPC side effect."""
+        if not isinstance(data, dict) or set(data) != {"id", "name", "workspace_id"}:
+            raise ValueError("Specify id, name and workspace_id")
+        key = str(UUID(data["id"]))
+        name = data["name"]
+        workspace = data["workspace_id"]
+        if not isinstance(name, str) or not 0 < len(name.strip()) <= 100:
+            raise ValueError("Invalid session name")
+        name = name.strip()
+        root = select_workspace(self.catalog, data)
+        if not self.runtime_url:
+            raise ValueError("App Server is not configured")
+        with self.db:
+            old = self._row(key)
+            if old:
+                if (old["name"], old["workspace_id"], old["root"], old["runtime_url"]) != (
+                    name,
+                    workspace,
+                    root,
+                    self.runtime_url,
+                ):
+                    raise ValueError("Session identity conflict")
+                return self.get(key)
+            if not capacity_available:
+                raise ValueError("Thread capacity exceeded")
+            now = utcnow()
+            self.db.execute(
+                "INSERT INTO managed_sessions VALUES(?,?,?,?,?,NULL,'queued',?,?)",
+                (key, name, workspace, root, self.runtime_url, now, now),
+            )
+        return self.get(key)
+
+    async def advance(self, allowed_roots, allocate):
+        """Allocate at most one eligible queued request using shared provisioning."""
+        rows = self.db.execute(
+            "SELECT * FROM managed_sessions WHERE state='queued' ORDER BY created"
+        ).fetchall()
+        row = next((item for item in rows if self._allowed(item, allowed_roots)), None)
+        if row is None:
+            return False
+        key = row["id"]
+        with self.db:
+            self.db.execute(
+                "UPDATE managed_sessions SET state='creating',updated=? WHERE id=?",
+                (utcnow(), key),
+            )
+        try:
+            thread = await allocate(row["root"])
+            with self.db:
+                self.db.execute(
+                    "UPDATE managed_sessions SET state='ready',thread_id=?,updated=? WHERE id=?",
+                    (thread, utcnow(), key),
+                )
+        except (asyncio.CancelledError, Exception) as exc:
+            with self.db:
+                self.db.execute(
+                    "UPDATE managed_sessions SET state='uncertain',updated=? WHERE id=?",
+                    (utcnow(), key),
+                )
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+        return True
+
+    def active(self, allowed_roots):
+        """Return persistent ready sessions for the existing connection supervisor."""
+        return {
+            row["thread_id"]: row["root"]
+            for row in self.db.execute("SELECT * FROM managed_sessions WHERE state='ready'")
+            if self._allowed(row, allowed_roots)
+        }
+
+    def transition(self, key, action, live=None):
+        """Pause/resume/retire local management; never archive or delete runtime data."""
+        if action not in ("pause", "resume", "retire"):
+            raise ValueError("Invalid lifecycle action")
+        key = str(UUID(key))
+        with self.db:
+            record = self.get(key, live)
+            if not record:
+                raise ValueError("Unknown session")
+            target = {"pause": "paused", "resume": "ready", "retire": "retired"}[action]
+            if record["state"] == target:
+                return record
+            if not record["can_" + action]:
+                raise ValueError("Lifecycle action blocked by state, configuration or active work")
+            self.db.execute(
+                "UPDATE managed_sessions SET state=?,updated=? WHERE id=?",
+                (target, utcnow(), key),
+            )
+        return self.get(key, live)
