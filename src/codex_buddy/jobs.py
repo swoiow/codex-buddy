@@ -231,7 +231,11 @@ class Jobs:
         result = []
         for key in json.loads(job["dependencies"]):
             predecessor = self.get(key)
-            item = {"job_id": key, "role": predecessor["role"], "evidence": predecessor["evidence"]}
+            item = {
+                "job_id": key,
+                "role": predecessor["role"],
+                "evidence": predecessor["evidence"],
+            }
             if predecessor["assignment"] is not None:
                 item["assignment"] = json.loads(predecessor["assignment"])
             result.append(item)

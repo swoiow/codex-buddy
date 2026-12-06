@@ -50,8 +50,7 @@ class ThreadProvisioning:
                     "ALTER TABLE dynamic_workflows ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
                 )
             if not any(
-                row[1] == "plan"
-                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
+                row[1] == "plan" for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
             ):
                 self.db.execute("ALTER TABLE dynamic_workflows ADD COLUMN plan TEXT")
             self.db.execute(
