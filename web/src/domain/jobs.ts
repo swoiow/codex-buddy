@@ -12,7 +12,7 @@ export function assignmentOf(job: Job): { role_name: string; stage: string; agen
 }
 export function jobRoleLabel(job: Job) {
   const assignment = assignmentOf(job)
-  return job.kind === 'summary' ? 'Summary' : assignment ? assignment.role_name + ' · ' + assignment.stage : roleLabel[job.role]
+  return job.kind === 'planner' ? 'Planning (proposal only)' : job.kind === 'summary' ? 'Summary' : assignment ? assignment.role_name + ' · ' + assignment.stage : roleLabel[job.role]
 }
 export function titleOf(job: Job) {
   return job.prompt.trim().split(/\r?\n/, 1)[0].slice(0, 110) || roleLabel[job.role]

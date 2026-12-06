@@ -42,7 +42,7 @@ export type Role = typeof roles[number]
 export type JobState = 'queued' | 'dispatching' | 'running' | 'verifying' | 'uncertain' | 'accepted' | 'failed' | 'cancelled'
 export interface Job {
   id: string
-  kind?: 'task' | 'summary'
+  kind?: 'task' | 'summary' | 'planner'
   assignment?: string | null
   session: string
   transport: 'app-server' | 'hook'
@@ -123,6 +123,7 @@ export interface Capabilities {
     manual_composition?: boolean
     agent_lifecycle?: boolean
     profile_assets?: boolean
+    ai_planning?: boolean
     manual_approvals: boolean
     runtime_text: boolean
     facts: boolean
@@ -204,3 +205,15 @@ export type TeamContent = { roles: RoleSpec[]; agents: Omit<AgentSpec, 'selectio
 export interface ProfileMeta { id: string; revision: number; kind: 'role'|'team'; name: string; updated: string }
 export type Profile = (ProfileMeta & {kind:'role';content:RoleContent}) | (ProfileMeta & {kind:'team';content:TeamContent})
 export type ProfileSave = {id:string; expected_revision:number; name:string} & ({kind:'role';content:RoleContent}|{kind:'team';content:TeamContent})
+
+export interface PlanningRequest {
+  id:string; session:string; workspace_id:string; objective:string
+  max_agents:number; max_stages:number; profiles:{id:string;revision:number}[]
+}
+export type PlanningProposal = TeamContent & {rationale:string}
+export interface PlanningResult {
+  request:PlanningRequest
+  state:JobState|'projecting'|'proposed'|'invalid'|'unavailable'
+  proposal:PlanningProposal|null
+  digest:string|null
+}

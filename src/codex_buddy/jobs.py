@@ -358,6 +358,8 @@ class Jobs:
 
 def render_prompt(job, handoff=()):
     """Compose the authorized role prompt and accepted predecessor evidence."""
+    if job.get("kind") == "planner":
+        return job["prompt"]
     context = encode(list(handoff))
     return (
         f"Codex Buddy step {job['id']} | role: {job['role']}\n"

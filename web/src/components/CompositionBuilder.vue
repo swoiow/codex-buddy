@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import type { ExecutionPlan, ModelSelection, RoleSpec, StageAssignment, AgentSpec, TeamWorkflow } from '../types/operator'
 import ModelPicker from './ModelPicker.vue'
+import PlanningPanel from './PlanningPanel.vue'
 import { instantiateTeam } from '../domain/profiles'
 import { describeError } from '../api/client'
 import type { Profile, ProfileMeta, ProfileSave, TeamContent } from '../types/operator'
@@ -194,6 +195,23 @@ async function saveProfile(update:boolean){
     await refreshProfiles()
   }finally{profileBusy.value=false}
 }
+function importProposal(content:TeamContent){
+  if(!editable.value)return
+  if(roles.value.length&&!window.confirm('Replace the current draft with this proposal? Runtime selections will be cleared.'))return
+  const copy=instantiateTeam(content)
+  roles.value=copy.roles
+  agents.value=copy.agents
+  assignments.value=copy.assignments
+  criteria.value=Object.fromEntries(copy.assignments.map(item=>[item.id,item.acceptance.join('\n')]))
+  roleOrigins.value={}
+  teamOrigin.value=undefined
+  profileId.value=''
+  profileName.value=''
+  agentReady.value=Object.fromEntries(copy.agents.map(item=>[item.id,true]))
+  selection.value=undefined
+  selectionReady.value=true
+  runtimeKey.value++
+}
 function review(){
   if(!valid.value)return
   preview.value={
@@ -229,6 +247,7 @@ async function submit(){
         <label class="field">Workspace<select data-testid="plan-workspace" v-model="workspace"><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label>
         <div v-if="operator.capabilities?.features.model_selection" class="grid gap-1"><p class="help">Shared runtime defaults; an agent may override these below.</p><ModelPicker :key="runtimeKey" v-model="selection" v-model:ready="selectionReady"/></div>
         <label class="field">Task objective<textarea data-testid="plan-objective" v-model="objective" rows="3" maxlength="8000"/></label>
+        <PlanningPanel v-if="operator.capabilities?.features.ai_planning" :workspace="workspace" :objective="objective" :library="library" :disabled="!editable" @import="importProposal"/>
         <section v-if="operator.capabilities?.features.profile_assets" class="rounded-lg border border-line p-3 grid gap-2" data-testid="profile-library">
           <div class="flex justify-between items-center"><h4 class="section-title">Optional profile library</h4><button type="button" class="btn" data-testid="profile-refresh" @click="refreshProfiles">Refresh</button></div>
           <label class="field">Asset type<select data-testid="profile-kind" v-model="profileKind"><option value="role">Role base</option><option value="team">Team structure</option></select></label>
