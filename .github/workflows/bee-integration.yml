@@ -30,14 +30,16 @@ jobs:
       - name: Install authorized Bee wheel and Buddy dependencies
         env:
           GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
-          PIP_INDEX_URL: ${{ secrets.BEE_PIP_INDEX_URL }}
         shell: bash
         run: |
           set -euo pipefail
           export PIP_DISABLE_PIP_VERSION_CHECK=1
           export PIP_NO_CACHE_DIR=1
           # Never publish raw installer diagnostics or URL-derived filenames.
-          [[ -n "$PIP_INDEX_URL" ]] || unset PIP_INDEX_URL
+          # Private wheel URI is not a package index. Resolve public dependencies on PyPI.
+          unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL
+          export PIP_CONFIG_FILE=/dev/null
+          export PIP_INDEX_URL=https://pypi.org/simple
           temp="$(mktemp -d)"
           trap 'rm -rf "$temp"' EXIT
           diagnose() {
@@ -107,13 +109,8 @@ jobs:
               diagnose
               exit 1
             fi
-          elif [[ -n "${PIP_INDEX_URL:-}" ]]; then
-            if ! python -m pip install -e '.[test]' >"$temp/pip.log" 2>&1; then
-              diagnose
-              exit 1
-            fi
           else
-            echo 'Configure GH_BEE_ASGI_URI or BEE_PIP_INDEX_URL in the protected environment.'
+            echo 'Configure the GH_BEE_ASGI_URI secret in the protected environment.'
             exit 1
           fi
           if ! python -m pip check >/dev/null 2>&1; then
