@@ -42,6 +42,7 @@ export type Role = typeof roles[number]
 export type JobState = 'queued' | 'dispatching' | 'running' | 'verifying' | 'uncertain' | 'accepted' | 'failed' | 'cancelled'
 export interface Job {
   id: string
+  kind?: 'task' | 'summary'
   session: string
   transport: 'app-server' | 'hook'
   role: Role
@@ -126,6 +127,8 @@ export interface Capabilities {
     reusable_threads: boolean
     schedule_editing: boolean
     automatic_summary: boolean
+    workflow_reports?: boolean
+    summary_jobs?: boolean
   }
   workspaces: WorkspaceOption[]
   model_providers?: string[]
@@ -152,3 +155,21 @@ export interface ManagedSession {
 export interface ModelSelection { model: string; provider: string | null }
 export interface RuntimeModel { model: string; label: string; default: boolean }
 export interface ModelCatalog { provider: string | null; models: RuntimeModel[] }
+
+export interface ReportEntry {
+  job: Job
+  dependencies: string[]
+  unaccepted_dependencies: string[]
+  runtime: TurnEvidence | null
+}
+export interface WorkflowReport {
+  workflow_id: string
+  source_state: string
+  source_counts: Partial<Record<JobState, number>>
+  source_total: number
+  preparation: TeamWorkflow | null
+  sources: ReportEntry[]
+  summary: ReportEntry | null
+  summary_targets: { session: string; label: string }[]
+  can_summarize: boolean
+}

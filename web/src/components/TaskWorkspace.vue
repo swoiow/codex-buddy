@@ -5,6 +5,7 @@ import { formatTime, roleLabel, shortId, stateOf, titleOf } from '../domain/jobs
 import type { Job, TeamWorkflow } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 import TaskDetail from './TaskDetail.vue'
+import WorkflowReport from './WorkflowReport.vue'
 const props=defineProps<{selected:string}>()
 const emit=defineEmits<{select:[id:string]}>()
 const operator=useOperatorStore()
@@ -63,9 +64,10 @@ const counts=computed(()=>({
         <p v-if="group.preparation.state==='uncertain'" class="alert mb-3">Allocation may have occurred. Inspect the runtime before creating another workflow.</p>
         <div class="border-t border-line my-3"></div>
       </template>
+      <WorkflowReport v-if="operator.capabilities?.features.workflow_reports && (group.preparation || group.jobs.some(j=>j.workflow))" :key="group.id" :workflow="group.id"/>
       <div v-if="group.jobs.length>1" class="grid gap-2 mb-4">
         <h3 class="section-title">Team steps</h3>
-        <button v-for="step in group.jobs" :key="step.id" class="flex items-center justify-between gap-2 text-left rounded-lg border p-2" :class="job?.id===step.id?'border-accent':'border-line'" :aria-pressed="job?.id===step.id" @click="selectedJob=step.id"><span class="min-w-0 break-words"><b>{{roleLabel[step.role]}}</b><span class="help block line-clamp-1">{{titleOf(step)}}</span></span><StatusPill :state="step.state"/></button>
+        <button v-for="step in group.jobs" :key="step.id" class="flex items-center justify-between gap-2 text-left rounded-lg border p-2" :class="job?.id===step.id?'border-accent':'border-line'" :aria-pressed="job?.id===step.id" @click="selectedJob=step.id"><span class="min-w-0 break-words"><b>{{step.kind==='summary'?'Summary':roleLabel[step.role]}}</b><span class="help block line-clamp-1">{{titleOf(step)}}</span></span><StatusPill :state="step.state"/></button>
       </div>
       <TaskDetail v-if="job" :key="job.id" :job="job"/>
       <p v-else class="empty">Waiting for thread preparation and atomic job submission.</p>

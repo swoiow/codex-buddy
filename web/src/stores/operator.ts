@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
-import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
+import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence, WorkflowReport } from '../types/operator'
 
 export const useOperatorStore = defineStore('operator', () => {
   const connection = useConnectionStore()
@@ -148,6 +148,19 @@ export const useOperatorStore = defineStore('operator', () => {
       }
     }
   }
+  async function readReport(workflow: string, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.workflow_reports) return null
+    const current = generation
+    try {
+      const value = await operatorRequest<WorkflowReport>(credential, 'workflows/' + encodeURIComponent(workflow) + '/report', undefined, signal)
+      if (current !== generation || !connection.writeEnabled || status.value !== 'ready') return null
+      if (value.workflow_id !== workflow || !Array.isArray(value.sources)) throw new Error('Invalid report')
+      return value
+    } catch (cause) {
+      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+      throw cause
+    }
+  }
   async function readModels(provider: string | null, signal?: AbortSignal) {
     if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.model_selection) return null
     const current = generation
@@ -179,5 +192,5 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
-    readModels, readEvidence, readFact, reconcile }
+    readReport, readModels, readEvidence, readFact, reconcile }
 })

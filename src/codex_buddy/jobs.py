@@ -67,6 +67,10 @@ class Jobs:
         if "kind" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
             self.db.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
             self.db.commit()
+        self.db.execute(
+            "CREATE INDEX IF NOT EXISTS jobs_workflow_idx ON jobs(workflow,kind,created,id)"
+        )
+        self.db.commit()
         self.recover()
 
     def recover(self, transport=None, session=None):
@@ -155,7 +159,9 @@ class Jobs:
                 old["workflow"],
                 old["completion_policy"],
                 old["kind"],
-            ) != (session, transport, role, prompt, encode(deps), after_turn, workflow, policy, kind) or (
+            ) != (
+                session, transport, role, prompt, encode(deps), after_turn, workflow, policy, kind
+            ) or (
                 "due" in data and old["due"] != due
             ):
                 raise ValueError("idempotency conflict")

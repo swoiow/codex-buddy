@@ -84,7 +84,9 @@ def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True):
     with jobs.db if commit else nullcontext():
         existing = {
             row["id"]
-            for row in jobs.db.execute("SELECT id FROM jobs WHERE workflow=? AND kind='task'", (workflow,))
+            for row in jobs.db.execute(
+                "SELECT id FROM jobs WHERE workflow=? AND kind='task'", (workflow,)
+            )
         }
         if existing and existing != set(ids.values()):
             raise ValueError("A submitted workflow cannot change its step set")

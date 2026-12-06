@@ -5,7 +5,7 @@ const tone = computed(() => {
   if (['accepted','connected','online','ready','submitted','complete'].includes(props.state)) return 'bg-emerald-50 text-emerald-800'
   if (['running','dispatching','connecting','checking','authenticating'].includes(props.state)) return 'bg-sky-50 text-sky-800'
   if (['verifying','uncertain','stale','reconnecting','partial','queued'].includes(props.state)) return 'bg-amber-50 text-amber-900'
-  if (['failed','rejected','offline','unavailable'].includes(props.state)) return 'bg-red-50 text-red-800'
+  if (['failed','rejected','offline','unavailable','blocked'].includes(props.state)) return 'bg-red-50 text-red-800'
   return 'bg-slate-100 text-slate-600'
 })
 </script>
