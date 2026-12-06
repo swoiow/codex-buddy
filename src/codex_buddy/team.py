@@ -75,12 +75,27 @@ def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True, ass
         targets = dict(step_threads)
         if set(targets) != {step["id"] for step in steps}:
             raise ValueError("Every step requires its own provisioned thread")
-        if len(set(targets.values())) != len(targets):
+        if assignments is None and len(set(targets.values())) != len(targets):
             raise ValueError("Dynamic steps must have independent threads")
     if any(not isinstance(t, str) or not 0 < len(t) <= 256 for t in targets.values()):
         raise ValueError("Unbound team step")
     if assignments is not None and (step_threads is None or set(assignments) != set(targets)):
         raise ValueError("Invalid plan assignment mapping")
+    if assignments is not None:
+        owners = {}
+        threads = {}
+        previous = {}
+        for step in steps:
+            key = step["id"]
+            agent = assignments[key]["agent_id"]
+            thread = targets[key]
+            if owners.setdefault(agent, thread) != thread:
+                raise ValueError("Agent thread changed")
+            if threads.setdefault(thread, agent) != agent:
+                raise ValueError("Agents must have independent threads")
+            if agent in previous and previous[agent] not in step["depends_on"]:
+                raise ValueError("Agent assignments must be acceptance-ordered")
+            previous[agent] = key
     ids = {step["id"]: str(uuid5(UUID(workflow), step["id"])) for step in steps}
     result = []
     with jobs.db if commit else nullcontext():

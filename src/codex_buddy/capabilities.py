@@ -13,6 +13,7 @@ def capabilities(cfg, catalog, providers):
             "static_teams": bool(cfg.role_threads),
             "dynamic_teams": bool(catalog),
             "manual_composition": bool(catalog),
+            "agent_lifecycle": bool(catalog),
             "manual_approvals": cfg.enable_approvals,
             "runtime_text": cfg.capture_text,
             "facts": bool(providers),

@@ -3,6 +3,7 @@
 import re
 from uuid import UUID
 
+from .models import validate_selection
 from .team import validate_workflow
 
 
@@ -20,13 +21,13 @@ def bounded_text(value, limit):
     return value.strip()
 
 
-def indexed(items, fields, limit):
+def indexed(items, fields, limit, *, optional=()):
     """Validate record shape, cardinality and identity uniqueness."""
     if not isinstance(items, list) or not 1 <= len(items) <= limit:
         raise ValueError("Invalid plan cardinality")
     result = {}
     for item in items:
-        if not isinstance(item, dict) or set(item) != fields:
+        if not isinstance(item, dict) or not fields <= item.keys() <= fields | set(optional):
             raise ValueError("Invalid plan record")
         key = identity(item["id"])
         if key in result:
@@ -35,8 +36,8 @@ def indexed(items, fields, limit):
     return result
 
 
-def compile_plan(data, *, max_agents=8):
-    """Normalize version-one role/agent/assignment snapshots before provisioning."""
+def compile_plan(data, *, max_agents=8, providers=()):
+    """Normalize role, agent and assignment snapshots before provisioning."""
     if not isinstance(data, dict) or set(data) != {
         "id",
         "version",
@@ -47,17 +48,21 @@ def compile_plan(data, *, max_agents=8):
         "assignments",
     }:
         raise ValueError("Invalid plan shape")
-    if type(data["version"]) is not int or data["version"] != 1:
+    version = data["version"]
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("Unsupported plan version")
     key = str(UUID(data["id"]))
     workspace = identity(data["workspace_id"])
     objective = bounded_text(data["objective"], 8000)
     roles = indexed(data["roles"], {"id", "name", "base_prompt"}, max_agents)
-    agents = indexed(data["agents"], {"id", "role_id"}, max_agents)
+    agents = indexed(
+        data["agents"], {"id", "role_id"}, max_agents,
+        optional=("selection",) if version == 2 else (),
+    )
     assignments = indexed(
         data["assignments"],
         {"id", "agent_id", "stage", "task", "acceptance", "depends_on"},
-        max_agents,
+        max_agents if version == 1 else 32,
     )
     for role in roles.values():
         role["name"] = bounded_text(role["name"], 100)
@@ -65,15 +70,26 @@ def compile_plan(data, *, max_agents=8):
     for agent in agents.values():
         if identity(agent["role_id"]) not in roles:
             raise ValueError("Unknown role")
+        if "selection" in agent:
+            agent["selection"] = validate_selection(agent["selection"], providers)
     if {agent["role_id"] for agent in agents.values()} != set(roles):
         raise ValueError("Unused role")
-    used = set()
+    previous = {}
     steps = []
     for assignment in assignments.values():
         agent_id = identity(assignment["agent_id"])
-        if agent_id not in agents or agent_id in used:
-            raise ValueError("Each agent requires one assignment in version one")
-        used.add(agent_id)
+        if agent_id not in agents or (version == 1 and agent_id in previous):
+            raise ValueError("Invalid agent assignment")
+        deps = assignment["depends_on"]
+        if not isinstance(deps, list) or any(not isinstance(dep, str) for dep in deps):
+            raise ValueError("Invalid assignment dependencies")
+        if len(set(deps)) != len(deps):
+            raise ValueError("Duplicate dependency")
+        # @AI: One agent is a sequential context; independent agents may fan out.
+        predecessor = previous.get(agent_id)
+        if predecessor is not None and predecessor not in deps:
+            assignment["depends_on"] = [*deps, predecessor]
+        previous[agent_id] = assignment["id"]
         role = roles[agents[agent_id]["role_id"]]
         assignment["stage"] = bounded_text(assignment["stage"], 100)
         assignment["task"] = bounded_text(assignment["task"], 8000)
@@ -97,12 +113,14 @@ def compile_plan(data, *, max_agents=8):
                 "depends_on": assignment["depends_on"],
             }
         )
-    if used != set(agents):
+    if set(previous) != set(agents):
         raise ValueError("Unused agent")
-    _, ordered = validate_workflow({"id": key, "steps": steps}, max_steps=max_agents)
+    _, ordered = validate_workflow(
+        {"id": key, "steps": steps}, max_steps=max_agents if version == 1 else 32
+    )
     plan = {
         "id": key,
-        "version": 1,
+        "version": version,
         "workspace_id": workspace,
         "objective": objective,
         "roles": list(roles.values()),
@@ -128,3 +146,26 @@ def assignment_metadata(plan):
             "stage": assignment["stage"],
         }
     return result
+
+
+def allocation_map(plan):
+    """Map stage IDs to unique thread owners, preserving version-one storage."""
+    return {
+        item["id"]: item["agent_id"] if plan["version"] == 2 else item["id"]
+        for item in plan["assignments"]
+    }
+
+
+def allocation_selections(plan, shared, providers):
+    """Resolve immutable per-agent model bindings against deployment authority."""
+    shared = validate_selection(shared, providers)
+    if plan is None:
+        return {}
+    agents = {agent["id"]: agent for agent in plan["agents"]}
+    return {
+        owner: validate_selection(
+            agents[item["agent_id"]].get("selection", shared), providers
+        )
+        for item in plan["assignments"]
+        for owner in (allocation_map(plan)[item["id"]],)
+    }

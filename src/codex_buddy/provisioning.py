@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from cells import json
 
-from .composition import assignment_metadata
+from .composition import allocation_map, allocation_selections, assignment_metadata, compile_plan
 from .jobs import utcnow
 from .models import validate_selection
 from .rpc import create_readonly_thread, supervise_connection
@@ -67,7 +67,8 @@ class ThreadProvisioning:
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
-            "SELECT id,state,created,updated,workspace,selection FROM dynamic_workflows WHERE id=?",
+            "SELECT id,state,created,updated,workspace,selection,plan "
+            "FROM dynamic_workflows WHERE id=?",
             (workflow,),
         ).fetchone()
         if row is None:
@@ -75,6 +76,7 @@ class ThreadProvisioning:
         result = dict(row)
         result["workspace_id"] = self.workspace_ids.get(result.pop("workspace"))
         result["selection"] = json.loads(result["selection"])
+        plan = json.loads(result.pop("plan")) if row["plan"] else None
         result["threads"] = [
             dict(item)
             for item in self.db.execute(
@@ -82,6 +84,19 @@ class ThreadProvisioning:
                 (workflow,),
             )
         ]
+        if plan and plan["version"] == 2:
+            metadata = assignment_metadata(plan)
+            mapping = allocation_map(plan)
+            agents = {agent["id"]: agent for agent in plan["agents"]}
+            for thread in result["threads"]:
+                owner = thread["step"]
+                stages = [key for key, value in mapping.items() if value == owner]
+                thread.update(
+                    agent_id=owner,
+                    role_name=metadata[stages[0]]["role_name"],
+                    assignments=stages,
+                    selection=agents[owner].get("selection", result["selection"]),
+                )
         return result
 
     def list(self):
@@ -157,11 +172,20 @@ class ThreadProvisioning:
 
     def enqueue(self, data, workspace, selection=None, *, plan=None):
         """Validate and persist an immutable workflow before creating any thread."""
-        workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
+        max_steps = 32 if plan and plan["version"] == 2 else MAX_DYNAMIC_STEPS
+        workflow, steps = validate_workflow(data, max_steps=max_steps)
+        if plan is not None:
+            plan, compiled = compile_plan(plan, providers=self.providers)
+            if compiled != {"id": workflow, "steps": steps}:
+                raise ValueError("Plan and manifest mismatch")
+        owners = list(dict.fromkeys(allocation_map(plan).values())) if plan else [
+            step["id"] for step in steps
+        ]
         manifest = encode({"id": workflow, "steps": steps})
         selected = encode(
             validate_selection(selection if selection is not None else {}, self.providers)
         )
+        allocation_selections(plan, json.loads(selected), self.providers)
         snapshot = encode(plan) if plan is not None else None
         with self.db:
             existing = self.db.execute(
@@ -179,7 +203,7 @@ class ThreadProvisioning:
                 return self.get(workflow)
             if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
                 raise ValueError("Workflow ID already used by a submitted team")
-            if self.capacity_used() + len(steps) > MAX_PENDING_THREADS:
+            if self.capacity_used() + len(owners) > MAX_PENDING_THREADS:
                 raise ValueError("Dynamic thread capacity exceeded")
             now = utcnow()
             self.db.execute(
@@ -190,7 +214,7 @@ class ThreadProvisioning:
             )
             self.db.executemany(
                 "INSERT INTO thread_provisions VALUES(?,?,'queued',NULL)",
-                [(workflow, step["id"]) for step in steps],
+                [(workflow, owner) for owner in owners],
             )
         return self.get(workflow)
 
@@ -218,8 +242,10 @@ class ThreadProvisioning:
             return
         workflow = row["id"]
         workspace = row["workspace"]
+        plan = json.loads(row["plan"]) if row["plan"] else None
         try:
             selection = validate_selection(json.loads(row["selection"]), self.providers)
+            bindings = allocation_selections(plan, selection, self.providers)
             allowed = workspace in allowed_roots and canonical_root(workspace) == workspace
         except ValueError:
             allowed = False
@@ -238,7 +264,10 @@ class ThreadProvisioning:
             )
         }
         manifest = json.loads(row["manifest"])
-        step = next((item["id"] for item in manifest["steps"] if item["id"] in queued), None)
+        mapping = allocation_map(plan) if plan else {
+            item["id"]: item["id"] for item in manifest["steps"]
+        }
+        step = next((owner for owner in mapping.values() if owner in queued), None)
         if step is not None:
             with self.db:
                 self.db.execute(
@@ -246,7 +275,7 @@ class ThreadProvisioning:
                     (workflow, step),
                 )
             try:
-                thread_id = await allocate(workspace, selection)
+                thread_id = await allocate(workspace, bindings.get(step, selection))
                 with self.db:
                     self.db.execute(
                         "UPDATE thread_provisions SET state='ready',thread_id=? "
@@ -280,10 +309,10 @@ class ThreadProvisioning:
                     self.jobs,
                     (),
                     manifest,
-                    step_threads=assignments,
+                    step_threads={key: assignments[owner] for key, owner in mapping.items()},
                     commit=False,
                     assignments=(
-                        assignment_metadata(json.loads(row["plan"])) if row["plan"] else None
+                        assignment_metadata(plan) if plan else None
                     ),
                 )
                 self.db.execute(
@@ -304,10 +333,18 @@ class ThreadProvisioning:
         ).fetchone()
         if row is None:
             row = self.db.execute(
-                "SELECT w.selection FROM dynamic_workflows w JOIN thread_provisions p "
+                "SELECT w.selection,w.plan,p.step FROM dynamic_workflows w JOIN thread_provisions p "
                 "ON p.workflow=w.id WHERE p.thread_id=?",
                 (thread,),
             ).fetchone()
+            if row and row["plan"]:
+                plan = json.loads(row["plan"])
+                # Check this owner only; revoking one agent must not rebind another.
+                if plan["version"] == 2:
+                    agent = next(item for item in plan["agents"] if item["id"] == row["step"])
+                    return validate_selection(
+                        agent.get("selection", json.loads(row["selection"])), self.providers
+                    )
         return validate_selection(json.loads(row["selection"]), self.providers) if row else {}
 
 

@@ -304,7 +304,10 @@ def create_app(config=None):
             data = await request.json()
             workspace = select_workspace(catalog, data)
             selection = model_catalog.authorize(data.pop("selection", {}))
-            plan, manifest = compile_plan(data)
+            plan, manifest = compile_plan(data, providers=cfg.model_providers)
+            for agent in plan["agents"]:
+                if "selection" in agent:
+                    model_catalog.authorize(agent["selection"])
             return provisioning.enqueue(manifest, workspace, selection, plan=plan)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
