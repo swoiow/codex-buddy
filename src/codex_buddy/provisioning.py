@@ -178,9 +178,11 @@ class ThreadProvisioning:
             plan, compiled = compile_plan(plan, providers=self.providers)
             if compiled != {"id": workflow, "steps": steps}:
                 raise ValueError("Plan and manifest mismatch")
-        owners = list(dict.fromkeys(allocation_map(plan).values())) if plan else [
-            step["id"] for step in steps
-        ]
+        owners = (
+            list(dict.fromkeys(allocation_map(plan).values()))
+            if plan
+            else [step["id"] for step in steps]
+        )
         manifest = encode({"id": workflow, "steps": steps})
         selected = encode(
             validate_selection(selection if selection is not None else {}, self.providers)
@@ -264,9 +266,9 @@ class ThreadProvisioning:
             )
         }
         manifest = json.loads(row["manifest"])
-        mapping = allocation_map(plan) if plan else {
-            item["id"]: item["id"] for item in manifest["steps"]
-        }
+        mapping = (
+            allocation_map(plan) if plan else {item["id"]: item["id"] for item in manifest["steps"]}
+        )
         step = next((owner for owner in mapping.values() if owner in queued), None)
         if step is not None:
             with self.db:
@@ -311,9 +313,7 @@ class ThreadProvisioning:
                     manifest,
                     step_threads={key: assignments[owner] for key, owner in mapping.items()},
                     commit=False,
-                    assignments=(
-                        assignment_metadata(plan) if plan else None
-                    ),
+                    assignments=(assignment_metadata(plan) if plan else None),
                 )
                 self.db.execute(
                     "UPDATE dynamic_workflows SET state='submitted',updated=? WHERE id=?",
