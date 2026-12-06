@@ -10,6 +10,7 @@ RPC forwarding endpoint.
 | --- | --- |
 | initialize, initialized | Connection handshake |
 | thread/resume | Resume a dedicated thread; changes loaded state |
+| model/list | Bounded provider-scoped runtime discovery |
 | thread/items/list | Exact-turn persisted evidence projection |
 | thread/start | Restricted workspace thread provisioning |
 | turn/start | Dispatch a claimed job |
@@ -25,9 +26,9 @@ All routes below require write mode and the operator bearer token.
 
 GET `/api/v1/capabilities` returns contract version 1, configured feature
 flags and workspace identities, labels and read-only policy. It does not
-imply runtime connectivity or expose workspace roots. Unsupported model,
-provider, schedule-editing and summary features are false. Reusable threads
-are enabled when authorized workspace roots are configured.
+imply runtime connectivity or expose workspace roots. Model selection and
+reusable threads require authorized workspace roots. Named provider selection
+requires a deployment allowlist. Schedule editing and summary remain disabled.
 
 - GET `/api/v1/threads` lists connected owned threads and observed active turns.
   The authenticated response also includes `configured_threads`,
@@ -43,6 +44,31 @@ are enabled when authorized workspace roots are configured.
   `id`, `digest` and explicit `accept` or `decline`.
 - POST `/api/v1/turns/evidence` takes `thread_id` and `turn_id` and
   returns the stored projection of an observed terminal turn.
+
+## Runtime model and provider selection
+
+POST /api/v1/models/discover accepts only a provider ID or null (the Codex
+runtime default). Named IDs must be declared in server.model_providers
+or BUDDY_MODEL_PROVIDERS. Buddy does not configure provider URLs, credentials
+or arbitrary RPC parameters. The endpoint initializes a discovery-only
+connection, reads model/list pages (64 entries, at most 8 pages), excludes
+hidden models and projects model IDs, labels and default flags. A complete
+catalog is cached per provider for 120 seconds; timeout or invalid pagination
+does not publish partial results. Discovery is not entitlement verification.
+
+New managed sessions and dynamic workflows optionally carry
+`selection = {"model": "...", "provider": "..."}` (provider may be null).
+The model must belong to the fresh provider-specific catalog. Omission
+preserves configured runtime defaults. The selection is persisted with
+the allocation intent, cannot be changed under the same ID, and is supplied
+to thread/start and thread/resume. Explicit values must be confirmed by the
+runtime before a thread is attached or dispatched; turn/start reasserts the
+selected model. Provider removal prevents reuse; ambiguous creation remains
+uncertain. Catalog membership and echoed configuration do not prove which
+model ultimately served a turn. Codex safety rerouting and provider behavior
+remain external. Existing dedicated/CLI threads cannot be overridden.
+Dynamic workflows share one selection across their independent steps;
+per-role overrides are not yet supported.
 
 ## Reusable managed threads
 

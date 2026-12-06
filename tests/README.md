@@ -8,7 +8,7 @@ The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
 They cover read-only gating, token failure, target selection, queue/review,
 ambiguous delivery, visual team dependencies, exact approval decisions,
 observer cursor replay, named workspace selection without an existing
-thread, reusable thread lifecycle and a phone viewport. These tests do not prove
+thread, reusable thread lifecycle, provider-scoped model selection and a phone viewport. These tests do not prove
 compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Live acceptance
@@ -86,3 +86,14 @@ Before App Server testing, record `codex --version` and run
     rejected and native Codex history remains. Change the workspace root
     or App Server URL, and confirm reuse is blocked. Simulate lost creation
     response; no duplicate allocation may be attempted.
+
+18. Model/provider: using the installed schema, verify model/list supports
+    provider-scoped pagination and thread/start and thread/resume report model
+    and modelProvider. Configure two authorized provider IDs in Buddy that
+    already exist in Codex. Discover and select a model, create a named thread,
+    queue a benign task and check actual inference completion. Restart Buddy,
+    resume and dispatch another task with the same selection. Repeat for a
+    fresh task and dynamic team; test unknown provider, unavailable model,
+    missing/mismatched response and changed allowlist. Discovery alone is not
+    a successful inference test. No credentials or raw provider config should
+    be returned to the browser.

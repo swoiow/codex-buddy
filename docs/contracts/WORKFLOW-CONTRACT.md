@@ -100,5 +100,7 @@ earlier steps only, preventing cycles by construction. The task ledger
 groups bounded jobs by workflow and shows preparation separately from
 execution. Runtime output, review evidence and terminal job state are
 distinct. Future jobs can be inspected in Schedules; recurring cron
-configuration remains deployment-owned TOML. No arbitrary model/provider
-selection or workspace creation is implied by the UI.
+configuration remains deployment-owned TOML. The shared model selector is available for fresh workspace threads and
+dynamic teams; see the [App Server Contract](APP-SERVER-CONTRACT.md).
+Existing targets retain their runtime binding. Arbitrary workspace creation
+is not exposed.
