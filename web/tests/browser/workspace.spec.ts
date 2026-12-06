@@ -476,6 +476,7 @@ test('custom roles and separate stage assignments require explicit plan authoriz
     await item.getByTestId('plan-acceptance').fill('Provide a concrete example')
   }
   await items.nth(1).getByTestId('plan-dependency').check()
+  await page.getByTestId('plan-completion-policy').first().selectOption('manual')
   await page.getByTestId('plan-failure-policy').selectOption('continue_independent')
   await page.getByTestId('plan-review').click()
   await expect(page.getByTestId('plan-preview-assignment')).toHaveCount(2)
@@ -488,6 +489,8 @@ test('custom roles and separate stage assignments require explicit plan authoriz
   expect(new Set(plan.agents.map(item=>item.id)).size).toBe(2)
   expect(plan.agents.every(item=>item.role_id===plan.roles[0].id)).toBe(true)
   expect(plan.failure_policy).toBe('continue_independent')
+  expect(plan.assignments[0].completion_policy).toBe('manual')
+  expect(plan.assignments[1].completion_policy).toBe('runtime_completed')
   expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id])
   expect(plan.assignments.map(item=>item.agent_id)).toEqual(plan.agents.map(item=>item.id))
   expect(model.teams).toHaveLength(0)

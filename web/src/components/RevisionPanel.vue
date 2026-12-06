@@ -65,7 +65,7 @@ function remove(id:string){
 function add(){
   if(!editable.value||!draft.value||!state.value||draft.value.length>=32)return
   const id=crypto.randomUUID()
-  draft.value.push({id,agent_id:state.value.plan.agents[0].id,stage:'',task:'',acceptance:[],depends_on:[]})
+  draft.value.push({id,agent_id:state.value.plan.agents[0].id,stage:'',task:'',acceptance:[],depends_on:[],completion_policy:'runtime_completed'})
   criteria.value[id]=''
 }
 function previous(item:StageAssignment){
@@ -137,6 +137,7 @@ async function apply(){
             <article v-for="(item,index) in draft" :key="item.id" :data-testid="lockedIds.has(item.id)?'revision-locked-stage':'revision-future-stage'" class="rounded-md border border-line p-3 grid gap-2 min-w-0">
               <template v-if="lockedIds.has(item.id)"><b>{{agentLabel(item.agent_id)}} · {{item.stage}}</b><p class="help">Accepted stage is immutable.</p><p class="break-words">{{item.task}}</p></template>
               <template v-else>
+                <label class="field">Completion gate<select :value="item.completion_policy??'manual'" @change="item.completion_policy=($event.target as HTMLSelectElement).value as StageAssignment['completion_policy']" data-testid="revision-completion-policy"><option value="runtime_completed">Runtime completion</option><option value="manual">Independent operator review</option></select></label>
                 <label class="field">Agent<select v-model="item.agent_id" data-testid="revision-agent"><option v-for="agent in state.plan.agents" :key="agent.id" :value="agent.id">{{agentLabel(agent.id)}}</option></select></label>
                 <label class="field">Stage<input v-model="item.stage" maxlength="100" data-testid="revision-stage"/></label>
                 <label class="field">Task<textarea v-model="item.task" maxlength="8000" rows="3" data-testid="revision-task"/></label>
@@ -156,7 +157,7 @@ async function apply(){
             <p class="whitespace-pre-wrap break-words">{{preview.reason}}</p>
             <p class="help">{{preview.assignments.length}} total stages · {{lockedIds.size}} immutable</p>
             <article v-for="item in preview.assignments.filter(item=>!lockedIds.has(item.id))" :key="item.id" class="border border-line rounded p-2 min-w-0">
-              <b>{{agentLabel(item.agent_id)}} · {{item.stage}}</b><p class="whitespace-pre-wrap break-words">{{item.task}}</p><ul class="list-disc pl-5"><li v-for="(criterion,i) in item.acceptance" :key="i">{{criterion}}</li></ul><p class="help">{{item.depends_on.length}} accepted predecessors required</p>
+              <b>{{agentLabel(item.agent_id)}} · {{item.stage}}</b><p class="whitespace-pre-wrap break-words">{{item.task}}</p><ul class="list-disc pl-5"><li v-for="(criterion,i) in item.acceptance" :key="i">{{criterion}}</li></ul><p class="help">{{item.depends_on.length}} predecessor gates required · {{item.completion_policy==='runtime_completed'?'Runtime completion':'Independent operator review'}}</p>
             </article>
             <p class="help">{{state.plan.assignments.filter(item=>!preview?.assignments.some(next=>next.id===item.id)).length}} stages removed. Dispatch stays held after authorization.</p>
             <div class="flex gap-2 flex-wrap"><button class="btn" data-testid="revision-back" :disabled="submitting" @click="preview=null">Edit</button><button class="btn btn-primary" data-testid="revision-apply" :disabled="!current||!operator.canMutate||loading||submitting" @click="apply">Authorize revision</button></div>

@@ -43,7 +43,7 @@ function addAgent(roleId:string){
 function addAssignment(agentId:string){
   if(assignments.value.length>=maxAssignments.value||!agents.value.some(item=>item.id===agentId))return
   const id=crypto.randomUUID()
-  assignments.value.push({id,agent_id:agentId,stage:'',task:'',acceptance:[],depends_on:[]})
+  assignments.value.push({id,agent_id:agentId,stage:'',task:'',acceptance:[],depends_on:[],completion_policy:'runtime_completed'})
   criteria.value[id]=''
 }
 function removeAssignment(id:string){
@@ -159,7 +159,7 @@ async function loadProfile(){
       const copy=instantiateTeam(result.content)
       roles.value=copy.roles
       agents.value=copy.agents
-      assignments.value=copy.assignments
+      assignments.value=copy.assignments.map(item=>({...item,completion_policy:item.completion_policy??'runtime_completed'}))
       criteria.value=Object.fromEntries(copy.assignments.map(item=>[item.id,item.acceptance.join('\n')]))
       roleOrigins.value={}
       teamOrigin.value=result
@@ -202,7 +202,7 @@ function importProposal(content:TeamContent){
   const copy=instantiateTeam(content)
   roles.value=copy.roles
   agents.value=copy.agents
-  assignments.value=copy.assignments
+  assignments.value=copy.assignments.map(item=>({...item,completion_policy:item.completion_policy??'runtime_completed'}))
   criteria.value=Object.fromEntries(copy.assignments.map(item=>[item.id,item.acceptance.join('\n')]))
   roleOrigins.value={}
   teamOrigin.value=undefined
@@ -237,7 +237,7 @@ async function submit(){
   const plan=preview.value
   try{
     const result=await operator.mutate<TeamWorkflow>('plans',plan,'Execution plan authorized.','Plan '+plan.id)
-    if(result)emit('queued',result.id)
+    if(result){failurePolicy.value='';emit('queued',result.id)}
   }finally{submitting.value=false}
 }
 </script>
@@ -282,6 +282,7 @@ async function submit(){
         <article v-for="(item,index) in assignments" :key="item.id" data-testid="plan-assignment" class="rounded-lg border border-line p-3 grid gap-3">
           <div class="flex items-center justify-between gap-2"><b>{{agentLabel(item.agent_id)}} · {{index+1}}</b><button v-if="lifecycle" type="button" class="btn btn-danger" data-testid="plan-remove-stage" :disabled="assignments.filter(a=>a.agent_id===item.agent_id).length===1" @click="removeAssignment(item.id)">Remove stage</button><button v-else type="button" class="btn btn-danger" data-testid="plan-remove-agent" @click="removeAgent(item.agent_id)">Remove agent</button></div>
           <label class="field">Stage<input data-testid="plan-stage" v-model="item.stage" maxlength="100"/></label>
+          <label class="field">Completion gate<select data-testid="plan-completion-policy" v-model="item.completion_policy"><option value="runtime_completed">Continue on successful runtime completion</option><option value="manual">Pause for independent operator review</option></select></label>
           <label class="field">Stage task<textarea data-testid="plan-task" v-model="item.task" rows="3" maxlength="8000"/></label>
           <label class="field">Acceptance criteria (one per line)<textarea data-testid="plan-acceptance" v-model="criteria[item.id]" rows="3" maxlength="12000"/></label>
           <div v-if="index"><p class="section-title mb-2">Wait for accepted predecessors</p><label v-for="prior in assignments.slice(0,index)" :key="prior.id" class="flex gap-2 items-center text-sm"><input v-if="prior.id===previousStage(item)" data-testid="plan-required-dependency" type="checkbox" checked disabled/><input v-else data-testid="plan-dependency" type="checkbox" v-model="item.depends_on" :value="prior.id"/>{{agentLabel(prior.agent_id)}} · {{prior.stage}}</label></div>
@@ -300,9 +301,9 @@ async function submit(){
           <p class="help whitespace-pre-wrap break-words">{{previewRole(item.agent_id)?.base_prompt}}</p>
           <p class="whitespace-pre-wrap break-words">{{item.task}}</p>
           <ul class="list-disc pl-5"><li v-for="(criterion,i) in item.acceptance" :key="i">{{criterion}}</li></ul>
-          <p class="help">{{item.depends_on.length}} accepted predecessor(s) required</p>
+          <p class="help">{{item.depends_on.length}} predecessor gate(s) required · {{item.completion_policy==='runtime_completed'?'Runtime completion (not independent verification)':'Independent operator review'}}</p>
         </article>
-        <p class="help">Workspace: {{preview.workspace_id}} · {{preview.selection?.model||'Runtime default'}}. Every assignment requires manual acceptance.</p>
+        <p class="help">Workspace: {{preview.workspace_id}} · {{preview.selection?.model||'Runtime default'}}. Ordinary stages advance after successful runtime completion; only selected decision gates require independent review.</p>
         <p class="help">On failure: {{preview.failure_policy==='stop_pending'?'Stop pending stages; let active work finish':'Continue independent branches; skip blocked stages'}}. Successful results remain available for partial synthesis.</p>
         <div class="flex flex-wrap gap-2"><button type="button" class="btn" data-testid="plan-edit" :disabled="submitting" @click="preview=null">Edit plan</button><button type="button" class="btn btn-primary" data-testid="plan-authorize" :disabled="submitting||!operator.canMutate" @click="submit">Authorize and queue</button></div>
       </template>

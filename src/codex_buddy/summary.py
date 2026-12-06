@@ -10,6 +10,7 @@ from .store import encode
 TERMINAL_FAILURE = {"failed", "cancelled"}
 SUMMARY_PROMPT = (
     "Synthesize predecessor results and accepted review evidence into an executive report. "
+    "Distinguish runtime-only results from independently reviewed evidence. "
     "Cite source job IDs for material claims, preserve role findings and audit objections, "
     "identify contradictions, gaps, limitations, and recommended next actions. "
     "Do not invent results, read unrelated data, execute changes, or claim independent "
@@ -83,7 +84,7 @@ class WorkflowReports:
             state = row["state"]
             counts[state] = counts.get(state, 0) + 1
         accepted = bool(sources) and all(
-            row["state"] == "accepted" and row["completion_policy"] == "manual" and row["evidence"]
+            row["state"] == "accepted" and row["evidence"]
             for row in sources
         )
         policy = self.jobs.failure_policy(workflow)
@@ -97,7 +98,11 @@ class WorkflowReports:
             state = preparation["state"]
             accepted = partial = False
         elif accepted:
-            state = "accepted"
+            state = (
+                "accepted"
+                if all(row["completion_policy"] == "manual" for row in sources)
+                else "completed"
+            )
         elif partial:
             state = "partial"
         elif TERMINAL_FAILURE & counts.keys():

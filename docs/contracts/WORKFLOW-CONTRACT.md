@@ -23,10 +23,12 @@ Text is bounded to 16,000 characters shared across predecessors; any clipped
 output is marked truncated. Use Workspace or existing MCP references for
 larger artifacts. No separate result or memory store is introduced.
 
-A standalone App Server operator job may explicitly choose
+A standalone App Server operator job or an explicitly authorized plan stage may choose
 `completion_policy=runtime_completed`. A successful matching runtime turn
 then satisfies that job's completion gate without artifact or business
-validation. Team and Hook jobs cannot use this policy.
+validation. Legacy static team and Hook jobs cannot use this policy. The
+ledger retains the completion policy and exposes runtime-only evidence; an
+accepted dispatch gate does not imply independent artifact verification.
 
 GET/POST `/api/v1/jobs` lists or queues authorized jobs; POST
 `/api/v1/jobs/{job_id}/review` records an operator review. These routes
@@ -111,8 +113,8 @@ Legacy plans without a policy retain their original manual failure handling.
 The report is a projection, not a new state machine.
 
 POST /api/v1/workflows/{workflow_id}/summary accepts only a server-authorized
-session. All original source jobs must be manually accepted with evidence,
-or a policy-authorized workflow must be settled with at least one accepted
+session. All original source jobs must have satisfied their authorized
+completion gates, or a policy-authorized workflow must be settled with at least one accepted
 source and failed/cancelled sources. Partial synthesis depends only on accepted
 sources and identifies all missing source IDs and states.
 The summary is a distinct kind of ordinary Jobs Ledger job in the same
@@ -171,8 +173,12 @@ provisioning. The runtime policy and workspace authority are unchanged.
 The normalized plan and selection are persisted with the existing dynamic
 workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with
 operator authentication. Reusing an ID requires identical normalized plan,
-workspace and runtime selection. Each assignment compiles to a manual-review
-job on its owning agent's independent thread (one per assignment in v1).
+workspace and runtime selection. Each assignment compiles to a job on its
+owning agent's independent thread (one per assignment in v1). New UI plans
+use `runtime_completed` for ordinary stages; select `manual` at necessary
+operator decision gates. Omitted stage policy retains legacy manual review.
+The authorization preview shows the policy for every stage; failure strategy
+must be selected explicitly in the editor.
 Version 2 reserves capacity by unique agents rather than assignments, and
 restores the exact thread and per-agent runtime binding after restart. A
 failed or unaccepted stage blocks subsequent stages of that agent. Different

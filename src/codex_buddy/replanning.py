@@ -59,11 +59,13 @@ class Replanning:
         return sha256(encode(list(stages.values())).encode()).hexdigest()
 
     def _safe(self, stages):
-        return any(item["state"] == "accepted" for item in stages.values()) and all(
+        return any(
+            item["state"] == "accepted" and item["completion_policy"] == "manual"
+            for item in stages.values()
+        ) and all(
             (item["state"] == "queued" and not item["turn"] and not item["evidence"])
             or (
                 item["state"] == "accepted"
-                and item["completion_policy"] == "manual"
                 and item["turn"]
                 and item["evidence"]
             )
@@ -234,11 +236,19 @@ class Replanning:
                     continue
                 session = allocated[new[name]["agent_id"]]
                 deps = [ids[dep] for dep in step["depends_on"]]
+                policy = new[name].get("completion_policy", "manual")
                 if name in stages:
                     self.db.execute(
-                        "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=? "
-                        "WHERE id=? AND state='queued' AND turn IS NULL",
-                        (session, step["prompt"], encode(deps), encode(metadata[name]), ids[name]),
+                        "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"
+                        "completion_policy=? WHERE id=? AND state='queued' AND turn IS NULL",
+                        (
+                            session,
+                            step["prompt"],
+                            encode(deps),
+                            encode(metadata[name]),
+                            policy,
+                            ids[name],
+                        ),
                     )
                 else:
                     self.jobs.enqueue(
@@ -248,6 +258,7 @@ class Replanning:
                             "workflow": key,
                             "prompt": step["prompt"],
                             "depends_on": deps,
+                            "completion_policy": policy,
                         },
                         commit=False,
                         assignment=metadata[name],

@@ -192,6 +192,7 @@ export interface StageAssignment {
   task: string
   acceptance: string[]
   depends_on: string[]
+  completion_policy?: Job['completion_policy']
 }
 export type FailurePolicy = 'continue_independent' | 'stop_pending'
 export interface ExecutionPlan {

@@ -239,6 +239,9 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                             "task": "Report findings for " + key,
                             "acceptance": ["Give actionable evidence."],
                             "depends_on": [],
+                            "completion_policy": (
+                                "manual" if key == "architecture" else "runtime_completed"
+                            ),
                         }
                         for key in findings
                     ]
@@ -250,6 +253,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                             "task": "Combine architecture and frontend findings.",
                             "acceptance": ["Preserve evidence from both disciplines."],
                             "depends_on": ["architecture", "frontend"],
+                            "completion_policy": "runtime_completed",
                         }
                     )
                     plan = {
@@ -299,15 +303,15 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                     )
                     source = entries(settled)
                     assert source["architecture"]["job"]["state"] == "verifying"
-                    assert source["frontend"]["job"]["state"] == "verifying"
+                    assert source["frontend"]["job"]["state"] == "accepted"
                     assert source["recommendation"]["job"]["state"] == "queued"
                     assert len(turns) == 3
                     assert source["security"]["job"]["state"] == (
-                        "failed" if failed_branch else "verifying"
+                        "failed" if failed_branch else "accepted"
                     )
                     for key, marker in findings.items():
                         assert source[key]["runtime"]["text"] == marker
-                        if failed_branch and key == "security":
+                        if key != "architecture":
                             continue
                         key_id = source[key]["job"]["id"]
                         review = await client.post(
@@ -330,14 +334,11 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                     await wait_for(
                         report,
                         lambda value: (
-                            entries(value)["recommendation"]["job"]["state"] == "verifying"
+                            entries(value)["recommendation"]["job"]["state"] == "accepted"
+                            and entries(value)["recommendation"]["runtime"]
+                            and entries(value)["recommendation"]["runtime"]["state"] == "complete"
                         ),
                     )
-                    review = await client.post(
-                        f"/api/v1/jobs/{next_job['id']}/review",
-                        json={"decision": "accepted", "evidence": "Reviewed recommendations."},
-                    )
-                    assert review.status_code == 200
                     final = await report()
                     summary = await client.post(
                         report_path.removesuffix("report") + "summary",
@@ -348,6 +349,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         assert final["source_state"] == "partial"
                     else:
                         assert final["source_counts"] == {"accepted": 4}
+                        assert final["source_state"] == "completed"
                     assert summary.status_code == 200
                     summary_id = summary.json()["id"]
                     running_summary = await wait_for(
@@ -363,6 +365,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         for key, marker in findings.items()
                         if not failed_branch or key != "security"
                     )
+                    assert "Combined recommendations" in summary_prompt
                     if failed_branch:
                         assert findings["security"] not in summary_prompt
                         assert source["security"]["job"]["id"] in summary_prompt

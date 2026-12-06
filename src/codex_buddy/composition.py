@@ -69,6 +69,7 @@ def compile_plan(data, *, max_agents=8, providers=()):
         data["assignments"],
         {"id", "agent_id", "stage", "task", "acceptance", "depends_on"},
         max_agents if version == 1 else 32,
+        optional=("completion_policy",),
     )
     for role in roles.values():
         role["name"] = bounded_text(role["name"], 100)
@@ -83,6 +84,8 @@ def compile_plan(data, *, max_agents=8, providers=()):
     previous = {}
     steps = []
     for assignment in assignments.values():
+        if assignment.get("completion_policy", "manual") not in ("manual", "runtime_completed"):
+            raise ValueError("Invalid stage completion policy")
         agent_id = identity(assignment["agent_id"])
         if agent_id not in agents or (version == 1 and agent_id in previous):
             raise ValueError("Invalid agent assignment")
@@ -153,6 +156,8 @@ def assignment_metadata(plan):
             "role_name": role["name"],
             "stage": assignment["stage"],
         }
+        if "completion_policy" in assignment:
+            result[assignment["id"]]["completion_policy"] = assignment["completion_policy"]
     return result
 
 

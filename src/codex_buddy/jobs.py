@@ -139,11 +139,13 @@ class Jobs:
             raise ValueError("Invalid planner job")
         if policy not in ("manual", "runtime_completed") or (
             policy == "runtime_completed"
-            and (role != "operator" or transport != "app-server" or workflow)
+            and (
+                role != "operator" or transport != "app-server" or (workflow and assignment is None)
+            )
         ):
             raise ValueError(
                 "Runtime-only completion is limited to explicitly authorized "
-                "standalone operator jobs"
+                "standalone operator jobs and authorized plan stages"
             )
         if (
             not isinstance(session, str)
@@ -280,7 +282,9 @@ class Jobs:
                 for row in sources
                 if row["state"] == "queued"
                 and row["id"] not in failed
-                and (policy == "stop_pending" or failed.intersection(json.loads(row["dependencies"])))
+                and (
+                    policy == "stop_pending" or failed.intersection(json.loads(row["dependencies"]))
+                )
             }
             if not cancelled:
                 break
@@ -303,6 +307,7 @@ class Jobs:
                 "job_id": key,
                 "role": predecessor["role"],
                 "evidence": predecessor["evidence"],
+                "completion_policy": predecessor["completion_policy"],
             }
             if predecessor["assignment"] is not None:
                 item["assignment"] = json.loads(predecessor["assignment"])

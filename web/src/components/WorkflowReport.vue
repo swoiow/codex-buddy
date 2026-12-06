@@ -58,7 +58,7 @@ const canSubmit=computed(()=>operator.canMutate&&!loading.value&&!submitting.val
   report.value.summary_targets.some(item=>item.session===target.value))
 async function summarize(){
   if(!canSubmit.value)return
-  if(!window.confirm(report.value?.source_state==='partial'?'Send successful results for partial synthesis, with failed and cancelled sources disclosed?':'Send all independently accepted review evidence to this summary thread? The synthesis will require its own review.'))return
+  if(!window.confirm(report.value?.source_state==='partial'?'Send successful results for partial synthesis, with failed and cancelled sources disclosed?':'Send successful source results to this summary thread? Runtime completion is not independent verification. The synthesis requires its own review.'))return
   submitting.value=true
   try{
     await operator.mutate<Job>('workflows/'+encodeURIComponent(props.workflow)+'/summary',
@@ -80,17 +80,17 @@ async function summarize(){
       <p v-if="loading&&!report" class="help">Loading authoritative workflow…</p>
       <template v-if="report">
         <div class="flex flex-wrap gap-2 items-center justify-between">
-          <div data-testid="report-source-progress"><b>{{report.source_counts.accepted||0}} / {{report.source_total}}</b><span class="help"> sources accepted</span></div>
+          <div data-testid="report-source-progress"><b>{{report.source_counts.accepted||0}} / {{report.source_total}}</b><span class="help"> sources completed</span></div>
           <StatusPill :state="report.source_state"/>
         </div>
         <div class="grid gap-2 sm:grid-cols-2">
           <article v-for="entry in report.sources" :key="entry.job.id" :data-testid="'report-source-'+entry.job.id" class="rounded-lg border border-line p-3 min-w-0 grid gap-2">
-            <div class="flex flex-wrap justify-between items-center gap-2"><b>{{jobRoleLabel(entry.job)}}</b><StatusPill :state="entry.job.state"/></div>
+            <div class="flex flex-wrap justify-between items-center gap-2"><b>{{jobRoleLabel(entry.job)}}</b><StatusPill :state="entry.job.state" :label="entry.job.state==='accepted'&&entry.job.completion_policy==='runtime_completed'?'Runtime completed':undefined"/></div>
             <p class="mono text-xs break-all">{{entry.job.id}}</p>
             <p class="help">Thread {{shortId(entry.job.session)}}<span v-if="entry.job.turn"> · Turn {{shortId(entry.job.turn)}}</span></p>
             <p v-if="entry.unaccepted_dependencies.length" data-testid="blocked-dependencies" class="alert">{{entry.unaccepted_dependencies.length}} unaccepted predecessor(s)</p>
             <details v-if="entry.dependencies.length"><summary class="help cursor-pointer">Dependencies</summary><p v-for="dep in entry.dependencies" :key="dep" class="mono text-xs break-all">{{dep}}</p></details>
-            <details v-if="entry.job.evidence" data-testid="source-review"><summary class="cursor-pointer font-medium">Recorded review</summary><pre class="mt-2">{{entry.job.evidence}}</pre></details>
+            <details v-if="entry.job.evidence" data-testid="source-review"><summary class="cursor-pointer font-medium">{{entry.job.completion_policy==='runtime_completed'?'Completion evidence':'Recorded review'}}</summary><pre class="mt-2">{{entry.job.evidence}}</pre></details>
             <details v-if="entry.runtime" data-testid="source-runtime"><summary class="cursor-pointer font-medium">Runtime output · {{entry.runtime.state}}</summary>
               <p v-if="entry.runtime.digest" class="mono text-xs break-all">SHA-256 {{entry.runtime.digest}}</p>
               <pre v-if="entry.runtime.text" class="mt-2">{{entry.runtime.text}}</pre>
@@ -108,7 +108,7 @@ async function summarize(){
           <p class="help">Successful source results and review evidence are sent to the selected thread. Failed or cancelled sources are identified as gaps. Synthesis requires its own review.</p>
           <p v-if="report.preparation?.held" class="alert">Workflow dispatch is held; resume the authorized graph before creating a summary.</p>
           <p v-else-if="report.source_state==='partial'" class="alert">Partial delivery: failed and cancelled sources will be disclosed, not treated as successful.</p>
-          <p v-else-if="report.source_state!=='accepted'" class="alert">Source jobs must settle under the authorized failure policy.</p>
+          <p v-else-if="!['accepted','completed'].includes(report.source_state)" class="alert">Source jobs must settle under the authorized failure policy.</p>
           <p v-else-if="!report.summary_targets.length" class="alert">No independent eligible summary thread. For a dynamic workflow, create a reusable thread in the same workspace.</p>
           <label class="field">Summary thread<select v-model="target" data-testid="summary-target" :disabled="!operator.canMutate||loading||!report.can_summarize"><option value="">Select eligible thread</option><option v-for="item in report.summary_targets" :key="item.session" :value="item.session">{{item.label}}</option></select></label>
           <button class="btn btn-primary" data-testid="queue-summary" :disabled="!canSubmit" @click="summarize()">Queue summary</button>

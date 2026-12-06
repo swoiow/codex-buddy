@@ -140,6 +140,8 @@ def test_single_custom_agent_needs_no_registry():
         lambda p: p["assignments"][0].update(depends_on=["review"]),
         lambda p: p["assignments"][1].update(agent_id="coach-a"),
         lambda p: p["assignments"][0].update(acceptance=[]),
+        lambda p: p["assignments"][0].update(completion_policy="skip_verification"),
+        lambda p: p.update(failure_policy="assume_success"),
         lambda p: p["assignments"][0].update(task="x" * 8001),
         lambda p: p["agents"][0].update(sandbox="danger-full-access"),
         lambda p: p["assignments"][0].update(depends_on=["missing"]),

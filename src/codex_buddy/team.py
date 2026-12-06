@@ -118,6 +118,10 @@ def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True, ass
             }
             if "due" in step:
                 item["due"] = step["due"]
+            if assignments is not None:
+                item["completion_policy"] = assignments[step["id"]].get(
+                    "completion_policy", "manual"
+                )
             result.append(
                 jobs.enqueue(
                     item,
