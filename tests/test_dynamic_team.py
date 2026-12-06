@@ -11,6 +11,7 @@ from codex_buddy.store import Store
 
 def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
     root = str(tmp_path.resolve())
+
     async def scenario():
         store = Store(":memory:")
         try:
@@ -63,6 +64,7 @@ def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
 
 def test_ambiguous_creation_is_not_replayed(tmp_path):
     root = str(tmp_path.resolve())
+
     async def scenario():
         store = Store(":memory:")
         try:

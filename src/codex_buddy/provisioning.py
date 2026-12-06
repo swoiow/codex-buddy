@@ -24,7 +24,7 @@ class ThreadProvisioning:
         self.db = store.db
         self.jobs = jobs
         self.reserved_threads = frozenset(reserved_threads)
-        self.workspace_ids = {item['path']: key for key, item in (catalog or {}).items()}
+        self.workspace_ids = {item["path"]: key for key, item in (catalog or {}).items()}
         with self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS dynamic_workflows (
@@ -49,7 +49,8 @@ class ThreadProvisioning:
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
-            "SELECT id,state,created,updated,workspace FROM dynamic_workflows WHERE id=?", (workflow,)
+            "SELECT id,state,created,updated,workspace FROM dynamic_workflows WHERE id=?",
+            (workflow,),
         ).fetchone()
         if row is None:
             return None

@@ -21,7 +21,9 @@ def workspace_catalog(cfg):
     """Validate configured IDs, labels and roots, including the legacy workspace."""
     entries = list(cfg.workspaces)
     if cfg.dynamic_workspace:
-        entries.insert(0, ("default", {"path": cfg.dynamic_workspace, "label": "Default workspace"}))
+        entries.insert(
+            0, ("default", {"path": cfg.dynamic_workspace, "label": "Default workspace"})
+        )
     if len(entries) > 32:
         raise ValueError("At most 32 workspaces are supported")
     result = {}
@@ -64,6 +66,5 @@ def select_workspace(catalog, data):
 def public_workspaces(catalog):
     """Project labels and policy without leaking server filesystem paths."""
     return [
-        {"id": key, "label": item["label"], "policy": "read-only"}
-        for key, item in catalog.items()
+        {"id": key, "label": item["label"], "policy": "read-only"} for key, item in catalog.items()
     ]
