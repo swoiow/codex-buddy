@@ -1,15 +1,22 @@
 name: Authorized Bee integration
 
-# No public PR code runs on a private runner or with private credentials.
+# No fork PR event, no private runner, no automatic ordinary code-push test.
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/adaptive-composition]
+    paths: ['.github/workflows/bee-integration.yml']
 
 permissions:
   contents: read
 
+concurrency:
+  group: bee-integration-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   integration:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/adaptive-composition'
     runs-on: ubuntu-latest
     environment: bee-integration
     timeout-minutes: 15
@@ -20,14 +27,35 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
-      - name: Install authorized Bee wheel from configured package index
+      - name: Install authorized Bee wheel and Buddy dependencies
         env:
+          GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI || vars.GH_BEE_ASGI_URI }}
           PIP_INDEX_URL: ${{ secrets.BEE_PIP_INDEX_URL }}
+        shell: bash
         run: |
-          test -n "$PIP_INDEX_URL" || { echo 'Configure BEE_PIP_INDEX_URL in the protected environment'; exit 1; }
-          python -m pip install -e '.[test]'
-          python -m pip check
+          set -euo pipefail
+          export PIP_DISABLE_PIP_VERSION_CHECK=1
+          export PIP_NO_CACHE_DIR=1
+          # Never publish pip diagnostics containing signed URLs or credentials.
+          if [[ -n "$GH_BEE_ASGI_URI" ]]; then
+            echo 'Installing Bee-ASGI from configured wheel URI.'
+            if ! python -m pip install "bee-asgi[rt-dev] @ $GH_BEE_ASGI_URI" >/dev/null 2>&1; then
+              echo 'Bee-ASGI wheel installation failed; verify authorized URI, Python 3.14 wheel compatibility and dependencies.'
+              exit 1
+            fi
+          elif [[ -z "$PIP_INDEX_URL" ]]; then
+            echo 'Configure GH_BEE_ASGI_URI or BEE_PIP_INDEX_URL in the protected environment.'
+            exit 1
+          fi
+          if ! python -m pip install -e '.[test]' >/dev/null 2>&1; then
+            echo 'Buddy dependency resolution failed; verify Bee-ASGI version and dependency availability.'
+            exit 1
+          fi
+          if ! python -m pip check >/dev/null 2>&1; then
+            echo 'Installed package dependency check failed.'
+            exit 1
+          fi
       - name: Require actual framework and run full strict suite
         run: |
-          python -c 'import beeapi, httpx; print("Real framework imports OK")'
-          python -m pytest -q -W error tests
+          python -c 'from importlib.metadata import version; import beeapi, httpx; print("Bee-ASGI", version("bee-asgi"), "imports OK")'
+          python -m pytest -q -W error --tb=no tests

@@ -64,6 +64,28 @@ def test_operator_capability_projection():
                 assert (await client.get("/api/v1/planning", headers=headers)).status_code == 403
                 assert (await client.get("/api/v1/profiles")).status_code == 401
                 assert (await client.post("/api/v1/profiles", json={})).status_code == 401
+                profile = {
+                    "id": str(uuid4()),
+                    "kind": "role",
+                    "name": "Test role",
+                    "expected_revision": 0,
+                    "content": {"name": "Reviewer", "base_prompt": "Review evidence."},
+                }
+                saved = await client.post("/api/v1/profiles", json=profile, headers=headers)
+                assert saved.status_code == 200
+                assert saved.json()["revision"] == 1
+                profile_path = f"/api/v1/profiles/{profile['id']}"
+                loaded = await client.get(profile_path, headers=headers)
+                assert loaded.status_code == 200
+                assert loaded.json()["content"] == profile["content"]
+                revision_path = f"/api/v1/plans/{uuid4()}/revision"
+                assert (await client.get(revision_path)).status_code == 401
+                assert (await client.get(revision_path, headers=headers)).status_code == 409
+                control = {"action": "hold", "expected_revision": 1}
+                response = await client.post(
+                    revision_path + "/control", json=control, headers=headers
+                )
+                assert response.status_code == 409
                 assert (await client.get("/api/v1/sessions")).status_code == 401
                 assert (await client.get("/api/v1/sessions", headers=headers)).json() == {
                     "sessions": []
