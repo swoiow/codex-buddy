@@ -83,7 +83,7 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
                 provision.enqueue(manifest, path)
             calls = []
 
-            async def create(path):
+            async def create(path, selection):
                 calls.append(path)
                 return f"thread-{len(calls)}"
 

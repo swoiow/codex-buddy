@@ -29,7 +29,7 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         store, jobs, provision = setup(database, root)
         calls = []
 
-        async def create(path):
+        async def create(path, selection):
             calls.append(path)
             return "owned-thread"
 
@@ -101,14 +101,14 @@ def test_session_uncertain_and_runtime_binding(tmp_path):
         try:
             provision.enqueue_session(data)
 
-            async def create(_):
+            async def create(_, selection):
                 return "owned-thread"
 
             await provision.advance({root}, create)
             second = request()
             provision.enqueue_session(second)
 
-            async def duplicate(_):
+            async def duplicate(_, selection):
                 return "owned-thread"
 
             await provision.advance({root}, duplicate)

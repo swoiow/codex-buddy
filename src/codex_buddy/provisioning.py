@@ -140,7 +140,7 @@ class ThreadProvisioning:
 
     async def allocate(self, workspace, create, selection):
         """Validate identity once for either allocation purpose."""
-        thread_id = await create(workspace, selection) if selection else await create(workspace)
+        thread_id = await create(workspace, selection)
         if (
             not isinstance(thread_id, str)
             or not 0 < len(thread_id) <= 256

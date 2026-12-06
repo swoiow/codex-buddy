@@ -90,8 +90,8 @@ export const useOperatorStore = defineStore('operator', () => {
       sessions.value = managed.sessions
       dynamicEnabled.value = catalog.features.dynamic_teams && teams.enabled
       lastSync.value = Date.now()
+      if (status.value !== 'ready') error.value = ''
       status.value = 'ready'
-      error.value = ''
       return true
     } catch (cause) {
       if (!valid()) return false
