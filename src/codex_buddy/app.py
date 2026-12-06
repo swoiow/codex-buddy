@@ -18,6 +18,7 @@ from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
 from .models import ModelCatalog
 from .network import origin_allowed
+from .planning import Planning
 from .profiles import ProfileConflict, Profiles
 from .provisioning import ThreadProvisioning, provision_teams
 from .rpc import discover_models, supervise
@@ -51,12 +52,13 @@ def create_app(config=None):
     evidence = None
     provisioning = None
     profiles = None
+    planning = None
     connections = ThreadConnections()
 
     @app.resource("events")
     @asynccontextmanager
     async def events_resource(resources):
-        nonlocal store, jobs, approvals, evidence, provisioning, profiles
+        nonlocal store, jobs, approvals, evidence, provisioning, profiles, planning
         store = Store(cfg.database)
         try:
             jobs = Jobs(store)
@@ -66,6 +68,7 @@ def create_app(config=None):
             provisioning = ThreadProvisioning(
                 store, jobs, cfg.managed_threads, catalog, cfg.app_server_url, cfg.model_providers
             )
+            planning = Planning(jobs, evidence, provisioning.sessions, profiles)
             yield store
         finally:
             store.close()
@@ -335,6 +338,35 @@ def create_app(config=None):
             raise HTTPError(409, "Profile revision conflict; reload before editing") from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid profile or capacity exceeded") from None
+
+    def planner_access(request):
+        operator(request)
+        if not catalog or not cfg.capture_text:
+            raise HTTPError(403, "Planning requires an authorized workspace and text capture")
+
+    @app.get("/api/v1/planning")
+    async def list_planning(request):
+        planner_access(request)
+        return {"requests": planning.list()}
+
+    @app.post("/api/v1/planning")
+    async def start_planning(request):
+        planner_access(request)
+        try:
+            return planning.enqueue(await request.json(), connections.list())
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid planning request or session unavailable") from None
+
+    @app.get("/api/v1/planning/{planning_id}")
+    async def read_planning(request):
+        planner_access(request)
+        try:
+            result = planning.read(request.params["planning_id"])
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPError(400, "Invalid planning identity") from None
+        if result is None:
+            raise HTTPError(404, "Unknown planning request")
+        return result
 
     @app.post("/api/v1/plans")
     async def submit_plan(request):

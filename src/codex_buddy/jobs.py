@@ -110,7 +110,7 @@ class Jobs:
         ):
             raise ValueError("Plan assignments require a workflow task")
         metadata = encode(assignment) if assignment is not None else None
-        if kind not in ("task", "summary") or (
+        if kind not in ("task", "summary", "planner") or (
             kind == "summary"
             and (
                 not workflow
@@ -121,6 +121,11 @@ class Jobs:
             )
         ):
             raise ValueError("Invalid summary job")
+        if kind == "planner" and (
+            workflow or deps or role != "operator" or transport != "app-server"
+            or policy != "runtime_completed"
+        ):
+            raise ValueError("Invalid planner job")
         if policy not in ("manual", "runtime_completed") or (
             policy == "runtime_completed"
             and (role != "operator" or transport != "app-server" or workflow)
@@ -187,6 +192,7 @@ class Jobs:
             previous = self.get(d)
             if (
                 not previous
+                or previous["kind"] == "planner"
                 or (previous["session"] != session and not workflow)
                 or (workflow and previous["workflow"] != workflow)
             ):

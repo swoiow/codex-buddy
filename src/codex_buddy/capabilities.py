@@ -15,6 +15,7 @@ def capabilities(cfg, catalog, providers):
             "manual_composition": bool(catalog),
             "agent_lifecycle": bool(catalog),
             "profile_assets": cfg.enable_write,
+            "ai_planning": bool(catalog and cfg.capture_text),
             "manual_approvals": cfg.enable_approvals,
             "runtime_text": cfg.capture_text,
             "facts": bool(providers),
