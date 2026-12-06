@@ -18,6 +18,7 @@ from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
 from .models import ModelCatalog
 from .network import origin_allowed
+from .profiles import ProfileConflict, Profiles
 from .provisioning import ThreadProvisioning, provision_teams
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
@@ -49,15 +50,17 @@ def create_app(config=None):
     approvals = None
     evidence = None
     provisioning = None
+    profiles = None
     connections = ThreadConnections()
 
     @app.resource("events")
     @asynccontextmanager
     async def events_resource(resources):
-        nonlocal store, jobs, approvals, evidence, provisioning
+        nonlocal store, jobs, approvals, evidence, provisioning, profiles
         store = Store(cfg.database)
         try:
             jobs = Jobs(store)
+            profiles = Profiles(store)
             approvals = ApprovalBroker(store, cfg.approval_timeout)
             evidence = TurnEvidence(store)
             provisioning = ThreadProvisioning(
@@ -294,6 +297,44 @@ def create_app(config=None):
             return provisioning.enqueue(data, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
+
+    @app.get("/api/v1/profiles")
+    async def list_profiles(request):
+        operator(request)
+        return {"profiles": profiles.list()}
+
+    @app.get("/api/v1/profiles/{profile_id}")
+    async def read_profile(request):
+        operator(request)
+        try:
+            result = profiles.get(request.params["profile_id"])
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPError(400, "Invalid profile identity") from None
+        if result is None:
+            raise HTTPError(404, "Unknown profile")
+        return result
+
+    @app.get("/api/v1/profiles/{profile_id}/revisions/{revision}")
+    async def read_profile_revision(request):
+        operator(request)
+        try:
+            revision = int(request.params["revision"])
+            result = profiles.get(request.params["profile_id"], revision)
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPError(400, "Invalid profile revision") from None
+        if result is None:
+            raise HTTPError(404, "Unknown profile revision")
+        return result
+
+    @app.post("/api/v1/profiles")
+    async def save_profile(request):
+        operator(request)
+        try:
+            return profiles.save(await request.json())
+        except ProfileConflict:
+            raise HTTPError(409, "Profile revision conflict; reload before editing") from None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid profile or capacity exceeded") from None
 
     @app.post("/api/v1/plans")
     async def submit_plan(request):
