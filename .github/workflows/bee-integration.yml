@@ -67,6 +67,14 @@ jobs:
           found = [label for pattern, label in patterns if pattern in lower]
           for label in found:
               print(label)
+          # Permit only package identifiers and PEP 440-style version specifiers.
+          candidates = re.findall(
+              r"(?:could not find a version that satisfies the requirement|no matching distribution found for)\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,79})(?:\[[A-Za-z0-9_,.-]+\])?([<>=!~0-9A-Za-z.,*+-]{0,120})(?=\s|$|\()",
+              message, flags=re.IGNORECASE,
+          )
+          for name, spec in sorted(set(candidates)):
+              if not spec or re.fullmatch(r"[<>=!~][<>=!~0-9A-Za-z.,*+-]{0,119}", spec):
+                  print("Unavailable dependency:", name + spec)
           if not codes and not found:
               print("Unclassified installer error; raw output withheld.")
           PY
@@ -84,6 +92,17 @@ jobs:
               exit 1
             fi
             echo 'Wheel download completed; resolving exact wheel and Buddy together.'
+            python - "${wheels[0]}" <<'PY'
+          import email, re, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as wheel:
+              names = [name for name in wheel.namelist() if name.endswith(".dist-info/METADATA")]
+              if len(names) != 1:
+                  sys.exit("Expected exactly one wheel metadata record.")
+              metadata = email.message_from_bytes(wheel.read(names[0]))
+              version = metadata.get("Version", "")
+              if re.fullmatch(r"[0-9][A-Za-z0-9.+!-]{0,79}", version):
+                  print("Downloaded Bee-ASGI version:", version)
+          PY
             if ! python -m pip install "${wheels[0]}[rt-dev]" -e '.[test]' >"$temp/pip.log" 2>&1; then
               diagnose
               exit 1
