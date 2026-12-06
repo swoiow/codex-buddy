@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "codex-buddy"
-version = "0.6.0.dev3"
+version = "0.6.0.dev4"
 requires-python = ">=3.14"
 dependencies = ["bee-asgi[rt-dev]>=0.5,<0.6", "cells-json>=0.3.2,<0.4", "websockets>=14", "croniter>=6,<7"]
 

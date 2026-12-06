@@ -21,6 +21,7 @@ from .provisioning import ThreadProvisioning, provision_teams
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
+from .summary import WorkflowReports
 from .team import submit_team, validate_workflow
 from .turns import ThreadConnections, control_turn
 from .workspaces import select_workspace, workspace_catalog
@@ -240,7 +241,7 @@ def create_app(config=None):
                 raise ValueError()
             if {"selection", "model", "provider", "modelProvider"} & data.keys():
                 raise ValueError("Selection belongs to new thread provisioning")
-            if "workflow" in data:
+            if "workflow" in data or "kind" in data:
                 raise ValueError("Use the team endpoint")
             return jobs.enqueue(data)
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -306,6 +307,30 @@ def create_app(config=None):
             return {"jobs": submit_team(jobs, cfg.role_threads, data)}
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid team workflow") from None
+
+    @app.get("/api/v1/workflows/{workflow_id}/report")
+    async def workflow_report(request):
+        operator(request)
+        reports = WorkflowReports(jobs, evidence, provisioning, cfg)
+        try:
+            result = reports.read(request.params["workflow_id"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid workflow") from None
+        if result is None:
+            raise HTTPError(404, "Unknown workflow")
+        return result
+
+    @app.post("/api/v1/workflows/{workflow_id}/summary")
+    async def queue_summary(request):
+        operator(request)
+        data = await request.json()
+        reports = WorkflowReports(jobs, evidence, provisioning, cfg)
+        try:
+            if not isinstance(data, dict) or set(data) != {"session"}:
+                raise ValueError()
+            return reports.enqueue(request.params["workflow_id"], data["session"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Summary blocked by source acceptance or target authority") from None
 
     @app.post("/api/v1/jobs/{job_id}/review")
     async def review(request):

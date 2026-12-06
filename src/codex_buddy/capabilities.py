@@ -20,6 +20,8 @@ def capabilities(cfg, catalog, providers):
             "reusable_threads": bool(catalog),
             "schedule_editing": False,
             "automatic_summary": False,
+            "workflow_reports": cfg.enable_write,
+            "summary_jobs": bool(cfg.enable_write and cfg.app_server_url),
         },
         "workspaces": public_workspaces(catalog),
         "model_providers": list(cfg.model_providers),

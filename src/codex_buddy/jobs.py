@@ -64,6 +64,9 @@ class Jobs:
                 "ALTER TABLE jobs ADD COLUMN completion_policy TEXT NOT NULL DEFAULT 'manual'"
             )
             self.db.commit()
+        if "kind" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
+            self.db.commit()
         self.recover()
 
     def recover(self, transport=None, session=None):
@@ -87,7 +90,7 @@ class Jobs:
             dict(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 200")
         ]
 
-    def enqueue(self, data, *, commit=True):
+    def enqueue(self, data, *, commit=True, kind="task"):
         """Validate and insert an idempotent, dependency-bound job."""
         key = str(UUID(data["id"]))
         session, transport = data["session"], data.get("transport", "app-server")
@@ -96,6 +99,17 @@ class Jobs:
         after_turn = data.get("after_turn")
         workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
         policy = data.get("completion_policy", "manual")
+        if kind not in ("task", "summary") or (
+            kind == "summary"
+            and (
+                not workflow
+                or role != "operator"
+                or transport != "app-server"
+                or policy != "manual"
+                or not deps
+            )
+        ):
+            raise ValueError("Invalid summary job")
         if policy not in ("manual", "runtime_completed") or (
             policy == "runtime_completed"
             and (role != "operator" or transport != "app-server" or workflow)
@@ -140,7 +154,8 @@ class Jobs:
                 old["after_turn"],
                 old["workflow"],
                 old["completion_policy"],
-            ) != (session, transport, role, prompt, encode(deps), after_turn, workflow, policy) or (
+                old["kind"],
+            ) != (session, transport, role, prompt, encode(deps), after_turn, workflow, policy, kind) or (
                 "due" in data and old["due"] != due
             ):
                 raise ValueError("idempotency conflict")
@@ -158,8 +173,8 @@ class Jobs:
         with self.db if commit else nullcontext():
             self.db.execute(
                 "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,"
-                "after_turn,state,turn,evidence,created,workflow,completion_policy) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "after_turn,state,turn,evidence,created,workflow,completion_policy,kind) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     key,
                     session,
@@ -175,9 +190,19 @@ class Jobs:
                     utcnow(),
                     workflow,
                     policy,
+                    kind,
                 ),
             )
         return self.get(key)
+
+    def workflow_jobs(self, workflow):
+        """Read one complete bounded workflow, independently of the recent queue."""
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT * FROM jobs WHERE workflow=? ORDER BY created,id LIMIT 34", (workflow,)
+            )
+        ]
 
     def handoff(self, job):
         """Return accepted predecessor evidence for a dependent job."""
