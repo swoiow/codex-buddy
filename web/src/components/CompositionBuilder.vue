@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import type { ExecutionPlan, ModelSelection, RoleSpec, StageAssignment, AgentSpec, TeamWorkflow } from '../types/operator'
 import ModelPicker from './ModelPicker.vue'
+import { instantiateTeam } from '../domain/profiles'
+import { describeError } from '../api/client'
+import type { Profile, ProfileMeta, ProfileSave, TeamContent } from '../types/operator'
 
 const emit = defineEmits<{queued:[id:string]}>()
 const operator = useOperatorStore()
@@ -14,6 +17,7 @@ const assignments = ref<StageAssignment[]>([])
 const criteria = ref<Record<string,string>>({})
 const selection = ref<ModelSelection>()
 const selectionReady = ref(true)
+const runtimeKey = ref(0)
 const agentReady = ref<Record<string,boolean>>({})
 const lifecycle = computed(()=>Boolean(operator.capabilities?.features.agent_lifecycle))
 const maxAssignments = computed(()=>lifecycle.value?32:8)
@@ -21,7 +25,8 @@ const submitting = ref(false)
 const preview = ref<ExecutionPlan|null>(null)
 const workspaces = computed(()=>operator.capabilities?.workspaces??[])
 watch(workspaces, list=>{if(!list.some(item=>item.id===workspace.value))workspace.value=list[0]?.id??''},{immediate:true})
-const editable = computed(()=>operator.canMutate&&!submitting.value&&!preview.value)
+const profileBusy = ref(false)
+const editable = computed(()=>operator.canMutate&&!submitting.value&&!preview.value&&!profileBusy.value)
 function addRole(){
   if(roles.value.length>=8)return
   roles.value.push({id:crypto.randomUUID(),name:'',base_prompt:''})
@@ -64,6 +69,7 @@ function agentLabel(id:string){
 function removeRole(id:string){
   for(const agent of agents.value.filter(item=>item.role_id===id))removeAgent(agent.id)
   roles.value=roles.value.filter(item=>item.id!==id)
+  delete roleOrigins.value[id]
 }
 function roleOf(agentId:string){
   const agent=agents.value.find(item=>item.id===agentId)
@@ -71,14 +77,123 @@ function roleOf(agentId:string){
 }
 function lines(id:string){return (criteria.value[id]??'').split(/\r?\n/).map(item=>item.trim()).filter(Boolean)}
 function sizeValid(value:string, max:number){return Boolean(value.trim())&&value.trim().length<=max}
-const valid=computed(()=>editable.value&&selectionReady.value&&
-  workspaces.value.some(item=>item.id===workspace.value)&&sizeValid(objective.value,8000)&&
+const validStructure=computed(()=>
   roles.value.length>0&&agents.value.length>0&&assignments.value.length<=maxAssignments.value&&
-  agents.value.every(agent=>agentReady.value[agent.id]!==false&&assignments.value.some(item=>item.agent_id===agent.id))&&
+  agents.value.every(agent=>assignments.value.some(item=>item.agent_id===agent.id))&&
   roles.value.every(role=>sizeValid(role.name,100)&&sizeValid(role.base_prompt,8000)&&agents.value.some(agent=>agent.role_id===role.id))&&
   assignments.value.every((item,index)=>sizeValid(item.stage,100)&&sizeValid(item.task,8000)&&
     lines(item.id).length>0&&lines(item.id).length<=12&&lines(item.id).every(line=>line.length<=1000)&&
     item.depends_on.every(dep=>assignments.value.slice(0,index).some(prior=>prior.id===dep))))
+const valid=computed(()=>editable.value&&validStructure.value&&selectionReady.value&&
+  agents.value.every(agent=>agentReady.value[agent.id]!==false)&&
+  workspaces.value.some(item=>item.id===workspace.value)&&sizeValid(objective.value,8000))
+function teamContent():TeamContent{
+  return {
+    roles:roles.value.map(item=>({id:item.id,name:item.name.trim(),base_prompt:item.base_prompt.trim()})),
+    agents:agents.value.map(item=>({id:item.id,role_id:item.role_id})),
+    assignments:assignments.value.map(item=>({...item,stage:item.stage.trim(),task:item.task.trim(),acceptance:lines(item.id),depends_on:dependencies(item)}))
+  }
+}
+
+const profileKind=ref<'role'|'team'>('role')
+const library=ref<ProfileMeta[]>([])
+const profileId=ref('')
+const draftRole=ref('')
+const profileName=ref('')
+const profileError=ref('')
+const roleOrigins=ref<Record<string,ProfileMeta>>({})
+const teamOrigin=ref<ProfileMeta>()
+const origin=computed(()=>profileKind.value==='role'?roleOrigins.value[draftRole.value]:teamOrigin.value)
+const sourceRole=computed(()=>roles.value.find(item=>item.id===draftRole.value))
+const canSaveAsset=computed(()=>editable.value&&sizeValid(profileName.value,100)&&
+  (profileKind.value==='team'?validStructure.value:Boolean(sourceRole.value&&sizeValid(sourceRole.value.name,100)&&sizeValid(sourceRole.value.base_prompt,8000))))
+let profileRead:AbortController|undefined
+watch([profileKind, draftRole],()=>{
+  profileId.value=origin.value?.id??''
+  profileName.value=origin.value?.name??(profileKind.value==='role'?sourceRole.value?.name??'':'')
+})
+watch(roles,items=>{if(!items.some(item=>item.id===draftRole.value))draftRole.value=items[0]?.id??''},{deep:true})
+function stopProfileRead(){
+  profileRead?.abort()
+  profileRead=undefined
+}
+async function refreshProfiles(){
+  stopProfileRead()
+  const controller=new AbortController()
+  profileRead=controller
+  profileError.value=''
+  try{
+    const result=await operator.readProfiles<{profiles:ProfileMeta[]}>(undefined,controller.signal)
+    if(profileRead===controller)library.value=result?.profiles??[]
+  }catch(cause){
+    if(profileRead===controller){library.value=[];profileError.value=describeError(cause)}
+  }finally{if(profileRead===controller)profileRead=undefined}
+}
+watch(()=>operator.status, value=>{
+  if(value==='ready'&&operator.capabilities?.features.profile_assets)void refreshProfiles()
+  else {stopProfileRead();library.value=[]}
+},{immediate:true})
+onUnmounted(stopProfileRead)
+async function loadProfile(){
+  if(!editable.value||!profileId.value)return
+  if(profileKind.value==='role'&&roles.value.length>=8)return
+  if(profileKind.value==='team'&&roles.value.length&&!window.confirm('Replace the current role and stage draft? The task objective and workspace will be retained.'))return
+  const id=profileId.value
+  const kind=profileKind.value
+  stopProfileRead()
+  const controller=new AbortController()
+  profileRead=controller
+  profileBusy.value=true
+  profileError.value=''
+  try{
+    const result=await operator.readProfiles<Profile>(id,controller.signal)
+    if(profileRead!==controller||!result||result.id!==id||result.kind!==kind)return
+    if(result.kind==='role'){
+      const key=crypto.randomUUID()
+      roles.value.push({id:key,...result.content})
+      roleOrigins.value[key]=result
+      draftRole.value=key
+    }else{
+      const copy=instantiateTeam(result.content)
+      roles.value=copy.roles
+      agents.value=copy.agents
+      assignments.value=copy.assignments
+      criteria.value=Object.fromEntries(copy.assignments.map(item=>[item.id,item.acceptance.join('\n')]))
+      roleOrigins.value={}
+      teamOrigin.value=result
+      agentReady.value=Object.fromEntries(copy.agents.map(item=>[item.id,true]))
+      selection.value=undefined
+      selectionReady.value=true
+      runtimeKey.value++
+    }
+    profileName.value=result.name
+  }catch(cause){if(profileRead===controller)profileError.value=describeError(cause)}
+  finally{if(profileRead===controller)profileRead=undefined;profileBusy.value=false}
+}
+const newAssetId=ref('')
+async function saveProfile(update:boolean){
+  if(!canSaveAsset.value||update&&!origin.value)return
+  const old=update?origin.value:undefined
+  if(update&&!window.confirm('Append a new revision to this saved profile? Existing plans will not change.'))return
+  const id=old?.id??(newAssetId.value||crypto.randomUUID())
+  if(!old)newAssetId.value=id
+  const base={id,expected_revision:old?.revision??0,name:profileName.value.trim()}
+  const roleId=draftRole.value
+  const body:ProfileSave=profileKind.value==='role'?
+    {...base,kind:'role',content:{name:sourceRole.value!.name.trim(),base_prompt:sourceRole.value!.base_prompt.trim()}}:
+    {...base,kind:'team',content:teamContent()}
+  profileBusy.value=true
+  try{
+    const result=await operator.mutate<Profile>('profiles',body,'Profile revision saved.','Profile '+id)
+    if(!result)return
+    newAssetId.value=''
+    if(result.kind==='role')roleOrigins.value[roleId]=result
+    else teamOrigin.value=result
+    profileId.value=result.id
+    profileName.value=result.name
+    await refreshProfiles()
+  }finally{profileBusy.value=false}
+}
 function review(){
   if(!valid.value)return
   preview.value={
@@ -112,8 +227,20 @@ async function submit(){
       <div><h3 class="title">Task-driven composition</h3><p class="help">Define only the roles and independent agents needed for this task. Every stage has a separate assignment and acceptance criteria.</p></div>
       <fieldset :disabled="!editable" class="grid gap-4 min-w-0">
         <label class="field">Workspace<select data-testid="plan-workspace" v-model="workspace"><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label>
-        <div v-if="operator.capabilities?.features.model_selection" class="grid gap-1"><p class="help">Shared runtime defaults; an agent may override these below.</p><ModelPicker v-model="selection" v-model:ready="selectionReady"/></div>
+        <div v-if="operator.capabilities?.features.model_selection" class="grid gap-1"><p class="help">Shared runtime defaults; an agent may override these below.</p><ModelPicker :key="runtimeKey" v-model="selection" v-model:ready="selectionReady"/></div>
         <label class="field">Task objective<textarea data-testid="plan-objective" v-model="objective" rows="3" maxlength="8000"/></label>
+        <section v-if="operator.capabilities?.features.profile_assets" class="rounded-lg border border-line p-3 grid gap-2" data-testid="profile-library">
+          <div class="flex justify-between items-center"><h4 class="section-title">Optional profile library</h4><button type="button" class="btn" data-testid="profile-refresh" @click="refreshProfiles">Refresh</button></div>
+          <label class="field">Asset type<select data-testid="profile-kind" v-model="profileKind"><option value="role">Role base</option><option value="team">Team structure</option></select></label>
+          <label class="field">Saved assets<select v-model="profileId" data-testid="profile-select"><option value="">Select saved profile</option><option v-for="item in library.filter(p=>p.kind===profileKind)" :key="item.id" :value="item.id">{{item.name}} · r{{item.revision}}</option></select></label>
+          <button type="button" class="btn" data-testid="profile-load" :disabled="!profileId||profileKind==='role'&&roles.length>=8" @click="loadProfile">Load editable copy</button>
+          <p class="help">Loading does not execute. Team assets contain role bases, agents and stage instructions/criteria; no task objective, workspace or runtime binding. Confirm replacements explicitly.</p>
+          <label v-if="profileKind==='role'" class="field">Draft role to save<select data-testid="profile-draft-role" v-model="draftRole"><option value="">Select draft role</option><option v-for="role in roles" :key="role.id" :value="role.id">{{role.name||'Untitled role'}}</option></select></label>
+          <label class="field">Asset name<input data-testid="profile-name" v-model="profileName" maxlength="100"/></label>
+          <p v-if="origin" class="help">Editing a copy of {{origin.name}} · revision {{origin.revision}}. Save a new revision or create a separate asset.</p>
+          <div class="flex flex-wrap gap-2"><button type="button" class="btn" data-testid="profile-save-new" :disabled="!canSaveAsset" @click="saveProfile(false)">Save new asset</button><button type="button" class="btn" data-testid="profile-save-revision" :disabled="!canSaveAsset||!origin" @click="saveProfile(true)">Save revision</button></div>
+          <p v-if="profileError" data-testid="profile-error" class="error">{{profileError}}</p>
+        </section>
         <div class="flex justify-between items-center"><h4 class="section-title">Role definitions</h4><button type="button" class="btn" data-testid="plan-add-role" :disabled="roles.length>=8" @click="addRole">Add role</button></div>
         <article v-for="role in roles" :key="role.id" data-testid="plan-role" class="rounded-lg border border-line p-3 grid gap-3">
           <label class="field">Role name<input data-testid="plan-role-name" v-model="role.name" maxlength="100"/></label>

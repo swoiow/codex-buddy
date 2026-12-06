@@ -122,6 +122,7 @@ export interface Capabilities {
     dynamic_teams: boolean
     manual_composition?: boolean
     agent_lifecycle?: boolean
+    profile_assets?: boolean
     manual_approvals: boolean
     runtime_text: boolean
     facts: boolean
@@ -197,3 +198,9 @@ export interface ExecutionPlan {
   assignments: StageAssignment[]
   selection?: ModelSelection
 }
+
+export type RoleContent = Omit<RoleSpec, 'id'>
+export type TeamContent = { roles: RoleSpec[]; agents: Omit<AgentSpec, 'selection'>[]; assignments: StageAssignment[] }
+export interface ProfileMeta { id: string; revision: number; kind: 'role'|'team'; name: string; updated: string }
+export type Profile = (ProfileMeta & {kind:'role';content:RoleContent}) | (ProfileMeta & {kind:'team';content:TeamContent})
+export type ProfileSave = {id:string; expected_revision:number; name:string} & ({kind:'role';content:RoleContent}|{kind:'team';content:TeamContent})

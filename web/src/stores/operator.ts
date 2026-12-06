@@ -155,6 +155,17 @@ export const useOperatorStore = defineStore('operator', () => {
       }
     }
   }
+  async function readProfiles<T>(id?: string, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.profile_assets) return null
+    const current = generation
+    try {
+      const value = await operatorRequest<T>(credential, 'profiles' + (id ? '/'+encodeURIComponent(id) : ''), undefined, signal)
+      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
+    } catch (cause) {
+      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+      throw cause
+    }
+  }
   async function readReport(workflow: string, signal?: AbortSignal) {
     if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.workflow_reports) return null
     const current = generation
@@ -199,5 +210,5 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
-    readReport, readModels, readEvidence, readFact, reconcile }
+    readProfiles, readReport, readModels, readEvidence, readFact, reconcile }
 })
