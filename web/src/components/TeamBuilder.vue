@@ -77,7 +77,7 @@ async function submit() {
             <button type="button" class="btn" :class="mode==='dynamic'?'border-accent text-accent':''" :aria-pressed="mode==='dynamic'" :disabled="!operator.dynamicEnabled" @click="mode='dynamic'">Independent read-only threads</button>
           </div>
           <p v-if="!permitted" class="alert">No role bindings configured. Configure role_threads, or enable a local dynamic workspace on the backend.</p>
-          <template v-if="mode==='dynamic'"><label class="field">Workspace<select v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label><p class="alert">Each step gets a dedicated read-only Codex thread. External tools are not covered by this sandbox. Workspace and policy are controlled by the server.</p></template>
+          <template v-if="mode==='dynamic'"><label class="field">Workspace<select aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label><p class="alert">Each step gets a dedicated read-only Codex thread. External tools are not covered by this sandbox. Workspace and policy are controlled by the server.</p></template>
           <label class="field">Shared objective (optional)<textarea v-model="objective" rows="3" maxlength="8000" placeholder="What should the team achieve?"></textarea></label>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="section-title">Steps · {{ steps.length }} / {{ maxSteps }}</h3>

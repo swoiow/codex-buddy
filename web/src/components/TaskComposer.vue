@@ -113,7 +113,7 @@ async function submit() {
           <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits until the session is eligible.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
         </template>
         <template v-else-if="transport==='workspace'">
-          <label class="field">Workspace<select v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
+          <label class="field">Workspace<select aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
           <p class="help">Buddy provisions a new read-only thread using the selected server-authorized root. The task uses the existing workflow ledger and requires independent review. This is not a reusable session yet.</p>
         </template>
         <template v-else>
