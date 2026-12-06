@@ -73,8 +73,9 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
     try:
         jobs = Jobs(store)
         evidence = TurnEvidence(store)
-        source = jobs.enqueue(job(session="a"))
-        target = jobs.enqueue(job(session="b", depends_on=[source["id"]]))
+        workflow = str(uuid4())
+        source = jobs.enqueue(job(session="a", workflow=workflow))
+        target = jobs.enqueue(job(session="b", workflow=workflow, depends_on=[source["id"]]))
         assert jobs.claim("a", "app-server")["id"] == source["id"]
         jobs.bind(source["id"], "turn")
         jobs.completed("a", "turn", "completed")
