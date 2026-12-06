@@ -45,8 +45,7 @@ def parse_proposal(text, request):
     ):
         raise ValueError("Proposal exceeds requested budget")
     if any(
-        not isinstance(agent, dict) or set(agent) != {"id", "role_id"}
-        for agent in data["agents"]
+        not isinstance(agent, dict) or set(agent) != {"id", "role_id"} for agent in data["agents"]
     ):
         raise ValueError("Proposal cannot select execution settings")
     plan, _ = compile_plan(
@@ -130,9 +129,7 @@ class Planning:
             "max_stages": stages,
             "profiles": references,
         }
-        old = self.db.execute(
-            "SELECT request FROM planning_requests WHERE id=?", (key,)
-        ).fetchone()
+        old = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
         if old:
             if json.loads(old["request"]) != request:
                 raise ValueError("Planner request identity conflict")
@@ -187,9 +184,7 @@ class Planning:
     def read(self, key):
         """Read the exact planner result; invalid or missing evidence fails closed."""
         key = str(UUID(key))
-        row = self.db.execute(
-            "SELECT request FROM planning_requests WHERE id=?", (key,)
-        ).fetchone()
+        row = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
         if row is None:
             return None
         request = json.loads(row["request"])
