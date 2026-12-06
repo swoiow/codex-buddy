@@ -11,14 +11,14 @@ const provider = ref('')
 const model = ref('')
 const models = ref<RuntimeModel[]>([])
 const loading = ref(false)
-const invalidated = ref(false)
 const error = ref('')
 let request: AbortController | undefined
 const providers = computed(() => operator.capabilities?.model_providers ?? [])
+const invalidated = computed(() => Boolean(model.value && !models.value.some(item => item.model === model.value)))
 
-watch([provider, model, models, loading, invalidated], () => {
+watch([provider, model, models, loading], () => {
   selected.value = model.value ? { model: model.value, provider: provider.value || null } : undefined
-  ready.value = !invalidated.value && !loading.value && ((!provider.value && !model.value) || Boolean(model.value && models.value.some(item => item.model === model.value)))
+  ready.value = !loading.value && ((!provider.value && !model.value) || Boolean(model.value && models.value.some(item => item.model === model.value)))
 }, { flush: 'sync', immediate: true })
 
 async function discover() {
@@ -31,27 +31,22 @@ async function discover() {
     const catalog = await operator.readModels(provider.value || null, controller.signal)
     if (controller !== request) return
     models.value = catalog?.models ?? []
-    if (!catalog) { error.value = 'Runtime catalog unavailable.'; invalidated.value = Boolean(provider.value || model.value) }
-    if (model.value && !models.value.some(item => item.model === model.value)) { invalidated.value = true; model.value = '' }
-    else if (catalog) invalidated.value = false
+    if (!catalog) error.value = 'Runtime catalog unavailable.'
+    else if (invalidated.value) error.value = 'Selected model is no longer available. Choose another or clear the selection.'
   } catch (cause) {
     if (controller !== request) return
-    invalidated.value = Boolean(provider.value || model.value)
     models.value = []
-    model.value = ''
     error.value = describeError(cause)
   } finally {
     if (controller === request) { loading.value = false; request = undefined }
   }
 }
 watch(provider, () => {
-  invalidated.value = false
   model.value = ''
   models.value = []
   void discover()
 })
 function resetSelection(){
-  invalidated.value = false
   provider.value = ''
   model.value = ''
   request?.abort()
@@ -76,6 +71,7 @@ onUnmounted(() => { request?.abort(); request = undefined; selected.value = unde
       <label class="field flex-1 min-w-0">Model
         <select v-model="model" data-testid="runtime-model" :disabled="loading || !operator.canMutate">
           <option value="">{{ provider ? 'Select a discovered model' : 'Runtime default' }}</option>
+          <option v-if="invalidated" :value="model" disabled>{{model}} (unavailable)</option>
           <option v-for="item in models" :key="item.model" :value="item.model">{{ item.label }}{{ item.default ? ' (default)' : '' }}</option>
         </select>
       </label>

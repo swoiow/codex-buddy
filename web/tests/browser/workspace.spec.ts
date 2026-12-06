@@ -492,3 +492,30 @@ test('agent stages reuse identity and selected providers are preflighted before 
   expect(plan.assignments[1].agent_id).not.toBe(plan.assignments[0].agent_id)
   expect(new Set(plan.assignments[2].depends_on)).toEqual(new Set(plan.assignments.slice(0,2).map(item=>item.id)))
 })
+
+
+test('refreshing a failed model catalog preserves explicit intent instead of selecting default',async({page})=>{
+  const model=await fixture(page)
+  model.modelsEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-threads').click()
+  await page.getByTestId('thread-name').fill('Preserve explicit model')
+  await page.getByTestId('discover-models').click()
+  const picker=page.getByTestId('runtime-model')
+  await expect(picker.locator('option[value="model-a"]')).toHaveCount(1)
+  await picker.selectOption('model-a')
+  model.rejectDiscovery=true
+  await page.getByTestId('discover-models').click()
+  await expect(page.getByTestId('model-discovery-error')).toBeVisible()
+  await expect(page.getByTestId('create-thread')).toBeDisabled()
+  await expect(picker).toHaveValue('model-a')
+  expect(model.creations).toHaveLength(0)
+  model.rejectDiscovery=false
+  await page.getByTestId('discover-models').click()
+  await expect(page.getByTestId('create-thread')).toBeEnabled()
+  await expect(picker).toHaveValue('model-a')
+  await page.getByTestId('create-thread').click()
+  await expect.poll(()=>model.creations.length).toBe(1)
+  expect(model.creations[0]).toMatchObject({selection:{provider:null,model:'model-a'}})
+})
