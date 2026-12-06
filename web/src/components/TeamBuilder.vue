@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import ModelPicker from './ModelPicker.vue'
+import type { ModelSelection } from '../types/operator'
 import { useOperatorStore } from '../stores/operator'
 import { roleLabel } from '../domain/jobs'
 import { roles, type Job, type Role, type Step, type TeamWorkflow } from '../types/operator'
 const emit = defineEmits<{ queued: [workflow: string] }>()
 const operator = useOperatorStore()
+const selection = ref<ModelSelection>()
+const selectionReady = ref(true)
 const mode = ref<'static'|'dynamic'>('static')
 const objective = ref('')
 const workspace = ref('')
@@ -17,7 +21,7 @@ let ordinal = 0
 const staticRoles = computed(() => roles.filter(role => Boolean(operator.snapshot?.role_threads[role])))
 const availableRoles = computed(() => mode.value === 'dynamic' ? [...roles] : staticRoles.value)
 const maxSteps = computed(() => mode.value === 'dynamic' ? 8 : 32)
-const permitted = computed(() => mode.value === 'dynamic' ? operator.dynamicEnabled && workspaces.value.some(item => item.id === workspace.value) : staticRoles.value.length > 0)
+const permitted = computed(() => mode.value === 'dynamic' ? selectionReady.value && operator.dynamicEnabled && workspaces.value.some(item => item.id === workspace.value) : staticRoles.value.length > 0)
 const valid = computed(() => operator.canMutate && permitted.value && steps.value.length > 0 &&
   steps.value.length <= maxSteps.value && steps.value.every((step,index) =>
     availableRoles.value.includes(step.role) && step.prompt.trim() && promptFor(step).length <= 16000 &&
@@ -59,7 +63,7 @@ async function submit() {
   if (!valid.value) return
   if (!window.confirm('Authorize these ' + steps.value.length + ' workflow steps? Every dependency requires accepted predecessor evidence.')) return
   const id = crypto.randomUUID()
-  const manifest = { id, ...(mode.value==='dynamic'?{workspace_id:workspace.value}:{}), steps: steps.value.map(step => ({...step,prompt:promptFor(step),depends_on:[...step.depends_on]})) }
+  const manifest = { id, ...(mode.value==='dynamic'?{workspace_id:workspace.value,...(selection.value?{selection:selection.value}:{})}:{}), steps: steps.value.map(step => ({...step,prompt:promptFor(step),depends_on:[...step.depends_on]})) }
   const result = await operator.mutate<{jobs:Job[]}|TeamWorkflow>(
     mode.value==='dynamic'?'teams/dynamic':'teams', manifest,
     mode.value==='dynamic'?'Workflow preparation queued.':'Team queued.', 'Workflow ' + id)
@@ -77,7 +81,7 @@ async function submit() {
             <button type="button" class="btn" :class="mode==='dynamic'?'border-accent text-accent':''" :aria-pressed="mode==='dynamic'" :disabled="!operator.dynamicEnabled" data-testid="team-mode-dynamic" @click="mode='dynamic'">Independent read-only threads</button>
           </div>
           <p v-if="!permitted" class="alert">No role bindings configured. Configure role_threads, or enable a local dynamic workspace on the backend.</p>
-          <template v-if="mode==='dynamic'"><label class="field">Workspace<select data-testid="team-workspace-select" aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label><p class="alert">Each step gets a dedicated read-only Codex thread. External tools are not covered by this sandbox. Workspace and policy are controlled by the server.</p></template>
+          <template v-if="mode==='dynamic'"><label class="field">Workspace<select data-testid="team-workspace-select" aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label><ModelPicker v-if="operator.capabilities?.features.model_selection" v-model="selection" v-model:ready="selectionReady"/><p class="alert">Each step gets a dedicated read-only Codex thread. External tools are not covered by this sandbox. Workspace and policy are controlled by the server.</p></template>
           <label class="field">Shared objective (optional)<textarea data-testid="team-objective" v-model="objective" rows="3" maxlength="8000" placeholder="What should the team achieve?"></textarea></label>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="section-title">Steps · {{ steps.length }} / {{ maxSteps }}</h3>

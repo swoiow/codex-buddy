@@ -21,6 +21,7 @@ export interface ApprovalRecord {
 }
 export interface TeamWorkflow {
   id: string
+  selection?: Partial<ModelSelection>
   workspace_id?: string | null
   state: string
   threads: { step: string; state: string; thread_id: string | null }[]
@@ -74,6 +75,7 @@ export interface Step {
 }
 export interface WorkflowManifest {
   id: string
+  selection?: ModelSelection
   workspace_id?: string
   steps: Step[]
 }
@@ -126,10 +128,12 @@ export interface Capabilities {
     automatic_summary: boolean
   }
   workspaces: WorkspaceOption[]
+  model_providers?: string[]
 }
 
 export interface ManagedSession {
   id: string
+  selection?: Partial<ModelSelection>
   name: string
   workspace_id: string
   thread_id: string | null
@@ -144,3 +148,7 @@ export interface ManagedSession {
   can_resume: boolean
   can_retire: boolean
 }
+
+export interface ModelSelection { model: string; provider: string | null }
+export interface RuntimeModel { model: string; label: string; default: boolean }
+export interface ModelCatalog { provider: string | null; models: RuntimeModel[] }

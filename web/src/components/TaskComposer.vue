@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import ModelPicker from './ModelPicker.vue'
+import type { ModelSelection } from '../types/operator'
 import { useOperatorStore } from '../stores/operator'
 import { useObserverStore } from '../stores/observer'
 import { roleLabel, shortId, threadLabel, titleOf } from '../domain/jobs'
@@ -8,6 +10,8 @@ import { roles, type Job, type NewJob, type Role, type TeamWorkflow } from '../t
 const props = defineProps<{ preferredThread?: string }>()
 const emit = defineEmits<{ queued: [id: string] }>()
 const operator = useOperatorStore()
+const selection = ref<ModelSelection>()
+const selectionReady = ref(true)
 const observer = useObserverStore()
 const transport = ref<Job['transport'] | 'workspace'>('app-server')
 const workspace = ref('')
@@ -78,7 +82,7 @@ function chooseHook(event: Event) {
 }
 const valid = computed(() => !submitting.value && operator.canMutate && prompt.value.trim().length > 0 &&
   prompt.value.trim().length <= 16000 && (transport.value === 'workspace'
-    ? operator.dynamicEnabled && workspaces.value.some(item => item.id === workspace.value)
+    ? selectionReady.value && operator.dynamicEnabled && workspaces.value.some(item => item.id === workspace.value)
     : transport.value === 'app-server'
       ? threadTargets.value.includes(target.value) : Boolean(chosenHook.value)))
 async function submit() {
@@ -97,7 +101,7 @@ async function submitTask() {
   const id = crypto.randomUUID()
   if (transport.value === 'workspace') {
     const result = await operator.mutate<TeamWorkflow>('teams/dynamic', {
-      id, workspace_id: workspace.value,
+      id, workspace_id: workspace.value, ...(selection.value ? { selection: selection.value } : {}),
       steps: [{ id: 'task', role: role.value, prompt: prompt.value.trim(), ...(iso ? { due: iso } : {}) }],
     }, 'Fresh thread preparation queued.', 'Workflow ' + id)
     if (result) { prompt.value = ''; due.value = ''; predecessors.value = []; runtimeOnly.value = false; emit('queued', result.id) }
@@ -136,6 +140,7 @@ async function submitTask() {
         </template>
         <template v-else-if="transport==='workspace'">
           <label class="field">Workspace<select data-testid="task-workspace-select" aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
+          <ModelPicker v-if="operator.capabilities?.features.model_selection" v-model="selection" v-model:ready="selectionReady"/>
           <p class="help">Buddy provisions a new read-only thread using the selected server-authorized root. The task uses the existing workflow ledger and requires independent review. This task thread is isolated to its workflow. Create a reusable thread from Threads to keep the conversation.</p>
         </template>
         <template v-else>

@@ -21,6 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
+    modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
   }
   await page.route('**/health', route => route.fulfill({json:{status:'ok',mode:model.mode,managed_threads:['primary-thread']}}))
@@ -31,7 +32,13 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:false,provider_selection:false,reusable_threads:true,schedule_editing:false,automatic_summary:false},workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='models/discover'){
+      model.discoveries.push(body.provider)
+      if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
+      const id=body.provider==='local-b'?'model-b':'model-a'
+      return route.fulfill({json:{provider:body.provider,models:[{model:id,label:id,default:true}]}})
+    }
     if(path==='sessions'&&body){
       model.creations.push(body)
       const item:ManagedSession={...body,thread_id:null,state:'queued',created:now,updated:now,available:false,configuration_available:true,connected:false,busy:false,can_pause:false,can_resume:false,can_retire:true}
@@ -74,7 +81,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     }
     if(path==='teams/dynamic'&&body){
       model.teams.push(body)
-      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,state:'queued',threads:body.steps.map((step:{id:string})=>({step:step.id,state:'queued',thread_id:null}))}
+      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,selection:body.selection,state:'queued',threads:body.steps.map((step:{id:string})=>({step:step.id,state:'queued',thread_id:null}))}
       model.workflows.unshift(workflow)
       return route.fulfill({json:workflow})
     }
@@ -299,4 +306,34 @@ test('reusable thread creation, two tasks, pause resume and retirement',async({p
   await expect(page.getByTestId('managed-thread-'+model.sessions[0].id)).toBeVisible()
   expect(model.lifecycle).toEqual(['pause','resume','retire'])
   expect(model.sessions[0].thread_id).toBe('owned-reusable-thread')
+})
+
+test('provider-scoped model selection cannot silently fall back or bypass discovery',async({page})=>{
+  const model=await fixture(page)
+  model.modelsEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-threads').click()
+  await page.getByTestId('thread-name').fill('Selected runtime')
+  const provider=page.getByTestId('model-provider')
+  const picker=page.getByTestId('runtime-model')
+  await provider.selectOption('local-a')
+  await expect(picker.locator('option[value="model-a"]')).toHaveCount(1)
+  await expect(page.getByTestId('create-thread')).toBeDisabled()
+  await picker.selectOption('model-a')
+  await provider.selectOption('local-b')
+  await expect(picker.locator('option[value="model-b"]')).toHaveCount(1)
+  await expect(picker.locator('option[value="model-a"]')).toHaveCount(0)
+  await expect(page.getByTestId('create-thread')).toBeDisabled()
+  await picker.selectOption('model-b')
+  model.rejectDiscovery=true
+  await page.getByTestId('create-thread').click()
+  await expect(page.getByTestId('operator-error')).toBeVisible()
+  expect(model.creations).toHaveLength(0)
+  expect(model.discoveries).toContain('local-b')
+  model.rejectDiscovery=false
+  await page.getByTestId('create-thread').click()
+  await expect.poll(()=>model.creations.length).toBe(1)
+  expect(model.creations[0]).toMatchObject({selection:{provider:'local-b',model:'model-b'}})
+  await expect(page.getByTestId('managed-thread-'+model.sessions[0].id)).toBeVisible()
 })

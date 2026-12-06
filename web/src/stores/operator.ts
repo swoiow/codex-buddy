@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
-import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
+import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
 
 export const useOperatorStore = defineStore('operator', () => {
   const connection = useConnectionStore()
@@ -115,7 +115,18 @@ export const useOperatorStore = defineStore('operator', () => {
     busy.value = true
     error.value = ''
     notice.value = ''
+    let sent = false
     try {
+      const selection = (body as { selection?: ModelSelection }).selection
+      if (selection) {
+        const catalog = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider: selection.provider })
+        if (current !== generation || !connection.writeEnabled) return
+        if (catalog.provider !== selection.provider || !catalog.models.some(model => model.model === selection.model)) {
+          error.value = 'Selected model is no longer in the runtime catalog. Refresh the selection.'
+          return
+        }
+      }
+      sent = true
       const result = await operatorRequest<T>(credential, path, body)
       if (current !== generation) return
       notice.value = message
@@ -123,6 +134,7 @@ export const useOperatorStore = defineStore('operator', () => {
     } catch (cause) {
       if (current !== generation) return
       if (cause instanceof ApiError && [401, 403].includes(cause.status)) lock(describeError(cause))
+      else if (!sent) error.value = describeError(cause)
       else if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) {
         error.value = describeError(cause) + ' Refresh and inspect the current state.'
       } else {
@@ -135,6 +147,14 @@ export const useOperatorStore = defineStore('operator', () => {
         await refresh()
       }
     }
+  }
+  async function readModels(provider: string | null, signal?: AbortSignal) {
+    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.model_selection) return null
+    const current = generation
+    const value = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider }, signal)
+    if (current !== generation || !connection.writeEnabled) return null
+    if (value.provider !== provider || !Array.isArray(value.models)) throw new Error('Invalid model catalog')
+    return value
   }
   async function readEvidence(job: Job, signal?: AbortSignal) {
     if (!credential || !connection.writeEnabled || status.value !== 'ready' || !job.turn) return null
@@ -159,5 +179,5 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
-    readEvidence, readFact, reconcile }
+    readModels, readEvidence, readFact, reconcile }
 })
