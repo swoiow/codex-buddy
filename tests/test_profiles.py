@@ -117,8 +117,8 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
                 allocated.append((workspace, selection))
                 return "owned-thread"
 
-            await provision.advance({root}, create)
-            await provision.advance({root}, create)
+            await provision.advance({root}, create, create_native=create)
+            await provision.advance({root}, create, create_native=create)
             assert len(allocated) == 1
             first = jobs.claim("owned-thread", "app-server")
             assert asset["content"]["roles"][0]["base_prompt"] in first["prompt"]

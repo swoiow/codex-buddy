@@ -100,11 +100,12 @@ Before App Server testing, record `codex --version` and run
 
 19. Workflow report and summary: run a multi-step team with independent
     review. Check the report during preparation, runtime completion and
-    partial acceptance; a summary must not be authorized until all source
-    jobs are manually accepted. Select a distinct eligible thread (for
+    partial acceptance; a summary must not be authorized until the chosen
+    completion and failure policies permit delivery. Select a distinct eligible thread (for
     dynamic work, a reusable thread in the same workspace). Queue once,
     verify the same job identity on replay, confirm the handoff references
-    every source and no unaccepted runtime text, complete the summary turn
+    accepted sources and identifies omitted failed/cancelled sources without
+    their unaccepted runtime text, complete the summary turn
     and independently review it. Verify that a failed summary does not
     change accepted source jobs. Disable capture and check that retained
     runtime text is suppressed in the report.
@@ -141,3 +142,18 @@ Before App Server testing, record `codex --version` and run
     reject stale revision or reuse of removed stage ID. Authorize while held,
     explicitly resume, verify the effective report and actual thread reuse.
     Never rewrite uncertain or failed runtime history.
+
+24. Native composition and terminal delivery: use a disposable configured
+    workspace and an installed Codex with known sandbox/approval settings.
+    Authorize a plan with independent agents, a runtime-completed stage,
+    a manual decision gate and an explicitly selected failure policy. Confirm
+    thread/start, thread/resume and turn/start do not override native permissions;
+    trigger a benign approval, verify it waits for the authenticated operator,
+    and verify independent work can continue. Repeat with each failure policy,
+    preserving running work and reporting only accepted results with omitted
+    source IDs; confirm settled allocations release Buddy capacity. Verify old
+    plans and reusable sessions retain their original restricted posture.
+    Run a real Plan-X and GAD-MEM MCP retrieval through the installed runtime
+    using non-sensitive test data; check actual results reach the consuming
+    agent and final summary. Record installed version, real tool-call evidence
+    and observed outcome separately from controlled WS/browser fixtures.
