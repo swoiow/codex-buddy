@@ -60,7 +60,7 @@ const counts=computed(()=>({
     <section v-if="group" class="panel">
       <template v-if="group.preparation">
         <div class="flex items-center justify-between gap-2 mb-2"><div><h3 data-testid="thread-preparation" class="section-title">Thread preparation</h3><p v-if="group.preparation.selection?.model" class="help">{{group.preparation.selection.provider || 'Runtime default'}} · {{group.preparation.selection.model}}</p><p v-if="group.preparation.workspace_id" class="help">{{operator.capabilities?.workspaces.find(w=>w.id===group?.preparation?.workspace_id)?.label||group.preparation.workspace_id}}</p></div><StatusPill :state="group.preparation.state"/></div>
-        <div v-for="thread in group.preparation.threads" :key="thread.step" class="flex flex-wrap justify-between items-center gap-2 text-xs mb-2"><span class="mono">{{thread.step}} · {{thread.thread_id?shortId(thread.thread_id):'Not allocated'}}</span><StatusPill :state="thread.state"/></div>
+        <div v-for="thread in group.preparation.threads" :key="thread.step" class="flex flex-wrap justify-between items-center gap-2 text-xs mb-2"><span class="break-words min-w-0">{{thread.role_name||thread.step}} · {{thread.thread_id?shortId(thread.thread_id):'Not allocated'}}<span v-if="thread.assignments" class="help block">{{thread.assignments.length}} assignments · {{thread.selection?.model||'Runtime default'}}</span></span><StatusPill :state="thread.state"/></div>
         <p v-if="group.preparation.state==='uncertain'" class="alert mb-3">Allocation may have occurred. Inspect the runtime before creating another workflow.</p>
         <div class="border-t border-line my-3"></div>
       </template>

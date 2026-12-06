@@ -56,7 +56,9 @@ def compile_plan(data, *, max_agents=8, providers=()):
     objective = bounded_text(data["objective"], 8000)
     roles = indexed(data["roles"], {"id", "name", "base_prompt"}, max_agents)
     agents = indexed(
-        data["agents"], {"id", "role_id"}, max_agents,
+        data["agents"],
+        {"id", "role_id"},
+        max_agents,
         optional=("selection",) if version == 2 else (),
     )
     assignments = indexed(
@@ -162,10 +164,10 @@ def allocation_selections(plan, shared, providers):
     if plan is None:
         return {}
     agents = {agent["id"]: agent for agent in plan["agents"]}
+    mapping = allocation_map(plan)
     return {
-        owner: validate_selection(
+        mapping[item["id"]]: validate_selection(
             agents[item["agent_id"]].get("selection", shared), providers
         )
         for item in plan["assignments"]
-        for owner in (allocation_map(plan)[item["id"]],)
     }

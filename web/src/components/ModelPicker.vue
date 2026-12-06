@@ -11,13 +11,14 @@ const provider = ref('')
 const model = ref('')
 const models = ref<RuntimeModel[]>([])
 const loading = ref(false)
+const invalidated = ref(false)
 const error = ref('')
 let request: AbortController | undefined
 const providers = computed(() => operator.capabilities?.model_providers ?? [])
 
-watch([provider, model], () => {
+watch([provider, model, models, loading, invalidated], () => {
   selected.value = model.value ? { model: model.value, provider: provider.value || null } : undefined
-  ready.value = !provider.value || Boolean(model.value && models.value.some(item => item.model === model.value))
+  ready.value = !invalidated.value && !loading.value && ((!provider.value && !model.value) || Boolean(model.value && models.value.some(item => item.model === model.value)))
 }, { flush: 'sync', immediate: true })
 
 async function discover() {
@@ -30,10 +31,12 @@ async function discover() {
     const catalog = await operator.readModels(provider.value || null, controller.signal)
     if (controller !== request) return
     models.value = catalog?.models ?? []
-    if (!catalog) error.value = 'Runtime catalog unavailable.'
-    if (model.value && !models.value.some(item => item.model === model.value)) model.value = ''
+    if (!catalog) { error.value = 'Runtime catalog unavailable.'; invalidated.value = Boolean(provider.value || model.value) }
+    if (model.value && !models.value.some(item => item.model === model.value)) { invalidated.value = true; model.value = '' }
+    else if (catalog) invalidated.value = false
   } catch (cause) {
     if (controller !== request) return
+    invalidated.value = Boolean(provider.value || model.value)
     models.value = []
     model.value = ''
     error.value = describeError(cause)
@@ -42,10 +45,21 @@ async function discover() {
   }
 }
 watch(provider, () => {
+  invalidated.value = false
   model.value = ''
   models.value = []
   void discover()
 })
+function resetSelection(){
+  invalidated.value = false
+  provider.value = ''
+  model.value = ''
+  request?.abort()
+  request = undefined
+  loading.value = false
+  models.value = []
+  error.value = ''
+}
 onUnmounted(() => { request?.abort(); request = undefined; selected.value = undefined; ready.value = true })
 </script>
 
@@ -67,6 +81,7 @@ onUnmounted(() => { request?.abort(); request = undefined; selected.value = unde
       </label>
       <button type="button" class="btn shrink-0" data-testid="discover-models" :disabled="loading || !operator.canMutate" @click="discover">{{ loading ? 'Loading…' : 'Discover' }}</button>
     </div>
+    <button v-if="invalidated" type="button" class="btn" data-testid="reset-model-selection" @click="resetSelection">Clear explicit selection</button>
     <p v-if="error" data-testid="model-discovery-error" class="error" role="alert">{{ error }}</p>
     <p class="help">Explicit selections are retained for the new thread. Catalog membership does not prove inference access.</p>
   </div>

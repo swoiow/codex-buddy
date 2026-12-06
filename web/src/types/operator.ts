@@ -24,7 +24,7 @@ export interface TeamWorkflow {
   selection?: Partial<ModelSelection>
   workspace_id?: string | null
   state: string
-  threads: { step: string; state: string; thread_id: string | null }[]
+  threads: { step: string; state: string; thread_id: string | null; agent_id?: string; role_name?: string; assignments?: string[]; selection?: Partial<ModelSelection> }[]
 }
 export interface TurnEvidence {
   thread_id: string
@@ -121,6 +121,7 @@ export interface Capabilities {
     static_teams: boolean
     dynamic_teams: boolean
     manual_composition?: boolean
+    agent_lifecycle?: boolean
     manual_approvals: boolean
     runtime_text: boolean
     facts: boolean
@@ -177,7 +178,7 @@ export interface WorkflowReport {
 }
 
 export interface RoleSpec { id: string; name: string; base_prompt: string }
-export interface AgentSpec { id: string; role_id: string }
+export interface AgentSpec { id: string; role_id: string; selection?: ModelSelection }
 export interface StageAssignment {
   id: string
   agent_id: string
@@ -188,7 +189,7 @@ export interface StageAssignment {
 }
 export interface ExecutionPlan {
   id: string
-  version: 1
+  version: 1 | 2
   workspace_id: string
   objective: string
   roles: RoleSpec[]

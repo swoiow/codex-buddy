@@ -117,10 +117,17 @@ export const useOperatorStore = defineStore('operator', () => {
     notice.value = ''
     let sent = false
     try {
-      const selection = (body as { selection?: ModelSelection }).selection
-      if (selection) {
-        const catalog = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider: selection.provider })
-        if (current !== generation || !connection.writeEnabled) return
+      const plan = body as { selection?: ModelSelection; agents?: { selection?: ModelSelection }[] }
+      const selections = [plan.selection, ...(path === 'plans' ? (plan.agents ?? []).map(agent=>agent.selection) : [])]
+      const catalogs = new Map<string | null, ModelCatalog>()
+      for (const selection of selections) {
+        if (!selection) continue
+        let catalog = catalogs.get(selection.provider)
+        if (!catalog) {
+          catalog = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider: selection.provider })
+          if (current !== generation || !connection.writeEnabled) return
+          catalogs.set(selection.provider, catalog)
+        }
         if (catalog.provider !== selection.provider || !catalog.models.some(model => model.model === selection.model)) {
           error.value = 'Selected model is no longer in the runtime catalog. Refresh the selection.'
           return

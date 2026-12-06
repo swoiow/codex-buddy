@@ -333,7 +333,8 @@ class ThreadProvisioning:
         ).fetchone()
         if row is None:
             row = self.db.execute(
-                "SELECT w.selection,w.plan,p.step FROM dynamic_workflows w JOIN thread_provisions p "
+                "SELECT w.selection,w.plan,p.step FROM dynamic_workflows w "
+                "JOIN thread_provisions p "
                 "ON p.workflow=w.id WHERE p.thread_id=?",
                 (thread,),
             ).fetchone()
