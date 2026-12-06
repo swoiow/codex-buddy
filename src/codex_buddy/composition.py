@@ -38,7 +38,13 @@ def indexed(items, fields, limit):
 def compile_plan(data, *, max_agents=8):
     """Normalize version-one role/agent/assignment snapshots before provisioning."""
     if not isinstance(data, dict) or set(data) != {
-        "id", "version", "workspace_id", "objective", "roles", "agents", "assignments"
+        "id",
+        "version",
+        "workspace_id",
+        "objective",
+        "roles",
+        "agents",
+        "assignments",
     }:
         raise ValueError("Invalid plan shape")
     if type(data["version"]) is not int or data["version"] != 1:
@@ -105,3 +111,21 @@ def compile_plan(data, *, max_agents=8):
         "assignments": [assignments[step["id"]] for step in ordered],
     }
     return plan, {"id": key, "steps": ordered}
+
+
+def assignment_metadata(plan):
+    """Resolve stage identity for job projection and accepted handoff."""
+    roles = {role["id"]: role for role in plan["roles"]}
+    agents = {agent["id"]: agent for agent in plan["agents"]}
+    result = {}
+    for assignment in plan["assignments"]:
+        agent = agents[assignment["agent_id"]]
+        role = roles[agent["role_id"]]
+        result[assignment["id"]] = {
+            "assignment_id": assignment["id"],
+            "agent_id": agent["id"],
+            "role_id": role["id"],
+            "role_name": role["name"],
+            "stage": assignment["stage"],
+        }
+    return result

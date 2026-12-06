@@ -43,6 +43,7 @@ export type JobState = 'queued' | 'dispatching' | 'running' | 'verifying' | 'unc
 export interface Job {
   id: string
   kind?: 'task' | 'summary'
+  assignment?: string | null
   session: string
   transport: 'app-server' | 'hook'
   role: Role
@@ -119,6 +120,7 @@ export interface Capabilities {
     hook_continuation: boolean
     static_teams: boolean
     dynamic_teams: boolean
+    manual_composition?: boolean
     manual_approvals: boolean
     runtime_text: boolean
     facts: boolean
@@ -172,4 +174,25 @@ export interface WorkflowReport {
   summary: ReportEntry | null
   summary_targets: { session: string; label: string }[]
   can_summarize: boolean
+}
+
+export interface RoleSpec { id: string; name: string; base_prompt: string }
+export interface AgentSpec { id: string; role_id: string }
+export interface StageAssignment {
+  id: string
+  agent_id: string
+  stage: string
+  task: string
+  acceptance: string[]
+  depends_on: string[]
+}
+export interface ExecutionPlan {
+  id: string
+  version: 1
+  workspace_id: string
+  objective: string
+  roles: RoleSpec[]
+  agents: AgentSpec[]
+  assignments: StageAssignment[]
+  selection?: ModelSelection
 }

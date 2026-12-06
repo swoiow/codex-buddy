@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from cells import json
 
+from .composition import assignment_metadata
 from .jobs import utcnow
 from .models import validate_selection
 from .rpc import create_readonly_thread, supervise_connection
@@ -281,6 +282,9 @@ class ThreadProvisioning:
                     manifest,
                     step_threads=assignments,
                     commit=False,
+                    assignments=(
+                        assignment_metadata(json.loads(row["plan"])) if row["plan"] else None
+                    ),
                 )
                 self.db.execute(
                     "UPDATE dynamic_workflows SET state='submitted',updated=? WHERE id=?",

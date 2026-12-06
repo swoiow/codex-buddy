@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import { describeError } from '../api/client'
-import { roleLabel, shortId } from '../domain/jobs'
+import { jobRoleLabel, shortId } from '../domain/jobs'
 import type { Job, WorkflowReport } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 import TaskDetail from './TaskDetail.vue'
@@ -85,7 +85,7 @@ async function summarize(){
         </div>
         <div class="grid gap-2 sm:grid-cols-2">
           <article v-for="entry in report.sources" :key="entry.job.id" :data-testid="'report-source-'+entry.job.id" class="rounded-lg border border-line p-3 min-w-0 grid gap-2">
-            <div class="flex flex-wrap justify-between items-center gap-2"><b>{{roleLabel[entry.job.role]}}</b><StatusPill :state="entry.job.state"/></div>
+            <div class="flex flex-wrap justify-between items-center gap-2"><b>{{jobRoleLabel(entry.job)}}</b><StatusPill :state="entry.job.state"/></div>
             <p class="mono text-xs break-all">{{entry.job.id}}</p>
             <p class="help">Thread {{shortId(entry.job.session)}}<span v-if="entry.job.turn"> · Turn {{shortId(entry.job.turn)}}</span></p>
             <p v-if="entry.unaccepted_dependencies.length" data-testid="blocked-dependencies" class="alert">{{entry.unaccepted_dependencies.length}} unaccepted predecessor(s)</p>

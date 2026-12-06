@@ -65,7 +65,7 @@ def validate_workflow(data, *, max_steps=32):
     return workflow, order
 
 
-def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True):
+def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True, assignments=None):
     """Enqueue a static-role or explicitly provisioned per-step DAG atomically."""
     workflow, steps = validate_workflow(data)
     bindings = dict(role_threads)
@@ -79,6 +79,10 @@ def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True):
             raise ValueError("Dynamic steps must have independent threads")
     if any(not isinstance(t, str) or not 0 < len(t) <= 256 for t in targets.values()):
         raise ValueError("Unbound team step")
+    if assignments is not None and (
+        step_threads is None or set(assignments) != set(targets)
+    ):
+        raise ValueError("Invalid plan assignment mapping")
     ids = {step["id"]: str(uuid5(UUID(workflow), step["id"])) for step in steps}
     result = []
     with jobs.db if commit else nullcontext():
@@ -101,5 +105,10 @@ def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True):
             }
             if "due" in step:
                 item["due"] = step["due"]
-            result.append(jobs.enqueue(item, commit=False))
+            result.append(
+                jobs.enqueue(
+                    item, commit=False,
+                    assignment=assignments[step["id"]] if assignments is not None else None,
+                )
+            )
     return result

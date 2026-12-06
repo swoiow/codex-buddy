@@ -67,6 +67,8 @@ class Jobs:
         if "kind" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
             self.db.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
             self.db.commit()
+        if "assignment" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN assignment TEXT")
         self.db.execute(
             "CREATE INDEX IF NOT EXISTS jobs_workflow_idx ON jobs(workflow,kind,created,id)"
         )
@@ -94,7 +96,7 @@ class Jobs:
             dict(r) for r in self.db.execute("SELECT * FROM jobs ORDER BY created DESC LIMIT 200")
         ]
 
-    def enqueue(self, data, *, commit=True, kind="task"):
+    def enqueue(self, data, *, commit=True, kind="task", assignment=None):
         """Validate and insert an idempotent, dependency-bound job."""
         key = str(UUID(data["id"]))
         session, transport = data["session"], data.get("transport", "app-server")
@@ -103,6 +105,11 @@ class Jobs:
         after_turn = data.get("after_turn")
         workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
         policy = data.get("completion_policy", "manual")
+        if assignment is not None and (
+            not workflow or role != "operator" or transport != "app-server" or kind != "task"
+        ):
+            raise ValueError("Plan assignments require a workflow task")
+        metadata = encode(assignment) if assignment is not None else None
         if kind not in ("task", "summary") or (
             kind == "summary"
             and (
@@ -159,6 +166,7 @@ class Jobs:
                 old["workflow"],
                 old["completion_policy"],
                 old["kind"],
+                old["assignment"],
             ) != (
                 session,
                 transport,
@@ -169,6 +177,7 @@ class Jobs:
                 workflow,
                 policy,
                 kind,
+                metadata,
             ) or ("due" in data and old["due"] != due):
                 raise ValueError("idempotency conflict")
             return old
@@ -185,8 +194,8 @@ class Jobs:
         with self.db if commit else nullcontext():
             self.db.execute(
                 "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,"
-                "after_turn,state,turn,evidence,created,workflow,completion_policy,kind) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "after_turn,state,turn,evidence,created,workflow,completion_policy,kind,assignment) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     key,
                     session,
@@ -203,6 +212,7 @@ class Jobs:
                     workflow,
                     policy,
                     kind,
+                    metadata,
                 ),
             )
         return self.get(key)
@@ -218,10 +228,14 @@ class Jobs:
 
     def handoff(self, job):
         """Return accepted predecessor evidence for a dependent job."""
-        return [
-            {"job_id": d, "role": self.get(d)["role"], "evidence": self.get(d)["evidence"]}
-            for d in json.loads(job["dependencies"])
-        ]
+        result = []
+        for key in json.loads(job["dependencies"]):
+            predecessor = self.get(key)
+            item = {"job_id": key, "role": predecessor["role"], "evidence": predecessor["evidence"]}
+            if predecessor["assignment"] is not None:
+                item["assignment"] = json.loads(predecessor["assignment"])
+            result.append(item)
+        return result
 
     def claim(self, session, transport, after_turn=None):
         """Claim the next eligible job for a session and transport."""
