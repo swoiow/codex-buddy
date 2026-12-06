@@ -3,6 +3,7 @@
 import re
 from uuid import UUID
 
+from .jobs import FAILURE_POLICIES
 from .models import validate_selection
 from .team import validate_workflow
 
@@ -38,7 +39,7 @@ def indexed(items, fields, limit, *, optional=()):
 
 def compile_plan(data, *, max_agents=8, providers=()):
     """Normalize role, agent and assignment snapshots before provisioning."""
-    if not isinstance(data, dict) or set(data) != {
+    required = {
         "id",
         "version",
         "workspace_id",
@@ -46,8 +47,11 @@ def compile_plan(data, *, max_agents=8, providers=()):
         "roles",
         "agents",
         "assignments",
-    }:
+    }
+    if not isinstance(data, dict) or not required <= data.keys() <= required | {"failure_policy"}:
         raise ValueError("Invalid plan shape")
+    if "failure_policy" in data and data["failure_policy"] not in FAILURE_POLICIES:
+        raise ValueError("Invalid failure policy")
     version = data["version"]
     if type(version) is not int or version not in (1, 2):
         raise ValueError("Unsupported plan version")
@@ -129,6 +133,8 @@ def compile_plan(data, *, max_agents=8, providers=()):
         "agents": list(agents.values()),
         "assignments": [assignments[step["id"]] for step in ordered],
     }
+    if "failure_policy" in data:
+        plan["failure_policy"] = data["failure_policy"]
     return plan, {"id": key, "steps": ordered}
 
 

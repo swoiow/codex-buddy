@@ -31,6 +31,7 @@ ROLES = {
     "operator": "Execute the explicitly authorized task and report evidence.",
 }
 ACTIVE = ("dispatching", "running", "verifying", "uncertain")
+FAILURE_POLICIES = ("continue_independent", "stop_pending")
 
 
 def utcnow():
@@ -50,6 +51,8 @@ class Jobs:
           role TEXT NOT NULL, prompt TEXT NOT NULL, due TEXT NOT NULL,
           dependencies TEXT NOT NULL, after_turn TEXT, state TEXT NOT NULL,
           turn TEXT, evidence TEXT, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workflow_failure_policies(
+          workflow TEXT PRIMARY KEY, policy TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS workflow_holds(
           workflow TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS turn_results(
@@ -243,6 +246,51 @@ class Jobs:
             )
         ]
 
+    def failure_policy(self, workflow):
+        """Read the authorized policy; legacy workflows have no automatic failure handling."""
+        row = self.db.execute(
+            "SELECT policy FROM workflow_failure_policies WHERE workflow=?", (workflow,)
+        ).fetchone()
+        return row["policy"] if row else None
+
+    def authorize_failure_policy(self, workflow, policy):
+        """Compile the immutable plan policy in the same transaction as job submission."""
+        if policy is None:
+            return
+        if policy not in FAILURE_POLICIES:
+            raise ValueError("Invalid workflow failure policy")
+        self.db.execute(
+            "INSERT OR IGNORE INTO workflow_failure_policies VALUES(?,?)", (workflow, policy)
+        )
+        if self.failure_policy(workflow) != policy:
+            raise ValueError("Workflow failure policy conflict")
+
+    def _settle_failure(self, workflow):
+        """Cancel never-dispatched work, preserving active and completed turns."""
+        policy = self.failure_policy(workflow)
+        if policy is None:
+            return
+        sources = [row for row in self.workflow_jobs(workflow) if row["kind"] == "task"]
+        failed = {row["id"] for row in sources if row["state"] in ("failed", "cancelled")}
+        if not failed:
+            return
+        while True:
+            cancelled = {
+                row["id"]
+                for row in sources
+                if row["state"] == "queued"
+                and row["id"] not in failed
+                and (policy == "stop_pending" or failed.intersection(json.loads(row["dependencies"])))
+            }
+            if not cancelled:
+                break
+            for key in cancelled:
+                self.db.execute(
+                    "UPDATE jobs SET state='cancelled',evidence=? WHERE id=? AND state='queued'",
+                    ("Not dispatched under authorized failure policy: " + policy, key),
+                )
+            failed.update(cancelled)
+
     def handoff(self, job, evidence=None, *, capture_text=False):
         """Return predecessor references, available results and review evidence."""
         result = []
@@ -364,6 +412,12 @@ class Jobs:
             "UPDATE jobs SET state=? WHERE session=? AND turn=? AND state='running'",
             (state, session, turn),
         )
+        if state == "failed":
+            for row in self.db.execute(
+                "SELECT DISTINCT workflow FROM jobs WHERE session=? AND turn=? AND kind='task'",
+                (session, turn),
+            ).fetchall():
+                self._settle_failure(row["workflow"])
 
     def completed(self, session, turn, status):
         """Record a terminal runtime notification and apply its completion policy."""
@@ -393,6 +447,8 @@ class Jobs:
             self.db.execute(
                 "UPDATE jobs SET state=?,evidence=? WHERE id=?", (decision, evidence, key)
             )
+            if row["kind"] == "task" and decision in ("failed", "cancelled"):
+                self._settle_failure(row["workflow"])
         return self.get(key)
 
 

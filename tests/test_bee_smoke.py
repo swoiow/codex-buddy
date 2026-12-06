@@ -257,6 +257,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         "version": 2,
                         "workspace_id": "project",
                         "objective": "Review a project from independent disciplines.",
+                        "failure_policy": "continue_independent",
                         "roles": roles,
                         "agents": [{"id": key, "role_id": key} for key in findings],
                         "assignments": assignments,
@@ -344,37 +345,42 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                     )
                     if failed_branch:
                         assert final["source_counts"] == {"accepted": 3, "failed": 1}
-                        # Current acceptance gate: partial delivery is still blocked.
-                        # Replace this characterization when task failure policy is implemented.
-                        assert summary.status_code == 409
+                        assert final["source_state"] == "partial"
                     else:
                         assert final["source_counts"] == {"accepted": 4}
-                        assert summary.status_code == 200
-                        summary_id = summary.json()["id"]
-                        running_summary = await wait_for(
-                            report,
-                            lambda value: (
-                                value["summary"] and value["summary"]["job"]["state"] == "running"
-                            ),
-                        )
-                        turn = running_summary["summary"]["job"]["turn"]
-                        summary_prompt = turns[turn][2]
-                        assert all(marker in summary_prompt for marker in findings.values())
-                        await finish(turn, "completed", "Audit synthesis")
-                        await wait_for(
-                            report,
-                            lambda value: (
-                                value["summary"]["job"]["state"] == "verifying"
-                                and value["summary"]["runtime"]
-                                and value["summary"]["runtime"]["state"] == "complete"
-                            ),
-                        )
-                        accepted = await client.post(
-                            f"/api/v1/jobs/{summary_id}/review",
-                            json={"decision": "accepted", "evidence": "Delivery checked."},
-                        )
-                        assert accepted.status_code == 200
-                        assert (await report())["summary"]["job"]["state"] == "accepted"
+                    assert summary.status_code == 200
+                    summary_id = summary.json()["id"]
+                    running_summary = await wait_for(
+                        report,
+                        lambda value: (
+                            value["summary"] and value["summary"]["job"]["state"] == "running"
+                        ),
+                    )
+                    turn = running_summary["summary"]["job"]["turn"]
+                    summary_prompt = turns[turn][2]
+                    assert all(
+                        marker in summary_prompt
+                        for key, marker in findings.items()
+                        if not failed_branch or key != "security"
+                    )
+                    if failed_branch:
+                        assert findings["security"] not in summary_prompt
+                        assert source["security"]["job"]["id"] in summary_prompt
+                    await finish(turn, "completed", "Audit synthesis")
+                    await wait_for(
+                        report,
+                        lambda value: (
+                            value["summary"]["job"]["state"] == "verifying"
+                            and value["summary"]["runtime"]
+                            and value["summary"]["runtime"]["state"] == "complete"
+                        ),
+                    )
+                    accepted = await client.post(
+                        f"/api/v1/jobs/{summary_id}/review",
+                        json={"decision": "accepted", "evidence": "Delivery checked."},
+                    )
+                    assert accepted.status_code == 200
+                    assert (await report())["summary"]["job"]["state"] == "accepted"
             finally:
                 await app.stop()
 

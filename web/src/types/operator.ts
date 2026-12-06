@@ -175,6 +175,7 @@ export interface WorkflowReport {
   source_state: string
   source_counts: Partial<Record<JobState, number>>
   source_total: number
+  failure_policy?: FailurePolicy | null
   preparation: TeamWorkflow | null
   sources: ReportEntry[]
   summary: ReportEntry | null
@@ -192,11 +193,13 @@ export interface StageAssignment {
   acceptance: string[]
   depends_on: string[]
 }
+export type FailurePolicy = 'continue_independent' | 'stop_pending'
 export interface ExecutionPlan {
   id: string
   version: 1 | 2
   workspace_id: string
   objective: string
+  failure_policy?: FailurePolicy
   roles: RoleSpec[]
   agents: AgentSpec[]
   assignments: StageAssignment[]

@@ -58,7 +58,7 @@ const canSubmit=computed(()=>operator.canMutate&&!loading.value&&!submitting.val
   report.value.summary_targets.some(item=>item.session===target.value))
 async function summarize(){
   if(!canSubmit.value)return
-  if(!window.confirm('Send all independently accepted review evidence to this summary thread? The synthesis will require its own review.'))return
+  if(!window.confirm(report.value?.source_state==='partial'?'Send successful results for partial synthesis, with failed and cancelled sources disclosed?':'Send all independently accepted review evidence to this summary thread? The synthesis will require its own review.'))return
   submitting.value=true
   try{
     await operator.mutate<Job>('workflows/'+encodeURIComponent(props.workflow)+'/summary',
@@ -105,9 +105,10 @@ async function summarize(){
         </div>
         <div v-else class="border-t border-line pt-3 grid gap-3">
           <h4 class="section-title">Create summary</h4>
-          <p class="help">Only accepted review evidence is sent to the selected thread. Captured runtime text remains separate. No automatic model call or automatic acceptance.</p>
+          <p class="help">Successful source results and review evidence are sent to the selected thread. Failed or cancelled sources are identified as gaps. Synthesis requires its own review.</p>
           <p v-if="report.preparation?.held" class="alert">Workflow dispatch is held; resume the authorized graph before creating a summary.</p>
-          <p v-else-if="report.source_state!=='accepted'" class="alert">All source jobs must receive independent acceptance.</p>
+          <p v-else-if="report.source_state==='partial'" class="alert">Partial delivery: failed and cancelled sources will be disclosed, not treated as successful.</p>
+          <p v-else-if="report.source_state!=='accepted'" class="alert">Source jobs must settle under the authorized failure policy.</p>
           <p v-else-if="!report.summary_targets.length" class="alert">No independent eligible summary thread. For a dynamic workflow, create a reusable thread in the same workspace.</p>
           <label class="field">Summary thread<select v-model="target" data-testid="summary-target" :disabled="!operator.canMutate||loading||!report.can_summarize"><option value="">Select eligible thread</option><option v-for="item in report.summary_targets" :key="item.session" :value="item.session">{{item.label}}</option></select></label>
           <button class="btn btn-primary" data-testid="queue-summary" :disabled="!canSubmit" @click="summarize()">Queue summary</button>

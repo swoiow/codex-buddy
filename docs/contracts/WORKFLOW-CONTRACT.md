@@ -104,11 +104,17 @@ queue. The report contains preparation state, source status counts, source
 job/role/turn identities, predecessor IDs, unaccepted dependencies,
 operator review evidence and exact-turn runtime projection. Runtime text
 obeys the capture flag, and missing/partial/truncated output is not
-acceptance. Failed/cancelled source work blocks summary authorization.
+acceptance. A plan may explicitly authorize `continue_independent` (cancel only
+unreachable descendants) or `stop_pending` (cancel all undispatched stages).
+Active or uncertain work is never silently cancelled; history is preserved.
+Legacy plans without a policy retain their original manual failure handling.
 The report is a projection, not a new state machine.
 
 POST /api/v1/workflows/{workflow_id}/summary accepts only a server-authorized
-session. All original source jobs must be manually accepted with evidence.
+session. All original source jobs must be manually accepted with evidence,
+or a policy-authorized workflow must be settled with at least one accepted
+source and failed/cancelled sources. Partial synthesis depends only on accepted
+sources and identifies all missing source IDs and states.
 The summary is a distinct kind of ordinary Jobs Ledger job in the same
 workflow, depends on every original source, uses a stable derived UUID and
 requires manual review. One summary per workflow, including a failed or

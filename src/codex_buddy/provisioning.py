@@ -332,6 +332,9 @@ class ThreadProvisioning:
         }
         try:
             with self.db:
+                self.jobs.authorize_failure_policy(
+                    workflow, plan.get("failure_policy") if plan else None
+                )
                 submit_team(
                     self.jobs,
                     (),

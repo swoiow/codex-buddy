@@ -12,6 +12,7 @@ const emit = defineEmits<{queued:[id:string]}>()
 const operator = useOperatorStore()
 const workspace = ref('')
 const objective = ref('')
+const failurePolicy = ref<ExecutionPlan['failure_policy'] | ''>('')
 const roles = ref<RoleSpec[]>([])
 const agents = ref<AgentSpec[]>([])
 const assignments = ref<StageAssignment[]>([])
@@ -85,7 +86,7 @@ const validStructure=computed(()=>
   assignments.value.every((item,index)=>sizeValid(item.stage,100)&&sizeValid(item.task,8000)&&
     lines(item.id).length>0&&lines(item.id).length<=12&&lines(item.id).every(line=>line.length<=1000)&&
     item.depends_on.every(dep=>assignments.value.slice(0,index).some(prior=>prior.id===dep))))
-const valid=computed(()=>editable.value&&validStructure.value&&selectionReady.value&&
+const valid=computed(()=>editable.value&&validStructure.value&&selectionReady.value&&Boolean(failurePolicy.value)&&
   agents.value.every(agent=>agentReady.value[agent.id]!==false)&&
   workspaces.value.some(item=>item.id===workspace.value)&&sizeValid(objective.value,8000))
 function teamContent():TeamContent{
@@ -216,6 +217,7 @@ function review(){
   if(!valid.value)return
   preview.value={
     id:crypto.randomUUID(),version:lifecycle.value?2:1,workspace_id:workspace.value,objective:objective.value.trim(),
+    ...(failurePolicy.value?{failure_policy:failurePolicy.value}:{}),
     roles:roles.value.map(item=>({...item,name:item.name.trim(),base_prompt:item.base_prompt.trim()})),
     agents:agents.value.map(item=>({id:item.id,role_id:item.role_id,...(lifecycle.value&&item.selection?{selection:{...item.selection}}:{})})),
     assignments:assignments.value.map(item=>({...item,stage:item.stage.trim(),task:item.task.trim(),acceptance:lines(item.id),depends_on:dependencies(item)})),
@@ -247,6 +249,7 @@ async function submit(){
         <label class="field">Workspace<select data-testid="plan-workspace" v-model="workspace"><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label>
         <div v-if="operator.capabilities?.features.model_selection" class="grid gap-1"><p class="help">Shared runtime defaults; an agent may override these below.</p><ModelPicker :key="runtimeKey" v-model="selection" v-model:ready="selectionReady"/></div>
         <label class="field">Task objective<textarea data-testid="plan-objective" v-model="objective" rows="3" maxlength="8000"/></label>
+        <label class="field">If a stage fails<select data-testid="plan-failure-policy" v-model="failurePolicy"><option value="">Choose for this task</option><option value="continue_independent">Continue independent branches; skip blocked stages</option><option value="stop_pending">Stop pending stages; let active work finish</option></select></label>
         <PlanningPanel v-if="operator.capabilities?.features.ai_planning" :workspace="workspace" :objective="objective" :library="library" :disabled="!editable" @import="importProposal"/>
         <section v-if="operator.capabilities?.features.profile_assets" class="rounded-lg border border-line p-3 grid gap-2" data-testid="profile-library">
           <div class="flex justify-between items-center"><h4 class="section-title">Optional profile library</h4><button type="button" class="btn" data-testid="profile-refresh" @click="refreshProfiles">Refresh</button></div>
@@ -300,6 +303,7 @@ async function submit(){
           <p class="help">{{item.depends_on.length}} accepted predecessor(s) required</p>
         </article>
         <p class="help">Workspace: {{preview.workspace_id}} · {{preview.selection?.model||'Runtime default'}}. Every assignment requires manual acceptance.</p>
+        <p class="help">On failure: {{preview.failure_policy==='stop_pending'?'Stop pending stages; let active work finish':'Continue independent branches; skip blocked stages'}}. Successful results remain available for partial synthesis.</p>
         <div class="flex flex-wrap gap-2"><button type="button" class="btn" data-testid="plan-edit" :disabled="submitting" @click="preview=null">Edit plan</button><button type="button" class="btn btn-primary" data-testid="plan-authorize" :disabled="submitting||!operator.canMutate" @click="submit">Authorize and queue</button></div>
       </template>
     </aside>

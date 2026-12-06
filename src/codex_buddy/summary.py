@@ -4,6 +4,8 @@ from uuid import UUID, uuid5
 
 from cells import json
 
+from .store import encode
+
 
 TERMINAL_FAILURE = {"failed", "cancelled"}
 SUMMARY_PROMPT = (
@@ -84,11 +86,20 @@ class WorkflowReports:
             row["state"] == "accepted" and row["completion_policy"] == "manual" and row["evidence"]
             for row in sources
         )
+        policy = self.jobs.failure_policy(workflow)
+        partial = (
+            policy is not None
+            and bool(counts.get("accepted"))
+            and bool(TERMINAL_FAILURE & counts.keys())
+            and all(row["state"] in TERMINAL_FAILURE | {"accepted"} for row in sources)
+        )
         if preparation is not None and preparation["state"] != "submitted":
             state = preparation["state"]
-            accepted = False
+            accepted = partial = False
         elif accepted:
             state = "accepted"
+        elif partial:
+            state = "partial"
         elif TERMINAL_FAILURE & counts.keys():
             state = "blocked"
         elif counts.get("uncertain"):
@@ -101,13 +112,16 @@ class WorkflowReports:
             state = "queued"
         held = bool(preparation and preparation.get("held"))
         targets = (
-            self._targets(sources, preparation) if accepted and not summaries and not held else []
+            self._targets(sources, preparation)
+            if (accepted or partial) and not summaries and not held
+            else []
         )
         return {
             "workflow_id": workflow,
             "source_state": state,
             "source_counts": counts,
             "source_total": len(sources),
+            "failure_policy": policy,
             "preparation": preparation,
             "sources": [self._entry(row, by_id) for row in sources],
             "summary": self._entry(summaries[0], by_id) if summaries else None,
@@ -116,7 +130,7 @@ class WorkflowReports:
         }
 
     def enqueue(self, workflow_id, session):
-        """Append one manual-review job after every original source is accepted."""
+        """Append one manual-review synthesis of successful settled sources."""
         if not isinstance(session, str):
             raise ValueError("Invalid summary target")
         report = self.read(workflow_id)
@@ -130,14 +144,26 @@ class WorkflowReports:
         if session not in {target["session"] for target in report["summary_targets"]}:
             raise ValueError("Summary not authorized")
         workflow = report["workflow_id"]
+        sources = [item["job"] for item in report["sources"]]
+        missing = [
+            {"job_id": item["id"], "state": item["state"]}
+            for item in sources
+            if item["state"] != "accepted"
+        ]
+        prompt = SUMMARY_PROMPT
+        if missing:
+            prompt += (
+                "\nPartial delivery only. These sources did not succeed; disclose each gap: "
+                + encode(missing)
+            )
         return self.jobs.enqueue(
             {
                 "id": str(uuid5(UUID(workflow), "codex-buddy:summary")),
                 "workflow": workflow,
                 "session": session,
                 "role": "operator",
-                "prompt": SUMMARY_PROMPT,
-                "depends_on": [item["job"]["id"] for item in report["sources"]],
+                "prompt": prompt,
+                "depends_on": [item["id"] for item in sources if item["state"] == "accepted"],
             },
             kind="summary",
         )

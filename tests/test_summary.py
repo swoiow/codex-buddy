@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.composition import compile_plan
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
@@ -208,6 +209,81 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             with pytest.raises(ValueError):
                 provision.sessions.transition(same["id"], "retire")
             assert jobs.claim(selected, "app-server")["id"] == summary["id"]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("policy", ["continue_independent", "stop_pending"])
+def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, policy):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        catalog = {"one": {"path": root, "label": "One"}}
+        store, jobs, _, provision, reports = context(config(), catalog)
+        try:
+            data = {
+                "id": str(uuid4()),
+                "version": 2,
+                "workspace_id": "one",
+                "objective": "Review independent project areas",
+                "failure_policy": policy,
+                "roles": [{"id": "reviewer", "name": "Reviewer", "base_prompt": "Review"}],
+                "agents": [{"id": key, "role_id": "reviewer"} for key in ("a", "b", "c", "d")],
+                "assignments": [
+                    {
+                        "id": key,
+                        "agent_id": key,
+                        "stage": key,
+                        "task": "Review area",
+                        "acceptance": ["Provide evidence"],
+                        "depends_on": deps,
+                    }
+                    for key, deps in (("a", []), ("b", []), ("c", ["a"]), ("d", []))
+                ],
+            }
+            plan, manifest = compile_plan(data)
+            provision.enqueue(manifest, root, plan=plan)
+            created = []
+
+            async def create(path, selection):
+                thread = f"thread-{len(created)}"
+                created.append(thread)
+                return thread
+
+            for _ in range(5):
+                await provision.advance({root}, create)
+            rows = {job["session"]: job for job in jobs.workflow_jobs(data["id"])}
+            a, b, c, d = [rows[thread] for thread in created]
+            assert jobs.claim(a["session"], "app-server")["id"] == a["id"]
+            jobs.bind(a["id"], "failed-turn")
+            assert jobs.claim(b["session"], "app-server")["id"] == b["id"]
+            jobs.bind(b["id"], "successful-turn")
+            jobs.completed(a["session"], "failed-turn", "failed")
+            assert jobs.get(c["id"])["state"] == "cancelled"
+            assert jobs.claim(c["session"], "app-server") is None
+            assert jobs.get(b["id"])["state"] == "running"
+            if policy == "continue_independent":
+                complete(jobs, d, "independent-turn")
+                jobs.review(d["id"], "accepted", "Independent evidence")
+            else:
+                assert jobs.get(d["id"])["state"] == "cancelled"
+                assert jobs.claim(d["session"], "app-server") is None
+            jobs.completed(b["session"], "successful-turn", "completed")
+            jobs.review(b["id"], "accepted", "Successful evidence")
+            assert provision.capacity_used() == 0
+            provision.enqueue_session(
+                {"id": str(uuid4()), "name": "Summary", "workspace_id": "one"}
+            )
+            await provision.advance({root}, create)
+            report = reports.read(data["id"])
+            assert report["source_state"] == "partial"
+            summary = reports.enqueue(data["id"], created[-1])
+            expected = {b["id"]} | ({d["id"]} if policy == "continue_independent" else set())
+            assert {item["job_id"] for item in jobs.handoff(summary)} == expected
+            assert a["id"] in summary["prompt"] and c["id"] in summary["prompt"]
+            assert jobs.claim(created[-1], "app-server")["id"] == summary["id"]
+            assert jobs.get(a["id"])["turn"] == "failed-turn"
         finally:
             store.close()
 
