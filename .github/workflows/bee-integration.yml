@@ -29,26 +29,72 @@ jobs:
           python-version: '3.14'
       - name: Install authorized Bee wheel and Buddy dependencies
         env:
-          GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI || vars.GH_BEE_ASGI_URI }}
+          GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
           PIP_INDEX_URL: ${{ secrets.BEE_PIP_INDEX_URL }}
         shell: bash
         run: |
           set -euo pipefail
           export PIP_DISABLE_PIP_VERSION_CHECK=1
           export PIP_NO_CACHE_DIR=1
-          # Never publish pip diagnostics containing signed URLs or credentials.
+          # Never publish raw installer diagnostics or URL-derived filenames.
+          [[ -n "$PIP_INDEX_URL" ]] || unset PIP_INDEX_URL
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          diagnose() {
+            python - "$temp/pip.log" <<'PY'
+          import pathlib, re, sys
+          message = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          lower = message.lower()
+          codes = sorted(set(re.findall(r'\b(?:401|403|404|410|429|500|502|503|504)\b(?=\s+(?:client|server|error|forbidden|unauthorized|not found|too many))', lower)))
+          if codes:
+              print("Installer HTTP status:", ", ".join(codes))
+          patterns = [
+              ("not a supported wheel", "Wheel tags incompatible with runner"),
+              ("invalid wheel", "Invalid wheel archive or metadata"),
+              ("not a valid wheel filename", "Invalid wheel filename"),
+              ("requires a different python", "Python version incompatible"),
+              ("no matching distribution", "No matching dependency distribution"),
+              ("could not find a version that satisfies", "Dependency candidate unavailable"),
+              ("resolutionimpossible", "Dependency version conflict"),
+              ("certificate_verify_failed", "TLS certificate validation failed"),
+              ("connection refused", "Connection refused"),
+              ("temporary failure in name resolution", "DNS resolution failed"),
+              ("read timed out", "Download timed out"),
+              ("invalid requirement", "Invalid package requirement or URI"),
+              ("not a zip file", "Response is not a valid ZIP wheel"),
+              ("metadata has", "Wheel project metadata mismatch"),
+          ]
+          found = [label for pattern, label in patterns if pattern in lower]
+          for label in found:
+              print(label)
+          if not codes and not found:
+              print("Unclassified installer error; raw output withheld.")
+          PY
+          }
           if [[ -n "$GH_BEE_ASGI_URI" ]]; then
-            echo 'Installing Bee-ASGI from configured wheel URI.'
-            if ! python -m pip install "bee-asgi[rt-dev] @ $GH_BEE_ASGI_URI" >/dev/null 2>&1; then
-              echo 'Bee-ASGI wheel installation failed; verify authorized URI, Python 3.14 wheel compatibility and dependencies.'
+            echo 'Downloading Bee-ASGI wheel (without dependencies).'
+            if ! python -m pip download --no-deps --dest "$temp" "bee-asgi @ $GH_BEE_ASGI_URI" >"$temp/pip.log" 2>&1; then
+              diagnose
               exit 1
             fi
-          elif [[ -z "$PIP_INDEX_URL" ]]; then
+            shopt -s nullglob
+            wheels=("$temp"/*.whl)
+            if [[ "${#wheels[@]}" != 1 ]]; then
+              echo 'Expected exactly one downloaded wheel.'
+              exit 1
+            fi
+            echo 'Wheel download completed; resolving exact wheel and Buddy together.'
+            if ! python -m pip install "${wheels[0]}[rt-dev]" -e '.[test]' >"$temp/pip.log" 2>&1; then
+              diagnose
+              exit 1
+            fi
+          elif [[ -n "${PIP_INDEX_URL:-}" ]]; then
+            if ! python -m pip install -e '.[test]' >"$temp/pip.log" 2>&1; then
+              diagnose
+              exit 1
+            fi
+          else
             echo 'Configure GH_BEE_ASGI_URI or BEE_PIP_INDEX_URL in the protected environment.'
-            exit 1
-          fi
-          if ! python -m pip install -e '.[test]' >/dev/null 2>&1; then
-            echo 'Buddy dependency resolution failed; verify Bee-ASGI version and dependency availability.'
             exit 1
           fi
           if ! python -m pip check >/dev/null 2>&1; then
