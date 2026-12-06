@@ -30,9 +30,7 @@ class ManagedSessions:
             )
 
     def _row(self, key):
-        return self.db.execute(
-            "SELECT * FROM managed_sessions WHERE id=?", (key,)
-        ).fetchone()
+        return self.db.execute("SELECT * FROM managed_sessions WHERE id=?", (key,)).fetchone()
 
     def _allowed(self, row, allowed_roots=None):
         item = self.catalog.get(row["workspace_id"])
@@ -139,6 +137,8 @@ class ManagedSessions:
         if not isinstance(name, str) or not 0 < len(name.strip()) <= 100:
             raise ValueError("Invalid session name")
         name = name.strip()
+        if not isinstance(workspace, str) or workspace not in self.catalog:
+            raise ValueError("Select an explicit workspace_id")
         root = select_workspace(self.catalog, data)
         if not self.runtime_url:
             raise ValueError("App Server is not configured")

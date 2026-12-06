@@ -5,6 +5,7 @@ import { useObserverStore } from '../stores/observer'
 import { roleLabel, shortId, threadLabel, titleOf } from '../domain/jobs'
 import { roles, type Job, type NewJob, type Role, type TeamWorkflow } from '../types/operator'
 
+const props = defineProps<{ preferredThread?: string }>()
 const emit = defineEmits<{ queued: [id: string] }>()
 const operator = useOperatorStore()
 const observer = useObserverStore()
@@ -13,9 +14,6 @@ const workspace = ref('')
 const workspaces = computed(() => operator.capabilities?.workspaces ?? [])
 watch(workspaces, list => {
   if (!list.some(item => item.id === workspace.value)) workspace.value = list[0]?.id ?? ''
-}, { immediate: true })
-watch(() => operator.capabilities?.features, features => {
-  if (features && !features.static_jobs && features.dynamic_teams && transport.value === 'app-server') transport.value = 'workspace'
 }, { immediate: true })
 const role = ref<Role>('operator')
 const target = ref('')
@@ -27,21 +25,40 @@ const runtimeOnly = ref(false)
 const formError = ref('')
 const threadTargets = computed(() => {
   const bound = operator.snapshot?.role_threads[role.value]
-  return bound ? [bound] : operator.snapshot?.configured_threads ?? []
+  const configured = bound ? [bound] : operator.snapshot?.configured_threads ?? []
+  const reusable = operator.sessions.filter(session => session.available && session.thread_id)
+    .map(session => session.thread_id!)
+  return [...new Set([...configured, ...reusable])]
 })
 const hookTargets = computed(() => observer.status === 'connected'
   ? observer.hookTargets.filter(event => !operator.snapshot?.configured_threads.includes(event.session_id)
-    && !operator.workflows.some(workflow => workflow.threads.some(thread => thread.thread_id === event.session_id)))
+    && !operator.workflows.some(workflow => workflow.threads.some(thread => thread.thread_id === event.session_id))
+    && !operator.sessions.some(session => session.thread_id === event.session_id))
   : [])
 const chosenHook = computed(() => hookTargets.value.find(event => event.session_id === target.value && event.turn_id === hookTurn.value))
 const chosenThread = computed(() => operator.snapshot?.threads.find(thread => thread.thread_id === target.value))
 const candidates = computed(() => operator.jobs.filter(job => job.session === target.value && job.state === 'accepted'))
 watch([threadTargets, transport], () => {
+  if (transport.value === 'app-server' && !threadTargets.value.length && operator.dynamicEnabled) {
+    transport.value = 'workspace'
+    return
+  }
   if (transport.value === 'app-server' && !threadTargets.value.includes(target.value)) {
     target.value = threadTargets.value.includes(operator.snapshot?.default_thread ?? '')
       ? operator.snapshot!.default_thread! : threadTargets.value[0] ?? ''
   }
 }, { immediate: true })
+watch(() => props.preferredThread, thread => {
+  if (thread && threadTargets.value.includes(thread)) {
+    transport.value = 'app-server'
+    target.value = thread
+  }
+}, { immediate: true })
+function displayThread(id: string) {
+  const session = operator.sessions.find(item => item.thread_id === id)
+  return session ? session.name + ' · ' + (workspaces.value.find(item => item.id === session.workspace_id)?.label || session.workspace_id)
+    : threadLabel(id, operator.snapshot)
+}
 watch(transport, value => {
   if (value === 'hook') { target.value = ''; hookTurn.value = ''; predecessors.value = [] }
 }, { flush: 'sync' })
@@ -102,19 +119,19 @@ async function submit() {
     <form class="grid gap-4" @submit.prevent="submit">
       <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
         <div class="flex flex-wrap gap-1 rounded-lg bg-canvas p-1" role="group" aria-label="Execution mode">
-          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'"  :disabled="!operator.capabilities?.features.static_jobs" @click="transport='app-server'">Existing thread</button>
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'"  :disabled="!threadTargets.length" @click="transport='app-server'">Existing thread</button>
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='workspace'?'bg-white shadow-sm':''" :aria-pressed="transport==='workspace'" :disabled="!operator.dynamicEnabled" @click="transport='workspace'">New workspace thread</button>
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='hook'?'bg-white shadow-sm':''" :aria-pressed="transport==='hook'" @click="transport='hook'">CLI continuation</button>
         </div>
         <label class="field">Role<select v-model="role"><option v-for="r in roles" :key="r" :value="r">{{ roleLabel[r] }}</option></select></label>
         <template v-if="transport==='app-server'">
-          <label class="field">Execution target<select v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ threadLabel(id, operator.snapshot) }}</option></select></label>
-          <p v-if="!threadTargets.length" class="alert">No configured App Server thread for this role. Configure one on the backend.</p>
+          <label class="field">Execution target<select v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ displayThread(id) }}</option></select></label>
+          <p v-if="!threadTargets.length" class="alert">No available thread for this role. Create or resume a reusable thread.</p>
           <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits until the session is eligible.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
         </template>
         <template v-else-if="transport==='workspace'">
           <label class="field">Workspace<select aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
-          <p class="help">Buddy provisions a new read-only thread using the selected server-authorized root. The task uses the existing workflow ledger and requires independent review. This is not a reusable session yet.</p>
+          <p class="help">Buddy provisions a new read-only thread using the selected server-authorized root. The task uses the existing workflow ledger and requires independent review. This task thread is isolated to its workflow. Create a reusable thread from Threads to keep the conversation.</p>
         </template>
         <template v-else>
           <label class="field">Observed CLI turn<select :value="chosenHook ? String(chosenHook.seq) : ''" @change="chooseHook" required><option value="">Select an observed active turn</option><option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">{{ shortId(event.session_id) }} · {{ event.kind }} · {{ shortId(event.turn_id || '') }}</option></select></label>

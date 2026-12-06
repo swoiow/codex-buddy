@@ -20,7 +20,7 @@ let timer:ReturnType<typeof setTimeout>|undefined
 const deps = computed(() => dependenciesOf(props.job).map(id=>({id,job:operator.jobs.find(j=>j.id===id)})))
 const activity = computed(() => props.job.turn
   ? observer.events.filter(event=>event.session_id===props.job.session && event.turn_id===props.job.turn).slice(-100).reverse() : [])
-const target = computed(()=>operator.snapshot?.threads.find(thread=>thread.thread_id===props.job.session&&thread.active_turn===props.job.turn&&thread.busy))
+const target = computed(()=>operator.snapshot?.threads.find(thread=>thread.thread_id===props.job.session&&thread.active_turn===props.job.turn&&thread.busy&&!operator.sessions.some(item=>item.thread_id===thread.thread_id&&!item.available)))
 const terminal = computed(()=>['verifying','accepted','failed','uncertain'].includes(props.job.state))
 const canReview = computed(()=>['verifying','uncertain','queued'].includes(props.job.state)&&operator.canMutate)
 const tabs = ['Result','Activity','Evidence','Details']

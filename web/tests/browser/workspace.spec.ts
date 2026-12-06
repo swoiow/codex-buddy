@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest } from '../../src/types/operator'
+import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession } from '../../src/types/operator'
 
 const credential = 'fixture-operator'
 const now = '2026-12-04T18:00:00Z'
@@ -21,6 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
+    sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
   }
   await page.route('**/health', route => route.fulfill({json:{status:'ok',mode:model.mode,managed_threads:['primary-thread']}}))
   await page.route('**/api/v1/**', async route => {
@@ -30,7 +31,22 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:false,provider_selection:false,reusable_threads:false,schedule_editing:false,automatic_summary:false},workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:false,provider_selection:false,reusable_threads:true,schedule_editing:false,automatic_summary:false},workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='sessions'&&body){
+      model.creations.push(body)
+      const item:ManagedSession={...body,thread_id:null,state:'queued',created:now,updated:now,available:false,configuration_available:true,connected:false,busy:false,can_pause:false,can_resume:false,can_retire:true}
+      model.sessions.unshift(item);return route.fulfill({json:item})
+    }
+    if(path==='sessions')return route.fulfill({json:{sessions:model.sessions.map(item=>{
+      const idle=!model.jobs.some(job=>job.session===item.thread_id&&!['accepted','failed','cancelled'].includes(job.state))
+      return {...item,available:item.state==='ready',can_pause:item.state==='ready'&&idle,can_resume:item.state==='paused'&&idle,can_retire:['queued','ready','paused'].includes(item.state)&&idle}
+    })}})
+    if(path.startsWith('sessions/')&&path.endsWith('/lifecycle')){
+      const item=model.sessions.find(session=>session.id===path.split('/')[1])!
+      model.lifecycle.push(body.action)
+      item.state=body.action==='pause'?'paused':body.action==='resume'?'ready':'retired'
+      return route.fulfill({json:item})
+    }
     if(path==='threads'&&!model.staticThreads)return route.fulfill({json:{threads:[],configured_threads:[],default_thread:null,role_threads:{},capture_text:true,approvals_enabled:true}})
     if(path==='threads')return route.fulfill({json:{
       threads:[{thread_id:'primary-thread',busy:false,active_turn:null}],
@@ -239,4 +255,46 @@ test('new task selects an authorized workspace without any configured thread',as
   expect(model.submissions).toHaveLength(0)
   await expect(page.getByRole('heading',{name:'Thread preparation'})).toBeVisible()
   await expect(page.getByRole('heading',{name:'Thread preparation'}).locator('..').getByText('Beta workspace',{exact:true})).toBeVisible()
+})
+
+
+test('reusable thread creation, two tasks, pause resume and retirement',async({page})=>{
+  const model=await fixture(page)
+  model.staticThreads=false
+  await page.goto('/')
+  await unlock(page)
+  await page.getByRole('button',{name:'Threads',exact:true}).click()
+  await page.getByLabel('Thread name',{exact:true}).fill('Research thread')
+  await page.getByLabel('Workspace',{exact:true}).selectOption('beta')
+  await page.getByRole('button',{name:'Create thread',exact:true}).click()
+  await expect.poll(()=>model.creations.length).toBe(1)
+  expect(model.creations[0]).toMatchObject({name:'Research thread',workspace_id:'beta'})
+  await expect(page.getByRole('heading',{name:'Research thread',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Use for task',exact:true})).toHaveCount(0)
+  model.sessions[0].state='ready';model.sessions[0].thread_id='owned-reusable-thread'
+  await page.getByRole('button',{name:'Refresh',exact:true}).click()
+  await page.getByRole('button',{name:'Use for task',exact:true}).click()
+  await expect(page.getByLabel('Execution target')).toHaveValue('owned-reusable-thread')
+  for(const instruction of ['First research task','Continue prior conversation']){
+    await page.getByLabel('Task instruction').fill(instruction)
+    await page.getByRole('button',{name:'Queue task',exact:true}).click()
+    await expect.poll(()=>model.submissions.some(job=>job.prompt===instruction)).toBe(true)
+  }
+  expect(model.submissions.map(job=>job.session)).toEqual(['owned-reusable-thread','owned-reusable-thread'])
+  expect(model.creations).toHaveLength(1)
+  await page.getByRole('button',{name:'Threads',exact:true}).click()
+  await expect(page.getByRole('button',{name:'Pause management'})).toBeDisabled()
+  for(const job of model.jobs)job.state='accepted'
+  await page.getByRole('button',{name:'Refresh',exact:true}).click()
+  await page.getByRole('button',{name:'Pause management'}).click()
+  await expect(page.getByRole('button',{name:'Resume management'})).toBeVisible()
+  await page.getByRole('button',{name:'Resume management'}).click()
+  await expect(page.getByRole('button',{name:'Use for task'})).toBeVisible()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Retire locally'}).click()
+  await expect(page.getByRole('heading',{name:'Research thread',exact:true})).toHaveCount(0)
+  await page.getByLabel('Show retired threads').check()
+  await expect(page.getByRole('heading',{name:'Research thread',exact:true})).toBeVisible()
+  expect(model.lifecycle).toEqual(['pause','resume','retire'])
+  expect(model.sessions[0].thread_id).toBe('owned-reusable-thread')
 })

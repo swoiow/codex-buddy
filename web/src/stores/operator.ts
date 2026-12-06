@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
-import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
+import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
 
 export const useOperatorStore = defineStore('operator', () => {
   const connection = useConnectionStore()
@@ -14,6 +14,7 @@ export const useOperatorStore = defineStore('operator', () => {
   const approvals = ref<ApprovalRequest[]>([])
   const history = ref<ApprovalRecord[]>([])
   const workflows = ref<TeamWorkflow[]>([])
+  const sessions = ref<ManagedSession[]>([])
   const dynamicEnabled = ref(false)
   const busy = ref(false)
   const error = ref('')
@@ -34,6 +35,7 @@ export const useOperatorStore = defineStore('operator', () => {
     approvals.value = []
     history.value = []
     workflows.value = []
+    sessions.value = []
     dynamicEnabled.value = false
     lastSync.value = null
   }
@@ -70,11 +72,12 @@ export const useOperatorStore = defineStore('operator', () => {
       if (!valid() || !connection.writeEnabled) return false
       const threads = await get<ThreadSnapshot>('threads')
       if (!valid() || !connection.writeEnabled) return false
-      const [queue, facts, inbox, teams] = await Promise.all([
+      const [queue, facts, inbox, teams, managed] = await Promise.all([
         get<{ jobs: Job[] }>('jobs'),
         get<{ providers: Provider[] }>('facts'),
         get<{ pending: ApprovalRequest[]; history: ApprovalRecord[] }>('approvals'),
         get<{ enabled: boolean; workflows: TeamWorkflow[] }>('teams/dynamic'),
+        get<{ sessions: ManagedSession[] }>('sessions'),
       ])
       if (!valid() || !connection.writeEnabled) return false
       capabilities.value = catalog
@@ -84,6 +87,7 @@ export const useOperatorStore = defineStore('operator', () => {
       approvals.value = inbox.pending
       history.value = inbox.history
       workflows.value = teams.workflows
+      sessions.value = managed.sessions
       dynamicEnabled.value = catalog.features.dynamic_teams && teams.enabled
       lastSync.value = Date.now()
       status.value = 'ready'
@@ -153,7 +157,7 @@ export const useOperatorStore = defineStore('operator', () => {
     if (fresh && current === generation && status.value === 'ready' &&
       window.confirm('Have you inspected the ledger and runtime? This only clears the UI warning; it does not retry or resolve a server job.')) uncertain.value = ''
   }
-  return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, dynamicEnabled,
+  return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
     readEvidence, readFact, reconcile }
 })

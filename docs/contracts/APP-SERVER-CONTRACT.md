@@ -11,7 +11,7 @@ RPC forwarding endpoint.
 | initialize, initialized | Connection handshake |
 | thread/resume | Resume a dedicated thread; changes loaded state |
 | thread/items/list | Exact-turn persisted evidence projection |
-| thread/start | Restricted dynamic workflow provisioning |
+| thread/start | Restricted workspace thread provisioning |
 | turn/start | Dispatch a claimed job |
 | turn/steer, turn/interrupt | Control an exact observed active turn |
 
@@ -26,7 +26,8 @@ All routes below require write mode and the operator bearer token.
 GET `/api/v1/capabilities` returns contract version 1, configured feature
 flags and workspace identities, labels and read-only policy. It does not
 imply runtime connectivity or expose workspace roots. Unsupported model,
-provider, reusable-thread, schedule-editing and summary features are false.
+provider, schedule-editing and summary features are false. Reusable threads
+are enabled when authorized workspace roots are configured.
 
 - GET `/api/v1/threads` lists connected owned threads and observed active turns.
   The authenticated response also includes `configured_threads`,
@@ -42,6 +43,30 @@ provider, reusable-thread, schedule-editing and summary features are false.
   `id`, `digest` and explicit `accept` or `decline`.
 - POST `/api/v1/turns/evidence` takes `thread_id` and `turn_id` and
   returns the stored projection of an observed terminal turn.
+
+## Reusable managed threads
+
+GET /api/v1/sessions lists non-retired reusable sessions and up to 50
+recent retired records. POST /api/v1/sessions takes a stable UUID
+`id`, `name` and explicit `workspace_id`. It persists an allocation
+request before calling thread/start, and is idempotent for the same
+identity and configuration. The existing provisioning service handles
+allocation for both workflows and reusable sessions. The returned state
+is queued, creating, ready, paused, uncertain or retired. Readiness is
+separate from connection and busy state; only a ready session with an
+unchanged canonical workspace and App Server URL accepts new jobs.
+
+POST /api/v1/sessions/{session_id}/lifecycle takes `action` equal to
+pause, resume or retire. These are local management actions, not Codex
+archive/delete/interrupt commands. Pause and retirement require no
+nonterminal jobs, queued evidence or observed active runtime turn.
+A queued unallocated session may be retired. Resume reuses the original
+thread ID and read-only policy; no implicit turn is started. Retired
+identities remain owned, and cannot be reused as hook targets.
+Uncertain creation cannot be retried or retired without reconciliation
+(not yet implemented). Ready, paused and uncertain reusable reservations
+count toward the shared provisioning limit of 16, as do queued or
+uncertain dynamic allocations. No raw root or runtime URL is projected.
 
 ## Approval boundary
 

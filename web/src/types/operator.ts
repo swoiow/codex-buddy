@@ -127,3 +127,20 @@ export interface Capabilities {
   }
   workspaces: WorkspaceOption[]
 }
+
+export interface ManagedSession {
+  id: string
+  name: string
+  workspace_id: string
+  thread_id: string | null
+  state: 'queued' | 'creating' | 'ready' | 'paused' | 'uncertain' | 'retired'
+  created: string
+  updated: string
+  available: boolean
+  configuration_available: boolean
+  connected: boolean
+  busy: boolean
+  can_pause: boolean
+  can_resume: boolean
+  can_retire: boolean
+}

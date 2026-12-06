@@ -73,3 +73,9 @@ cursor. Reconnect uses bounded retry and deduplicates committed sequences.
 A mutation is never automatically retried. Ambiguous delivery blocks new
 UI commands until the operator refreshes and explicitly acknowledges
 reconciliation; clearing the UI warning does not resolve a server job.
+
+The Threads workspace creates named reusable sessions and uses their
+server-projected availability and lifecycle flags. A ready session may
+be selected directly in the existing task composer; paused, retired or
+configuration-blocked sessions are not selectable. Operator snapshots
+include session state independently of live connection state.

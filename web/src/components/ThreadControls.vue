@@ -6,7 +6,7 @@ import StatusPill from './StatusPill.vue'
 const operator=useOperatorStore()
 const selected=ref('')
 const text=ref('')
-const threads=computed(()=>operator.snapshot?.threads??[])
+const threads=computed(()=>(operator.snapshot?.threads??[]).filter(thread=>!operator.sessions.some(item=>item.thread_id===thread.thread_id&&!item.available)))
 const target=computed(()=>threads.value.find(thread=>thread.thread_id===selected.value))
 watch(threads,items=>{if(!items.some(thread=>thread.thread_id===selected.value)){selected.value=items[0]?.thread_id??'';text.value=''}},{immediate:true})
 watch(selected,()=>text.value='')

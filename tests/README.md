@@ -8,7 +8,7 @@ The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
 They cover read-only gating, token failure, target selection, queue/review,
 ambiguous delivery, visual team dependencies, exact approval decisions,
 observer cursor replay, named workspace selection without an existing
-thread, and a phone viewport. These tests do not prove
+thread, reusable thread lifecycle and a phone viewport. These tests do not prove
 compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Live acceptance
@@ -75,3 +75,14 @@ Before App Server testing, record `codex --version` and run
     deliberate control command, submit a dynamic workflow, and inspect
     runtime evidence separately from manual review. A successful Vite build
     alone does not prove these interactions.
+
+17. Reusable session: create a named thread in a configured workspace. Wait
+    for allocation, queue two benign tasks, and verify the same thread ID
+    is used with its prior context after independent acceptance. Confirm
+    pause/retire are blocked during queued, running, verifying, uncertain
+    or evidence-pending work. Pause, restart Buddy, resume, and verify
+    thread/resume uses the same ID, cwd and read-only policy without another
+    thread/start. Retire locally, confirm new jobs and Hook dispatch are
+    rejected and native Codex history remains. Change the workspace root
+    or App Server URL, and confirm reuse is blocked. Simulate lost creation
+    response; no duplicate allocation may be attempted.

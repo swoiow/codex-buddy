@@ -11,14 +11,16 @@ import TeamBuilder from './components/TeamBuilder.vue'
 import ApprovalInbox from './components/ApprovalInbox.vue'
 import ObserverView from './components/ObserverView.vue'
 import SettingsView from './components/SettingsView.vue'
+import ThreadsView from './components/ThreadsView.vue'
 
 const connection=useConnectionStore()
 const operator=useOperatorStore()
 const observer=useObserverStore()
-const pages=['Tasks','Teams','Schedules','Approvals','Observer','Settings'] as const
+const pages=['Tasks','Threads','Teams','Schedules','Approvals','Observer','Settings'] as const
 type Page=typeof pages[number]
 const page=ref<Page>('Tasks')
 const selected=ref('')
+const preferredThread=ref('')
 const operatorToken=ref('')
 let healthTimer:ReturnType<typeof setInterval>|undefined
 let dataTimer:ReturnType<typeof setInterval>|undefined
@@ -27,6 +29,7 @@ const authenticated=computed(()=>operator.status==='ready'||operator.status==='s
 const scheduled=computed(()=>operator.jobs.filter(job=>job.state==='queued'&&new Date(job.due).getTime()>Date.now()).sort((a,b)=>a.due.localeCompare(b.due)))
 const pageHelp:Record<Page,string>={
   Tasks:'Create authorized work, inspect progress, and review results.',
+  Threads:'Create and reuse named, workspace-bound conversations.',
   Teams:'Compose independent roles and acceptance-gated dependencies.',
   Schedules:'Inspect queued future executions and configure recurring work.',
   Approvals:'Review runtime requests that need an explicit decision.',
@@ -35,6 +38,7 @@ const pageHelp:Record<Page,string>={
 }
 function navigate(next:Page){page.value=next}
 function select(id:string){selected.value=id;page.value='Tasks'}
+function useThread(id:string){preferredThread.value=id;page.value='Tasks'}
 async function unlock(){
   const token=operatorToken.value
   operatorToken.value=''
@@ -44,7 +48,7 @@ watch(()=>[connection.status,connection.health?.mode],()=>{
   if(connection.status==='online'&&connection.health?.mode==='read-only'&&operator.hasSession)operator.lock('Backend switched to read-only.')
   if(connection.writeEnabled&&operator.hasSession)void operator.refresh()
 })
-watch(()=>operator.hasSession,has=>{if(!has)selected.value=''})
+watch(()=>operator.hasSession,has=>{if(!has){selected.value='';preferredThread.value=''}})
 onMounted(()=>{
   void connection.refresh()
   healthTimer=setInterval(()=>void connection.refresh(),4000)
@@ -89,9 +93,10 @@ onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.
         <template v-else>
           <p v-if="protectedPage&&operator.status==='stale'" class="alert mb-4">Showing the last snapshot. Reconnect before issuing commands.</p>
           <div v-if="page==='Tasks'" class="grid gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
-            <aside class="self-start grid gap-3 xl:sticky xl:top-4"><TaskComposer @queued="select"/><button class="btn" :disabled="!operator.canMutate" @click="navigate('Teams')">Build a multi-agent team</button></aside>
+            <aside class="self-start grid gap-3 xl:sticky xl:top-4"><TaskComposer :preferred-thread="preferredThread" @queued="select"/><button class="btn" :disabled="!operator.canMutate" @click="navigate('Teams')">Build a multi-agent team</button></aside>
             <TaskWorkspace :selected="selected" @select="select"/>
           </div>
+          <ThreadsView v-else-if="page==='Threads'" @use="useThread"/>
           <TeamBuilder v-else-if="page==='Teams'" @queued="select"/>
           <section v-else-if="page==='Schedules'" class="panel grid gap-4"><div><h3 class="title">Scheduled tasks</h3><p class="help mt-1">One-shot future jobs from the durable queue. Recurring cron rules are deployment-owned TOML configuration; they are not editable here.</p></div><div v-if="!scheduled.length" class="empty">No future jobs in this snapshot.</div><article v-for="job in scheduled" :key="job.id" class="flex flex-wrap items-center justify-between gap-3 border border-line rounded-lg p-3"><div class="min-w-0"><p class="font-semibold break-words">{{titleOf(job)}}</p><p class="help">{{formatTime(job.due)}}</p></div><button class="btn" @click="select(job.workflow||job.id)">View task</button></article><button class="btn btn-primary justify-self-start" @click="navigate('Tasks')">Create a scheduled task</button></section>
           <ApprovalInbox v-else-if="page==='Approvals'"/>

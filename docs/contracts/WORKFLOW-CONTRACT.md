@@ -68,8 +68,10 @@ ledger binds the canonical root immutably and the supervisor uses it on
 creation, resume and dispatch. Removing or changing a root prevents new
 allocation/resume for that root; ambiguous preparation remains uncertain.
 A single-step workflow creates an independent read-only task thread using
-the same ledger, not a second execution mechanism. These threads are not
-yet reusable general-purpose sessions.
+the same ledger, not a second execution mechanism. These workflow threads remain isolated. For named, reusable conversations,
+use the managed session lifecycle in [App Server Contract](APP-SERVER-CONTRACT.md).
+Standalone jobs on those sessions use the same Jobs Ledger and per-thread
+acceptance gate; they do not allocate another thread.
 Each step receives a persistent independent thread, including steps with
 the same role. The allocation service persists intent before calling
 Codex; only after all assignments are ready are jobs enqueued atomically.

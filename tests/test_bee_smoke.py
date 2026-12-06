@@ -59,6 +59,14 @@ def test_operator_capability_projection():
                 projection = await client.get("/api/v1/capabilities", headers=headers)
                 assert projection.status_code == 200
                 assert projection.json()["features"]["dynamic_teams"] is False
+                assert projection.json()["features"]["reusable_threads"] is False
+                assert (await client.get("/api/v1/sessions")).status_code == 401
+                assert (await client.get("/api/v1/sessions", headers=headers)).json() == {
+                    "sessions": []
+                }
+                assert (
+                    await client.post("/api/v1/sessions", headers=headers, json={})
+                ).status_code == 403
                 response = await client.get("/api/v1/threads", headers=headers)
                 assert response.status_code == 200
                 assert response.json() == {
