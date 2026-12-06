@@ -26,6 +26,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     planning: [] as PlanningResult[], planningRequests: [] as PlanningRequest[],
     profiles: [] as Profile[], profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
+    reportPolicy: null as ExecutionPlan['failure_policy']|null, summaryAvailable: true,
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
   }
@@ -134,7 +135,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     }
     if(path==='plans'&&body){
       model.plans.push(body)
-      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,state:'queued',threads:body.assignments.map((item:{id:string})=>({step:item.id,state:'queued',thread_id:null}))}
+      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,execution_mode:'native',state:'queued',threads:body.assignments.map((item:{id:string})=>({step:item.id,state:'queued',thread_id:null}))}
       model.workflows.unshift(workflow)
       return route.fulfill({json:workflow})
     }
@@ -158,17 +159,19 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
       const sources=model.jobs.filter(job=>job.workflow===workflow&&job.kind!=='summary')
       const summary=model.jobs.find(job=>job.workflow===workflow&&job.kind==='summary')
       const accepted=sources.length>0&&sources.every(job=>job.state==='accepted')
+      const partial=Boolean(model.reportPolicy&&sources.some(job=>job.state==='accepted')&&sources.some(job=>['failed','cancelled'].includes(job.state))&&sources.every(job=>['accepted','failed','cancelled'].includes(job.state)))
+      const canSummarize=(accepted||partial)&&!summary&&model.summaryAvailable
       const entry=(job:Job)=>({job,dependencies:JSON.parse(job.dependencies),unaccepted_dependencies:JSON.parse(job.dependencies).filter((id:string)=>!sources.some(item=>item.id===id&&item.state==='accepted')),runtime:null})
       if(path.endsWith('/summary')){
-        if(!accepted||summary||body.session!=='primary-thread')return route.fulfill({status:409,json:{}})
+        if(!canSummarize||body.session!=='primary-thread')return route.fulfill({status:409,json:{}})
         model.summaryRequests.push(body)
-        const job:Job={...jobFrom({id:'summary-fixture',session:body.session,transport:'app-server',role:'operator',prompt:'Synthesize',depends_on:sources.map(item=>item.id)}),workflow,kind:'summary'}
+        const job:Job={...jobFrom({id:'summary-fixture',session:body.session,transport:'app-server',role:'operator',prompt:'Synthesize',depends_on:sources.filter(item=>item.state==='accepted').map(item=>item.id)}),workflow,kind:'summary'}
         model.jobs.unshift(job)
         return route.fulfill({json:job})
       }
       const counts:Record<string,number>={}
       for(const job of sources)counts[job.state]=(counts[job.state]??0)+1
-      return route.fulfill({json:{workflow_id:workflow,source_state:accepted?'accepted':'verifying',source_counts:counts,source_total:sources.length,preparation:null,sources:sources.map(entry),summary:summary?entry(summary):null,summary_targets:accepted&&!summary?[{session:'primary-thread',label:'Independent summary'}]:[],can_summarize:accepted&&!summary}})
+      return route.fulfill({json:{workflow_id:workflow,source_state:partial?'partial':accepted?(sources.some(job=>job.completion_policy==='runtime_completed')?'completed':'accepted'):'verifying',source_counts:counts,source_total:sources.length,failure_policy:model.reportPolicy,preparation:model.workflows.find(item=>item.id===workflow)??null,sources:sources.map(entry),summary:summary?entry(summary):null,summary_targets:canSummarize?[{session:'primary-thread',label:'Independent summary'}]:[],can_summarize:canSummarize}})
     }
     if(path==='turns/evidence')return route.fulfill({json:{
       thread_id:body.thread_id,turn_id:body.turn_id,turn_status:'completed',state:'complete',
@@ -476,6 +479,7 @@ test('custom roles and separate stage assignments require explicit plan authoriz
     await item.getByTestId('plan-acceptance').fill('Provide a concrete example')
   }
   await items.nth(1).getByTestId('plan-dependency').check()
+  await expect(page.getByTestId('plan-review')).toBeDisabled()
   await page.getByTestId('plan-completion-policy').first().selectOption('manual')
   await page.getByTestId('plan-failure-policy').selectOption('continue_independent')
   await page.getByTestId('plan-review').click()
@@ -741,4 +745,46 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   await page.getByTestId('revision-resume').click()
   await expect.poll(()=>model.revision?.held).toBe(false)
   expect(model.revisionControls).toEqual(['hold','resume'])
+})
+
+
+test('partial delivery waits for settled branches and an authorized synthesis target',async({page})=>{
+  const model=await fixture(page)
+  model.reportsEnabled=true
+  model.reportPolicy='continue_independent'
+  model.summaryAvailable=false
+  const workflow='partial-workflow'
+  model.workflows.push({id:workflow,state:'submitted',execution_mode:'native',threads:[]})
+  const done:Job={...jobFrom({id:'runtime-done',session:'analyst-thread',transport:'app-server',role:'analyst',prompt:'Analyze',completion_policy:'runtime_completed'}),workflow,state:'accepted',evidence:'Runtime completion',turn:'done-turn'}
+  const failed:Job={...jobFrom({id:'failed-source',session:'backend-thread',transport:'app-server',role:'backend',prompt:'Check implementation'}),workflow,state:'failed',turn:'failed-turn'}
+  const pending:Job={...jobFrom({id:'pending-source',session:'frontend-thread',transport:'app-server',role:'frontend',prompt:'Check interface',depends_on:[failed.id]}),workflow}
+  const running:Job={...jobFrom({id:'running-source',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Review',completion_policy:'manual'}),workflow,state:'running',turn:'fixture-turn'}
+  model.jobs.push(done,failed,pending,running)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+workflow).click()
+  await expect(page.getByTestId('workflow-execution-mode')).toBeVisible()
+  await expect(page.getByTestId('workflow-open-approvals')).toBeEnabled()
+  await page.getByTestId('workflow-open-approvals').click()
+  await expect(page.getByTestId('approval-'+approval.id)).toBeVisible()
+  await page.getByTestId('nav-tasks').click()
+  await page.getByTestId('toggle-report').click()
+  await expect(page.getByTestId('queue-summary')).toBeDisabled()
+  pending.state='cancelled';running.state='accepted';running.evidence='Reviewed'
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('report-partial')).toBeVisible()
+  await expect(page.getByTestId('report-no-summary-target')).toBeVisible()
+  await expect(page.getByTestId('queue-summary')).toBeDisabled()
+  model.summaryAvailable=true
+  await page.getByTestId('refresh-report').click()
+  await expect(page.getByTestId('summary-target')).toBeEnabled()
+  await page.getByTestId('summary-target').selectOption('primary-thread')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('queue-summary').click()
+  await expect(page.getByTestId('report-summary')).toBeVisible()
+  const summary=model.jobs.find(job=>job.kind==='summary')!
+  expect(new Set(JSON.parse(summary.dependencies))).toEqual(new Set([done.id,running.id]))
+  expect(model.summaryRequests).toHaveLength(1)
+  expect(failed.state).toBe('failed')
+  expect(pending.state).toBe('cancelled')
 })

@@ -303,6 +303,7 @@ async function submit(){
           <ul class="list-disc pl-5"><li v-for="(criterion,i) in item.acceptance" :key="i">{{criterion}}</li></ul>
           <p class="help">{{item.depends_on.length}} predecessor gate(s) required · {{item.completion_policy==='runtime_completed'?'Runtime completion (not independent verification)':'Independent operator review'}}</p>
         </article>
+        <p class="alert" data-testid="plan-native-policy">Agent threads inherit the installed Codex permission policy; Buddy does not grant additional permissions. {{operator.capabilities?.features.manual_approvals?'Supported approval requests wait for operator decisions.':'Buddy declines requests when manual approvals are disabled.'}}</p>
         <p class="help">Workspace: {{preview.workspace_id}} · {{preview.selection?.model||'Runtime default'}}. Ordinary stages advance after successful runtime completion; only selected decision gates require independent review.</p>
         <p class="help">On failure: {{preview.failure_policy==='stop_pending'?'Stop pending stages; let active work finish':'Continue independent branches; skip blocked stages'}}. Successful results remain available for partial synthesis.</p>
         <div class="flex flex-wrap gap-2"><button type="button" class="btn" data-testid="plan-edit" :disabled="submitting" @click="preview=null">Edit plan</button><button type="button" class="btn btn-primary" data-testid="plan-authorize" :disabled="submitting||!operator.canMutate" @click="submit">Authorize and queue</button></div>

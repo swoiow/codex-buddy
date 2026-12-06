@@ -96,7 +96,7 @@ onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.
           <p v-if="protectedPage&&operator.status==='stale'" class="alert mb-4">Showing the last snapshot. Reconnect before issuing commands.</p>
           <div v-if="page==='Tasks'" class="grid gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
             <aside class="self-start grid gap-3 xl:sticky xl:top-4"><TaskComposer :preferred-thread="preferredThread" @queued="select"/><button class="btn" :disabled="!operator.canMutate" @click="navigate('Teams')">Build a multi-agent team</button></aside>
-            <TaskWorkspace :selected="selected" @select="select"/>
+            <TaskWorkspace :selected="selected" @select="select" @approvals="navigate('Approvals')"/>
           </div>
           <ThreadsView v-else-if="page==='Threads'" @use="useThread"/>
           <div v-else-if="page==='Teams'" class="grid gap-4">

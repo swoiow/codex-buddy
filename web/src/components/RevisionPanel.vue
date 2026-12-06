@@ -123,7 +123,7 @@ async function apply(){
         <button v-else type="button" class="btn btn-primary" data-testid="revision-resume" :disabled="!state.can_resume||!operator.canMutate||loading||submitting" @click="control('resume')">Resume authorized revision</button>
         <div class="grid gap-2">
           <article v-for="item in state.stages" :key="item.id" data-testid="revision-source" class="rounded-md border border-line p-2 min-w-0">
-            <div class="flex flex-wrap items-center justify-between gap-2"><b>{{state.plan.assignments.find(stage=>stage.id===item.id)?.stage}}</b><StatusPill :state="item.state"/></div>
+            <div class="flex flex-wrap items-center justify-between gap-2"><b>{{state.plan.assignments.find(stage=>stage.id===item.id)?.stage}}</b><StatusPill :state="item.state==='accepted'&&state.plan.assignments.find(stage=>stage.id===item.id)?.completion_policy==='runtime_completed'?'completed':item.state"/></div>
             <pre v-if="item.evidence" data-testid="revision-evidence" class="mt-2">{{item.evidence}}</pre>
           </article>
         </div>

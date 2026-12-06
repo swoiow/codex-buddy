@@ -23,6 +23,7 @@ export interface TeamWorkflow {
   id: string
   selection?: Partial<ModelSelection>
   workspace_id?: string | null
+  execution_mode?: 'native' | 'read-only'
   plan_revision?: number
   held?: boolean
   state: string

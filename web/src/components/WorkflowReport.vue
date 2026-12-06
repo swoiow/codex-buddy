@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import { describeError } from '../api/client'
-import { jobRoleLabel, shortId } from '../domain/jobs'
+import { displayJobState, jobRoleLabel, shortId } from '../domain/jobs'
 import type { Job, WorkflowReport } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 import TaskDetail from './TaskDetail.vue'
@@ -53,6 +53,8 @@ async function refresh(){
 }
 watch([expanded,revision,()=>operator.status],()=>void refresh())
 onUnmounted(clear)
+const completedRuntime=computed(()=>report.value?.sources.filter(({job})=>job.state==='accepted'&&job.completion_policy==='runtime_completed').length??0)
+const reviewed=computed(()=>report.value?.sources.filter(({job})=>job.state==='accepted'&&job.completion_policy==='manual').length??0)
 const canSubmit=computed(()=>operator.canMutate&&!loading.value&&!submitting.value&&
   operator.capabilities?.features.summary_jobs&&report.value?.can_summarize&&
   report.value.summary_targets.some(item=>item.session===target.value))
@@ -83,9 +85,11 @@ async function summarize(){
           <div data-testid="report-source-progress"><b>{{report.source_counts.accepted||0}} / {{report.source_total}}</b><span class="help"> sources completed</span></div>
           <StatusPill :state="report.source_state"/>
         </div>
+        <p class="help" data-testid="report-completion-breakdown">{{completedRuntime}} runtime completed · {{reviewed}} independently accepted · {{report.source_counts.failed||0}} failed · {{report.source_counts.cancelled||0}} cancelled</p>
+        <p v-if="report.failure_policy" class="help" data-testid="report-failure-policy">On failure: {{report.failure_policy==='continue_independent'?'Continue independent branches; skip blocked stages':'Stop pending stages; let active work finish'}}</p>
         <div class="grid gap-2 sm:grid-cols-2">
           <article v-for="entry in report.sources" :key="entry.job.id" :data-testid="'report-source-'+entry.job.id" class="rounded-lg border border-line p-3 min-w-0 grid gap-2">
-            <div class="flex flex-wrap justify-between items-center gap-2"><b>{{jobRoleLabel(entry.job)}}</b><StatusPill :state="entry.job.state" :label="entry.job.state==='accepted'&&entry.job.completion_policy==='runtime_completed'?'Runtime completed':undefined"/></div>
+            <div class="flex flex-wrap justify-between items-center gap-2"><b>{{jobRoleLabel(entry.job)}}</b><StatusPill :state="displayJobState(entry.job)" :label="displayJobState(entry.job)==='completed'?'Runtime completed':undefined"/></div>
             <p class="mono text-xs break-all">{{entry.job.id}}</p>
             <p class="help">Thread {{shortId(entry.job.session)}}<span v-if="entry.job.turn"> · Turn {{shortId(entry.job.turn)}}</span></p>
             <p v-if="entry.unaccepted_dependencies.length" data-testid="blocked-dependencies" class="alert">{{entry.unaccepted_dependencies.length}} unaccepted predecessor(s)</p>
@@ -107,9 +111,9 @@ async function summarize(){
           <h4 class="section-title">Create summary</h4>
           <p class="help">Successful source results and review evidence are sent to the selected thread. Failed or cancelled sources are identified as gaps. Synthesis requires its own review.</p>
           <p v-if="report.preparation?.held" class="alert">Workflow dispatch is held; resume the authorized graph before creating a summary.</p>
-          <p v-else-if="report.source_state==='partial'" class="alert">Partial delivery: failed and cancelled sources will be disclosed, not treated as successful.</p>
-          <p v-else-if="!['accepted','completed'].includes(report.source_state)" class="alert">Source jobs must settle under the authorized failure policy.</p>
-          <p v-else-if="!report.summary_targets.length" class="alert">No independent eligible summary thread. For a dynamic workflow, create a reusable thread in the same workspace.</p>
+          <p v-if="report.source_state==='partial'" data-testid="report-partial" class="alert">Partial delivery: failed and cancelled sources will be disclosed, not treated as successful.</p>
+          <p v-else-if="!['accepted','completed'].includes(report.source_state)&&!report.preparation?.held" class="alert">Source jobs must settle under the authorized failure policy.</p>
+          <p v-if="['accepted','completed','partial'].includes(report.source_state)&&!report.summary_targets.length&&!report.preparation?.held" data-testid="report-no-summary-target" class="alert">No independent eligible summary thread. For a dynamic workflow, create a reusable thread in the same workspace.</p>
           <label class="field">Summary thread<select v-model="target" data-testid="summary-target" :disabled="!operator.canMutate||loading||!report.can_summarize"><option value="">Select eligible thread</option><option v-for="item in report.summary_targets" :key="item.session" :value="item.session">{{item.label}}</option></select></label>
           <button class="btn btn-primary" data-testid="queue-summary" :disabled="!canSubmit" @click="summarize()">Queue summary</button>
         </div>

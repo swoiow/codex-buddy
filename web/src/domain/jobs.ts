@@ -29,12 +29,16 @@ export function dependenciesOf(job: Job): string[] {
     return Array.isArray(result) ? result.filter((item): item is string => typeof item === 'string') : []
   } catch { return [] }
 }
-export function stateOf(jobs: Job[]): JobState | 'mixed' {
+export function displayJobState(job: Job): JobState | 'completed' {
+  return job.state === 'accepted' && job.completion_policy === 'runtime_completed' ? 'completed' : job.state
+}
+export function stateOf(jobs: Job[]): JobState | 'mixed' | 'completed' {
   for (const state of ['uncertain','verifying','running','dispatching','queued'] as const) {
     if (jobs.some(job => job.state === state)) return state
   }
-  if (jobs.every(job => job.state === 'accepted')) return 'accepted'
+  if (jobs.every(job => job.state === 'accepted')) return jobs.some(job => job.completion_policy === 'runtime_completed') ? 'completed' : 'accepted'
   if (jobs.every(job => job.state === 'cancelled')) return 'cancelled'
+  if (jobs.some(job => job.state === 'accepted')) return 'mixed'
   if (jobs.some(job => job.state === 'failed')) return 'failed'
   return 'mixed'
 }
