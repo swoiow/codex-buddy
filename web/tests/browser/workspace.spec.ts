@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan } from '../../src/types/operator'
+import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan, Profile, ProfileSave } from '../../src/types/operator'
 
 const credential = 'fixture-operator'
 const now = '2026-12-04T18:00:00Z'
@@ -21,7 +21,8 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
-    compositionEnabled: false, agentLifecycleEnabled: false, plans: [] as ExecutionPlan[],
+    compositionEnabled: false, agentLifecycleEnabled: false, profilesEnabled: false,
+    profiles: [] as Profile[], profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
@@ -34,7 +35,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,profile_assets:model.profilesEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -80,6 +81,20 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path==='approvals/decide'){
       model.decisions.push(body);model.approvals=[]
       return route.fulfill({json:{status:'decision_recorded'}})
+    }
+    if(path==='profiles'&&body){
+      const current=model.profiles.find(item=>item.id===body.id)
+      if((current?.revision??0)!==body.expected_revision)return route.fulfill({status:409,json:{}})
+      model.profileSaves.push(body)
+      const saved={id:body.id,kind:body.kind,name:body.name,content:body.content,revision:body.expected_revision+1,updated:now} as Profile
+      model.profiles=model.profiles.filter(item=>item.id!==saved.id)
+      model.profiles.push(saved)
+      return route.fulfill({json:saved})
+    }
+    if(path==='profiles')return route.fulfill({json:{profiles:model.profiles.map(({content,...meta})=>meta)}})
+    if(path.startsWith('profiles/')){
+      const item=model.profiles.find(profile=>profile.id===path.split('/')[1])
+      return item?route.fulfill({json:item}):route.fulfill({status:404,json:{}})
     }
     if(path==='plans'&&body){
       model.plans.push(body)
@@ -518,4 +533,80 @@ test('refreshing a failed model catalog preserves explicit intent instead of sel
   await page.getByTestId('create-thread').click()
   await expect.poll(()=>model.creations.length).toBe(1)
   expect(model.creations[0]).toMatchObject({selection:{provider:null,model:'model-a'}})
+})
+
+test('role assets are explicit copies and revisions do not implicitly execute',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.profilesEnabled=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-add-role').click()
+  const roles=page.getByTestId('plan-role')
+  await roles.nth(0).getByTestId('plan-role-name').fill('Coach')
+  await roles.nth(0).getByTestId('plan-role-base').fill('Teach through examples')
+  expect(model.profiles).toHaveLength(0)
+  await page.getByTestId('profile-name').fill('Language coach')
+  await page.getByTestId('profile-save-new').click()
+  await expect.poll(()=>model.profiles.length).toBe(1)
+  const id=model.profiles[0].id
+  await expect(page.getByTestId('profile-select').locator('option[value="'+id+'"]')).toHaveCount(1)
+  await page.getByTestId('profile-load').click()
+  await expect(roles).toHaveCount(2)
+  await roles.nth(1).getByTestId('plan-role-base').fill('Teach with verified examples')
+  await expect(page.getByTestId('profile-save-revision')).toBeEnabled()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('profile-save-revision').click()
+  await expect.poll(()=>model.profiles[0].revision).toBe(2)
+  expect(model.profileSaves[1].expected_revision).toBe(1)
+  expect(model.profileSaves[1].id).toBe(id)
+  expect(model.plans).toHaveLength(0)
+  expect(model.jobs).toHaveLength(0)
+  expect(model.creations).toHaveLength(0)
+  await expect(roles.nth(0).getByTestId('plan-role-base')).toHaveValue('Teach through examples')
+})
+
+test('team asset import remaps identities and strips execution context before authorization',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.agentLifecycleEnabled=true
+  model.profilesEnabled=true
+  const content={roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],
+    assignments:[{id:'a',agent_id:'agent',stage:'Practice',task:'Practice',acceptance:['Example'],depends_on:[]},
+    {id:'b',agent_id:'agent',stage:'Review',task:'Review',acceptance:['Feedback'],depends_on:['a']}]}
+  model.profiles.push({id:'template-1',kind:'team',name:'Practice team',revision:1,updated:now,content})
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('plan-workspace').selectOption('beta')
+  await page.getByTestId('plan-objective').fill('Current speaking task')
+  await page.getByTestId('profile-kind').selectOption('team')
+  await page.getByTestId('profile-select').selectOption('template-1')
+  await page.getByTestId('profile-load').click()
+  await expect(page.getByTestId('plan-assignment')).toHaveCount(2)
+  await expect(page.getByTestId('plan-agent')).toHaveCount(1)
+  await expect(page.getByTestId('plan-workspace')).toHaveValue('beta')
+  await expect(page.getByTestId('plan-objective')).toHaveValue('Current speaking task')
+  await page.getByTestId('profile-name').fill('Practice variant')
+  await page.getByTestId('profile-save-new').click()
+  await expect.poll(()=>model.profileSaves.length).toBe(1)
+  const saved=model.profileSaves[0]
+  expect(saved.kind).toBe('team')
+  expect(Object.keys(saved.content).sort()).toEqual(['agents','assignments','roles'])
+  expect(model.plans).toHaveLength(0)
+  await page.getByTestId('plan-review').click()
+  await page.getByTestId('plan-authorize').click()
+  await expect.poll(()=>model.plans.length).toBe(1)
+  const plan=model.plans[0]
+  expect(plan.agents[0].id).not.toBe(content.agents[0].id)
+  expect(plan.roles[0].id).not.toBe(content.roles[0].id)
+  expect(plan.agents[0].role_id).toBe(plan.roles[0].id)
+  expect(plan.assignments.every(item=>item.agent_id===plan.agents[0].id)).toBe(true)
+  expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id])
+  expect(plan.workspace_id).toBe('beta')
+  expect(plan.selection).toBeUndefined()
 })

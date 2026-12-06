@@ -170,6 +170,36 @@ preserves agent, role and stage identity in reports and accepted handoff.
 
 The Teams workspace supports manual composition and explicit authorization
 preview. No execution occurs during drafting. Version 2 exposes agent instances separately from stage assignments in the
-editor and records effective selection in the authorization preview. Neither
-version supports persistent reusable role assets, AI planning, adaptive
-replanning, or reuse of a plan-owned agent across separate workflows.
+editor and records effective selection in the authorization preview. AI planning, adaptive replanning and reuse of a plan-owned agent across
+separate workflows are not yet supported.
+
+## Optional profile assets
+
+The profile library is not a role allowlist and never participates in
+execution authorization. It stores explicit user-authored role bases
+(name, base_prompt) or reusable team structures (roles, agents, assignments).
+Team structures include reusable stage instructions, acceptance criteria
+and DAG dependencies, not a run objective, workspace, model binding,
+thread identity, execution state, credentials or captured evidence.
+Templates use the same structural compiler and limits as version-2 plans.
+Saving and reading assets never enqueue jobs or allocate threads.
+
+All routes are operator-authenticated. GET /api/v1/profiles lists current
+metadata; GET /api/v1/profiles/{profile_id} returns the latest revision;
+GET /api/v1/profiles/{profile_id}/revisions/{revision} reads an exact historical
+revision. POST /api/v1/profiles takes id, kind, name, content and expected_revision
+(0 for creation). An edit appends a revision using compare-and-swap; stale
+conflicting edits return 409. Exact retries and unchanged current content
+are idempotent. Kind cannot change. Bounds: 128 assets, 64 revisions per
+asset, 96,000 encoded content bytes. No automatic save, delete or archive.
+
+The composition editor imports a detached editable copy with fresh role,
+agent and assignment identities and remapped dependencies. Importing a team
+requires confirmation before replacing a populated draft; it retains the
+current objective and workspace but clears runtime selections. Users may
+add or remove roles, agents and stages, explicitly save a new asset or
+append a revision to the imported asset. Authorization still requires the
+normal plan preview, workspace and runtime checks. The execution plan
+contains the copied content, not live profile references. Editing an asset
+cannot alter a queued or executing plan. Historical revisions are readable
+through the API; the editor loads the latest revision.

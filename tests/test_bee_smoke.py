@@ -60,6 +60,8 @@ def test_operator_capability_projection():
                 assert projection.status_code == 200
                 assert projection.json()["features"]["dynamic_teams"] is False
                 assert projection.json()["features"]["reusable_threads"] is False
+                assert (await client.get("/api/v1/profiles")).status_code == 401
+                assert (await client.post("/api/v1/profiles", json={})).status_code == 401
                 assert (await client.get("/api/v1/sessions")).status_code == 401
                 assert (await client.get("/api/v1/sessions", headers=headers)).json() == {
                     "sessions": []

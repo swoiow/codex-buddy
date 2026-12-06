@@ -116,3 +116,11 @@ Before App Server testing, record `codex --version` and run
     evidence, and it uses the same Codex thread and model binding after
     restart. Verify provider revocation prevents affected execution and an
     ambiguous creation does not allocate a replacement thread.
+
+21. Profile assets: save a custom role and a multi-stage team explicitly;
+    confirm no runtime allocation occurs. Load a copy, change role/stage
+    instructions, save a revision and verify stale edits conflict. Import
+    the team into a new plan, verify fresh identities and new workspace
+    and runtime authorization. Confirm an already authorized plan retains
+    its copied instructions after asset revision. Verify restart persistence
+    and operator-only access; no actual inference is needed for asset CRUD.
