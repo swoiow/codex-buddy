@@ -75,7 +75,7 @@ async function control(action:'steer'|'interrupt'){
     <nav class="tabs mb-4" aria-label="Task detail" role="tablist"><button v-for="item in tabs" :key="item" class="tab" role="tab" :aria-selected="tab===item" @click="tab=item">{{item}}</button></nav>
     <div v-if="tab==='Result'" class="grid gap-3" role="tabpanel">
       <div class="flex justify-between items-center gap-2"><h4 class="section-title">Assistant output</h4><button v-if="terminal && job.turn" class="btn text-xs" @click="loadEvidence()">Refresh output</button></div>
-      <div v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
+      <div data-testid="runtime-output" v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
       <div v-else-if="liveText" class="rounded-lg bg-canvas p-4"><p class="help mb-2">Recent streamed text · bounded, not final evidence</p><pre class="text-sm">{{liveText}}</pre></div>
       <div v-else class="empty">{{outputStatus||'Waiting for runtime output.'}}</div>
       <div v-if="job.evidence" class="rounded-lg bg-canvas p-3"><h4 class="section-title mb-2">Recorded review</h4><pre>{{job.evidence}}</pre></div>
@@ -89,11 +89,11 @@ async function control(action:'steer'|'interrupt'){
     <div v-else-if="tab==='Evidence'" role="tabpanel" class="grid gap-3">
       <p class="help">Independently validate artifacts, tests and facts before accepting a step. Evidence is an operator attestation.</p>
       <div v-if="evidence" class="rounded-lg bg-canvas p-3"><p class="font-medium">Runtime projection · {{evidence.state}}</p><p class="help mt-1">Turn status: {{evidence.turn_status}}</p><p v-if="evidence.digest" class="mono mt-2">SHA-256 {{evidence.digest}}</p></div>
-      <div v-if="job.evidence" class="rounded-lg bg-canvas p-3"><p class="section-title mb-2">Existing review</p><pre>{{job.evidence}}</pre></div>
+      <div data-testid="recorded-review" v-if="job.evidence" class="rounded-lg bg-canvas p-3"><p class="section-title mb-2">Existing review</p><pre>{{job.evidence}}</pre></div>
       <form v-if="['verifying','uncertain','queued'].includes(job.state)" class="grid gap-3" @submit.prevent>
-        <label class="field">Independent review evidence<textarea v-model="review" rows="4" maxlength="4000" placeholder="Test results, artifact references, independent findings…" :disabled="!canReview"></textarea></label>
+        <label class="field">Independent review evidence<textarea data-testid="review-evidence" v-model="review" rows="4" maxlength="4000" placeholder="Test results, artifact references, independent findings…" :disabled="!canReview"></textarea></label>
         <div class="flex flex-wrap gap-2">
-          <template v-if="job.state!=='queued'"><button type="button" class="btn btn-primary" :disabled="!canReview||!review.trim()" @click="decide('accepted')">Accept with evidence</button><button type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('failed')">Mark failed</button></template>
+          <template v-if="job.state!=='queued'"><button type="button" class="btn btn-primary" :disabled="!canReview||!review.trim()" data-testid="review-accept" @click="decide('accepted')">Accept with evidence</button><button type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('failed')">Mark failed</button></template>
           <button v-else type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('cancelled')">Cancel queued task</button>
         </div>
       </form>
@@ -104,6 +104,6 @@ async function control(action:'steer'|'interrupt'){
       <div v-if="deps.length"><h4 class="section-title mb-2">Predecessors</h4><div v-for="dep in deps" :key="dep.id" class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs"><span>{{dep.job?titleOf(dep.job):shortId(dep.id)+' · not in snapshot'}}</span><StatusPill :state="dep.job?.state||'unknown'"/></div></div>
     </div>
     <details v-if="target && job.turn" class="mt-5 border-t border-line pt-3"><summary class="cursor-pointer font-medium">Control active turn</summary><label class="field mt-3">Steering input<textarea v-model="steering" rows="3" maxlength="16000"></textarea></label><div class="mt-2 flex flex-wrap gap-2"><button class="btn" :disabled="!operator.canMutate||!steering.trim()" @click="control('steer')">Steer</button><button class="btn btn-danger" :disabled="!operator.canMutate" @click="control('interrupt')">Interrupt</button></div></details>
-    <button v-if="tab!=='Evidence'&&['verifying','uncertain','queued'].includes(job.state)" class="btn mt-4" @click="tab='Evidence'">{{job.state==='queued'?'Review / cancel':'Open independent review'}}</button>
+    <button v-if="tab!=='Evidence'&&['verifying','uncertain','queued'].includes(job.state)" class="btn mt-4" data-testid="open-review" @click="tab='Evidence'">{{job.state==='queued'?'Review / cancel':'Open independent review'}}</button>
   </div>
 </template>

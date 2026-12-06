@@ -119,30 +119,30 @@ async function submitTask() {
 }
 </script>
 <template>
-  <section class="panel">
+  <section data-testid="task-composer" class="panel">
     <div class="mb-4"><h2 class="title">New task</h2><p class="help mt-1">Describe the work. Choose an owned execution target; Buddy queues it with a durable identity.</p></div>
     <form class="grid gap-4" @submit.prevent="submit">
       <fieldset :disabled="!operator.canMutate || submitting" class="grid gap-4 min-w-0">
         <div class="flex flex-wrap gap-1 rounded-lg bg-canvas p-1" role="group" aria-label="Execution mode">
-          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'"  :disabled="!threadTargets.length" @click="transport='app-server'">Existing thread</button>
-          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='workspace'?'bg-white shadow-sm':''" :aria-pressed="transport==='workspace'" :disabled="!operator.dynamicEnabled" @click="transport='workspace'">New workspace thread</button>
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" data-testid="mode-existing" :aria-pressed="transport==='app-server'"  :disabled="!threadTargets.length" @click="transport='app-server'">Existing thread</button>
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='workspace'?'bg-white shadow-sm':''" data-testid="mode-workspace" :aria-pressed="transport==='workspace'" :disabled="!operator.dynamicEnabled" @click="transport='workspace'">New workspace thread</button>
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='hook'?'bg-white shadow-sm':''" :aria-pressed="transport==='hook'" @click="transport='hook'">CLI continuation</button>
         </div>
         <label class="field">Role<select v-model="role"><option v-for="r in roles" :key="r" :value="r">{{ roleLabel[r] }}</option></select></label>
         <template v-if="transport==='app-server'">
-          <label class="field">Execution target<select v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ displayThread(id) }}</option></select></label>
+          <label class="field">Execution target<select data-testid="execution-target" v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ displayThread(id) }}</option></select></label>
           <p v-if="!threadTargets.length" class="alert">No available thread for this role. Create or resume a reusable thread.</p>
           <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits until the session is eligible.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
         </template>
         <template v-else-if="transport==='workspace'">
-          <label class="field">Workspace<select aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
+          <label class="field">Workspace<select data-testid="task-workspace-select" aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
           <p class="help">Buddy provisions a new read-only thread using the selected server-authorized root. The task uses the existing workflow ledger and requires independent review. This task thread is isolated to its workflow. Create a reusable thread from Threads to keep the conversation.</p>
         </template>
         <template v-else>
           <label class="field">Observed CLI turn<select :value="chosenHook ? String(chosenHook.seq) : ''" @change="chooseHook" required><option value="">Select an observed active turn</option><option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">{{ shortId(event.session_id) }} · {{ event.kind }} · {{ shortId(event.turn_id || '') }}</option></select></label>
           <p class="help">Requires an authenticated observer and an opted-in Stop hook. Only a matching future Stop can claim the task. An idle CLI cannot be awakened.</p>
         </template>
-        <label class="field">Task instruction<textarea v-model="prompt" rows="6" maxlength="16000" required placeholder="Describe the objective and acceptance criteria…"></textarea><span class="help text-right">{{ prompt.length }} / 16000</span></label>
+        <label class="field">Task instruction<textarea data-testid="task-instruction" v-model="prompt" rows="6" maxlength="16000" required placeholder="Describe the objective and acceptance criteria…"></textarea><span class="help text-right">{{ prompt.length }} / 16000</span></label>
         <details class="rounded-lg border border-line p-3"><summary class="cursor-pointer font-medium">Scheduling & dependencies</summary>
           <div class="mt-3 grid gap-3">
             <label class="field">Not before (local time)<input v-model="due" type="datetime-local"><span class="help">Empty means eligible immediately. The ledger stores UTC.</span></label>
@@ -153,7 +153,7 @@ async function submitTask() {
           </div>
         </details>
         <p v-if="formError" role="alert" class="error">{{ formError }}</p>
-        <button class="btn btn-primary w-full" type="submit" :disabled="!valid">{{ submitting || operator.busy ? 'Submitting…' : 'Queue task' }}</button>
+        <button data-testid="queue-task" class="btn btn-primary w-full" type="submit" :disabled="!valid">{{ submitting || operator.busy ? 'Submitting…' : 'Queue task' }}</button>
       </fieldset>
     </form>
   </section>

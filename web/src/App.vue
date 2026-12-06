@@ -65,7 +65,7 @@ onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.
           <StatusPill :state="connection.status" :label="'Backend · '+connection.status"/>
           <StatusPill :state="connection.writeEnabled?'ready':'idle'" :label="connection.status==='online'?(connection.health?.mode||'Unknown'):'Mode unknown'"/>
           <StatusPill :state="observer.status" :label="'Stream · '+observer.status"/>
-          <button class="btn text-xs" @click="navigate('Settings')">Connections</button>
+          <button class="btn text-xs" data-testid="connections" @click="navigate('Settings')">Connections</button>
         </div>
       </div>
     </header>
@@ -73,7 +73,7 @@ onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.
       <aside class="border-b lg:border-b-0 lg:border-r border-line bg-white px-3 py-3 lg:py-6 min-w-0">
         <p class="hidden lg:block px-3 pb-3 text-[10px] uppercase tracking-widest font-semibold text-muted">Workspace</p>
         <nav class="flex gap-1 overflow-x-auto lg:grid lg:overflow-visible" aria-label="Workspace navigation">
-          <button v-for="item in pages" :key="item" class="shrink-0 flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left font-medium text-sm" :class="page===item?'bg-emerald-50 text-accent':'text-muted hover:bg-canvas'" :aria-current="page===item?'page':undefined" @click="navigate(item)">
+          <button v-for="item in pages" :key="item" :data-testid="'nav-'+item.toLowerCase()" class="shrink-0 flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left font-medium text-sm" :class="page===item?'bg-emerald-50 text-accent':'text-muted hover:bg-canvas'" :aria-current="page===item?'page':undefined" @click="navigate(item)">
             {{item}}<span v-if="item==='Approvals'&&operator.approvals.length" class="rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">{{operator.approvals.length}}</span>
           </button>
         </nav>
@@ -82,13 +82,13 @@ onUnmounted(()=>{clearInterval(healthTimer);clearInterval(dataTimer);connection.
       <main class="min-w-0 p-4 sm:p-6 lg:p-7">
         <div class="mb-5 flex flex-wrap items-start justify-between gap-3"><div><h2 class="text-2xl font-semibold tracking-tight">{{page}}</h2><p class="text-sm text-muted mt-1">{{pageHelp[page]}}</p></div><span v-if="operator.snapshot" class="help">{{operator.snapshot.threads.length}} connected / {{operator.snapshot.configured_threads.length}} configured</span></div>
         <p v-if="connection.status==='offline'" class="alert mb-4" role="status">Backend is unavailable. Operator commands are disabled. Check the local service and proxy.</p>
-        <p v-if="operator.error" class="error mb-4" role="alert">{{operator.error}}</p>
+        <p data-testid="operator-error" v-if="operator.error" class="error mb-4" role="alert">{{operator.error}}</p>
         <p v-if="operator.notice" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 mb-4 text-emerald-900" role="status">{{operator.notice}}</p>
-        <div v-if="operator.uncertain" class="alert mb-4 grid gap-2" role="alert">{{operator.uncertain}}<button class="btn justify-self-start" :disabled="!connection.writeEnabled||operator.busy" @click="operator.reconcile()">Reconcile after inspection</button></div>
+        <div data-testid="delivery-uncertain" v-if="operator.uncertain" class="alert mb-4 grid gap-2" role="alert">{{operator.uncertain}}<button class="btn justify-self-start" :disabled="!connection.writeEnabled||operator.busy" @click="operator.reconcile()">Reconcile after inspection</button></div>
         <div v-if="protectedPage && (!connection.writeEnabled || !authenticated)" class="panel max-w-xl grid gap-4">
-          <template v-if="connection.status==='online'&&!connection.writeEnabled"><h3 class="title">Read-only mode</h3><p class="text-muted">Observation is available. Enable write mode on the backend and restart it before authorizing tasks, teams or approvals.</p><div class="flex flex-wrap gap-2"><button class="btn btn-primary" @click="navigate('Settings')">Connect observer</button><button class="btn" @click="navigate('Observer')">Open observer</button></div></template>
+          <template v-if="connection.status==='online'&&!connection.writeEnabled"><h3 data-testid="read-only-gate" class="title">Read-only mode</h3><p class="text-muted">Observation is available. Enable write mode on the backend and restart it before authorizing tasks, teams or approvals.</p><div class="flex flex-wrap gap-2"><button class="btn btn-primary" @click="navigate('Settings')">Connect observer</button><button class="btn" @click="navigate('Observer')">Open observer</button></div></template>
           <template v-else-if="connection.status!=='online'"><h3 class="title">Waiting for backend</h3><p class="text-muted">No protected requests are sent until the backend reports write-enabled mode.</p><button class="btn justify-self-start" @click="connection.refresh()">Check connection</button></template>
-          <template v-else><h3 class="title">Unlock operator</h3><p class="text-muted">Use the independent operator credential. The observer credential cannot authorize execution.</p><form class="grid gap-3" @submit.prevent="unlock"><label class="field">Operator token<input v-model="operatorToken" type="password" required autocomplete="off" placeholder="BUDDY_OPERATOR_TOKEN" :disabled="operator.status==='checking'"></label><button class="btn btn-primary" :disabled="!operatorToken.trim()||operator.status==='checking'">{{operator.status==='checking'?'Checking…':'Unlock operator'}}</button></form></template>
+          <template v-else><h3 class="title">Unlock operator</h3><p class="text-muted">Use the independent operator credential. The observer credential cannot authorize execution.</p><form class="grid gap-3" @submit.prevent="unlock"><label class="field">Operator token<input data-testid="operator-token" v-model="operatorToken" type="password" required autocomplete="off" placeholder="BUDDY_OPERATOR_TOKEN" :disabled="operator.status==='checking'"></label><button data-testid="operator-unlock" class="btn btn-primary" :disabled="!operatorToken.trim()||operator.status==='checking'">{{operator.status==='checking'?'Checking…':'Unlock operator'}}</button></form></template>
         </div>
         <template v-else>
           <p v-if="protectedPage&&operator.status==='stale'" class="alert mb-4">Showing the last snapshot. Reconnect before issuing commands.</p>

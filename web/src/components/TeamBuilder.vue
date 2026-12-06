@@ -68,35 +68,35 @@ async function submit() {
 </script>
 <template>
   <div class="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(280px,1fr)]">
-    <section class="panel grid gap-4">
+    <section data-testid="team-builder" class="panel grid gap-4">
       <div><h2 class="title">Build a team</h2><p class="help mt-1">Compose role-specific steps and explicit dependencies. No JSON or thread IDs required.</p></div>
       <form class="grid gap-4" @submit.prevent="submit">
         <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
           <div class="grid gap-2 sm:grid-cols-2" role="group" aria-label="Team mode">
             <button type="button" class="btn" :class="mode==='static'?'border-accent text-accent':''" :aria-pressed="mode==='static'" @click="mode='static'">Configured roles</button>
-            <button type="button" class="btn" :class="mode==='dynamic'?'border-accent text-accent':''" :aria-pressed="mode==='dynamic'" :disabled="!operator.dynamicEnabled" @click="mode='dynamic'">Independent read-only threads</button>
+            <button type="button" class="btn" :class="mode==='dynamic'?'border-accent text-accent':''" :aria-pressed="mode==='dynamic'" :disabled="!operator.dynamicEnabled" data-testid="team-mode-dynamic" @click="mode='dynamic'">Independent read-only threads</button>
           </div>
           <p v-if="!permitted" class="alert">No role bindings configured. Configure role_threads, or enable a local dynamic workspace on the backend.</p>
-          <template v-if="mode==='dynamic'"><label class="field">Workspace<select aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label><p class="alert">Each step gets a dedicated read-only Codex thread. External tools are not covered by this sandbox. Workspace and policy are controlled by the server.</p></template>
-          <label class="field">Shared objective (optional)<textarea v-model="objective" rows="3" maxlength="8000" placeholder="What should the team achieve?"></textarea></label>
+          <template v-if="mode==='dynamic'"><label class="field">Workspace<select data-testid="team-workspace-select" aria-label="Workspace" v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{item.label}}</option></select></label><p class="alert">Each step gets a dedicated read-only Codex thread. External tools are not covered by this sandbox. Workspace and policy are controlled by the server.</p></template>
+          <label class="field">Shared objective (optional)<textarea data-testid="team-objective" v-model="objective" rows="3" maxlength="8000" placeholder="What should the team achieve?"></textarea></label>
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="section-title">Steps · {{ steps.length }} / {{ maxSteps }}</h3>
             <div class="flex flex-wrap gap-2">
               <button type="button" class="btn text-xs" :disabled="!['architect','analyst','backend','frontend','auditor'].every(r => availableRoles.includes(r as Role))" @click="template('engineering')">Five-role template</button>
-              <button type="button" class="btn text-xs" :disabled="!availableRoles.includes('analyst')||!availableRoles.includes('auditor')" @click="template('review')">Parallel review template</button>
+              <button type="button" class="btn text-xs" :disabled="!availableRoles.includes('analyst')||!availableRoles.includes('auditor')" data-testid="team-template-review" @click="template('review')">Parallel review template</button>
             </div>
           </div>
           <div v-if="!steps.length" class="empty">Add a step or select a template.</div>
-          <article v-for="(step,index) in steps" :key="step.id" class="rounded-lg border border-line p-3 grid gap-3">
-            <div class="flex items-center justify-between gap-3"><span class="font-semibold">Step {{ index+1 }}</span><button type="button" class="btn btn-danger text-xs" :aria-label="'Remove step '+(index+1)" @click="remove(index)">Remove</button></div>
+          <article data-testid="team-step" v-for="(step,index) in steps" :key="step.id" class="rounded-lg border border-line p-3 grid gap-3">
+            <div class="flex items-center justify-between gap-3"><span class="font-semibold">Step {{ index+1 }}</span><button type="button" class="btn btn-danger text-xs" :aria-label="'Remove step '+(index+1)" data-testid="remove-step" @click="remove(index)">Remove</button></div>
             <label class="field">Role<select v-model="step.role"><option v-if="!availableRoles.includes(step.role)" :value="step.role" disabled>{{roleLabel[step.role]}} (not configured)</option><option v-for="r in availableRoles" :key="r" :value="r">{{roleLabel[r]}}</option></select></label>
             <label class="field">Step instruction<textarea v-model="step.prompt" rows="3" maxlength="16000" required></textarea></label>
             <div><p class="section-title mb-2">Wait for accepted steps</p><p v-if="index===0" class="help">No predecessors; eligible independently.</p>
               <label v-for="prior in steps.slice(0,index)" :key="prior.id" class="flex gap-2 items-center mb-2 text-sm"><input v-model="step.depends_on" type="checkbox" :value="prior.id">{{label(prior)}}</label>
             </div>
           </article>
-          <button type="button" class="btn w-full" :disabled="!availableRoles.length||steps.length>=maxSteps" @click="add()">+ Add step</button>
-          <button type="submit" class="btn btn-primary w-full" :disabled="!valid">{{operator.busy?'Submitting…':'Authorize and queue team'}}</button>
+          <button type="button" class="btn w-full" :disabled="!availableRoles.length||steps.length>=maxSteps" data-testid="add-step" @click="add()">+ Add step</button>
+          <button data-testid="queue-team" type="submit" class="btn btn-primary w-full" :disabled="!valid">{{operator.busy?'Submitting…':'Authorize and queue team'}}</button>
         </fieldset>
       </form>
     </section>

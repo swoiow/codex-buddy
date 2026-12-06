@@ -45,12 +45,12 @@ const counts=computed(()=>({
       <div v-for="item in [{label:'Active',value:counts.active},{label:'Needs review',value:counts.review},{label:'Accepted',value:counts.accepted}]" :key="item.label" class="panel p-3!"><p class="help">{{item.label}}</p><p class="mt-1 text-2xl font-semibold tabular-nums">{{item.value}}</p></div>
     </div>
     <div class="panel">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><div><h2 class="title">Task ledger</h2><p class="help">Latest bounded server snapshot</p></div><button class="btn" :disabled="operator.busy" @click="operator.refresh()">Refresh</button></div>
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><div><h2 class="title">Task ledger</h2><p class="help">Latest bounded server snapshot</p></div><button class="btn" :disabled="operator.busy" data-testid="task-refresh" @click="operator.refresh()">Refresh</button></div>
       <label class="sr-only" for="task-search">Search tasks</label><input id="task-search" v-model="search" placeholder="Search tasks and instructions">
       <div class="tabs mt-2 mb-3" role="tablist" aria-label="Task filter"><button v-for="item in ['All','Active','Review','Finished']" :key="item" role="tab" class="tab" :aria-selected="filter===item" @click="filter=item">{{item}}</button></div>
       <div v-if="!filtered.length" class="empty">No tasks match this view. Queue an instruction or build a team.</div>
       <div class="grid gap-2 max-h-76 overflow-y-auto pr-1">
-        <button v-for="item in filtered" :key="item.id" class="rounded-lg border p-3 text-left min-w-0" :class="selected===item.id?'border-accent bg-emerald-50/40':'border-line hover:bg-canvas'" :aria-pressed="selected===item.id" @click="emit('select',item.id)">
+        <button v-for="item in filtered" :key="item.id" :data-testid="'task-row-'+item.id" class="rounded-lg border p-3 text-left min-w-0" :class="selected===item.id?'border-accent bg-emerald-50/40':'border-line hover:bg-canvas'" :aria-pressed="selected===item.id" @click="emit('select',item.id)">
           <div class="flex gap-2 items-start justify-between"><span class="font-medium line-clamp-2 break-words min-w-0">{{item.title}}</span><StatusPill :state="item.state"/></div>
           <p class="help mt-1">{{item.jobs.length>1||item.preparation?item.jobs.length+' queued steps':item.jobs[0]?roleLabel[item.jobs[0].role]+' · '+formatTime(item.jobs[0].created):'Preparing'}}{{item.preparation?' · provisioning '+item.preparation.state:''}}</p>
         </button>
@@ -58,7 +58,7 @@ const counts=computed(()=>({
     </div>
     <section v-if="group" class="panel">
       <template v-if="group.preparation">
-        <div class="flex items-center justify-between gap-2 mb-2"><div><h3 class="section-title">Thread preparation</h3><p v-if="group.preparation.workspace_id" class="help">{{operator.capabilities?.workspaces.find(w=>w.id===group?.preparation?.workspace_id)?.label||group.preparation.workspace_id}}</p></div><StatusPill :state="group.preparation.state"/></div>
+        <div class="flex items-center justify-between gap-2 mb-2"><div><h3 data-testid="thread-preparation" class="section-title">Thread preparation</h3><p v-if="group.preparation.workspace_id" class="help">{{operator.capabilities?.workspaces.find(w=>w.id===group?.preparation?.workspace_id)?.label||group.preparation.workspace_id}}</p></div><StatusPill :state="group.preparation.state"/></div>
         <div v-for="thread in group.preparation.threads" :key="thread.step" class="flex flex-wrap justify-between items-center gap-2 text-xs mb-2"><span class="mono">{{thread.step}} · {{thread.thread_id?shortId(thread.thread_id):'Not allocated'}}</span><StatusPill :state="thread.state"/></div>
         <p v-if="group.preparation.state==='uncertain'" class="alert mb-3">Allocation may have occurred. Inspect the runtime before creating another workflow.</p>
         <div class="border-t border-line my-3"></div>
