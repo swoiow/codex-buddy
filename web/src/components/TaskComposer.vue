@@ -3,12 +3,20 @@ import { computed, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import { useObserverStore } from '../stores/observer'
 import { roleLabel, shortId, threadLabel, titleOf } from '../domain/jobs'
-import { roles, type Job, type NewJob, type Role } from '../types/operator'
+import { roles, type Job, type NewJob, type Role, type TeamWorkflow } from '../types/operator'
 
 const emit = defineEmits<{ queued: [id: string] }>()
 const operator = useOperatorStore()
 const observer = useObserverStore()
-const transport = ref<Job['transport']>('app-server')
+const transport = ref<Job['transport'] | 'workspace'>('app-server')
+const workspace = ref('')
+const workspaces = computed(() => operator.capabilities?.workspaces ?? [])
+watch(workspaces, list => {
+  if (!list.some(item => item.id === workspace.value)) workspace.value = list[0]?.id ?? ''
+}, { immediate: true })
+watch(() => operator.capabilities?.features, features => {
+  if (features && !features.static_jobs && features.dynamic_teams && transport.value === 'app-server') transport.value = 'workspace'
+}, { immediate: true })
 const role = ref<Role>('operator')
 const target = ref('')
 const hookTurn = ref('')
@@ -51,8 +59,10 @@ function chooseHook(event: Event) {
   hookTurn.value = chosen?.turn_id ?? ''
 }
 const valid = computed(() => operator.canMutate && prompt.value.trim().length > 0 &&
-  prompt.value.trim().length <= 16000 && (transport.value === 'app-server'
-    ? threadTargets.value.includes(target.value) : Boolean(chosenHook.value)))
+  prompt.value.trim().length <= 16000 && (transport.value === 'workspace'
+    ? operator.dynamicEnabled && workspaces.value.some(item => item.id === workspace.value)
+    : transport.value === 'app-server'
+      ? threadTargets.value.includes(target.value) : Boolean(chosenHook.value)))
 async function submit() {
   if (!valid.value) return
   formError.value = ''
@@ -63,6 +73,14 @@ async function submit() {
     iso = time.toISOString()
   }
   const id = crypto.randomUUID()
+  if (transport.value === 'workspace') {
+    const result = await operator.mutate<TeamWorkflow>('teams/dynamic', {
+      id, workspace_id: workspace.value,
+      steps: [{ id: 'task', role: role.value, prompt: prompt.value.trim(), ...(iso ? { due: iso } : {}) }],
+    }, 'Fresh thread preparation queued.', 'Workflow ' + id)
+    if (result) { prompt.value = ''; due.value = ''; predecessors.value = []; runtimeOnly.value = false; emit('queued', result.id) }
+    return
+  }
   const body: NewJob = {
     id, session: target.value, transport: transport.value, role: role.value, prompt: prompt.value.trim(),
     ...(iso ? { due: iso } : {}),
@@ -83,8 +101,9 @@ async function submit() {
     <div class="mb-4"><h2 class="title">New task</h2><p class="help mt-1">Describe the work. Choose an owned execution target; Buddy queues it with a durable identity.</p></div>
     <form class="grid gap-4" @submit.prevent="submit">
       <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
-        <div class="flex gap-1 rounded-lg bg-canvas p-1" role="group" aria-label="Execution mode">
-          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'" @click="transport='app-server'">App Server</button>
+        <div class="flex flex-wrap gap-1 rounded-lg bg-canvas p-1" role="group" aria-label="Execution mode">
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='app-server'?'bg-white shadow-sm':''" :aria-pressed="transport==='app-server'"  :disabled="!operator.capabilities?.features.static_jobs" @click="transport='app-server'">Existing thread</button>
+          <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='workspace'?'bg-white shadow-sm':''" :aria-pressed="transport==='workspace'" :disabled="!operator.dynamicEnabled" @click="transport='workspace'">New workspace thread</button>
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='hook'?'bg-white shadow-sm':''" :aria-pressed="transport==='hook'" @click="transport='hook'">CLI continuation</button>
         </div>
         <label class="field">Role<select v-model="role"><option v-for="r in roles" :key="r" :value="r">{{ roleLabel[r] }}</option></select></label>
@@ -92,6 +111,10 @@ async function submit() {
           <label class="field">Execution target<select v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ threadLabel(id, operator.snapshot) }}</option></select></label>
           <p v-if="!threadTargets.length" class="alert">No configured App Server thread for this role. Configure one on the backend.</p>
           <p v-else class="help">{{ chosenThread ? (chosenThread.busy ? 'Thread busy; task waits until the session is eligible.' : 'Thread connected.') : 'Thread not connected; queued work waits for the runtime.' }}</p>
+        </template>
+        <template v-else-if="transport==='workspace'">
+          <label class="field">Workspace<select v-model="workspace" required><option value="">Select workspace</option><option v-for="item in workspaces" :key="item.id" :value="item.id">{{ item.label }}</option></select></label>
+          <p class="help">Buddy provisions a new read-only thread using the selected server-authorized root. The task uses the existing workflow ledger and requires independent review. This is not a reusable session yet.</p>
         </template>
         <template v-else>
           <label class="field">Observed CLI turn<select :value="chosenHook ? String(chosenHook.seq) : ''" @change="chooseHook" required><option value="">Select an observed active turn</option><option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">{{ shortId(event.session_id) }} · {{ event.kind }} · {{ shortId(event.turn_id || '') }}</option></select></label>
@@ -101,7 +124,7 @@ async function submit() {
         <details class="rounded-lg border border-line p-3"><summary class="cursor-pointer font-medium">Scheduling & dependencies</summary>
           <div class="mt-3 grid gap-3">
             <label class="field">Not before (local time)<input v-model="due" type="datetime-local"><span class="help">Empty means eligible immediately. The ledger stores UTC.</span></label>
-            <div v-if="candidates.length"><p class="section-title mb-2">Accepted predecessors</p>
+            <div v-if="transport!=='workspace'&&candidates.length"><p class="section-title mb-2">Accepted predecessors</p>
               <label v-for="job in candidates.slice(0,20)" :key="job.id" class="mb-2 flex items-start gap-2 text-xs"><input v-model="predecessors" type="checkbox" :value="job.id"><span class="min-w-0 break-words">{{ titleOf(job) }}</span></label>
             </div>
             <label v-if="role==='operator'&&transport==='app-server'" class="flex items-start gap-2 text-sm"><input v-model="runtimeOnly" type="checkbox"><span>Allow runtime-only completion<span class="help block">No independent artifact or business acceptance; disabled by default.</span></span></label>

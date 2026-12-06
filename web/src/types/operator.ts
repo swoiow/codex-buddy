@@ -21,6 +21,7 @@ export interface ApprovalRecord {
 }
 export interface TeamWorkflow {
   id: string
+  workspace_id?: string | null
   state: string
   threads: { step: string; state: string; thread_id: string | null }[]
 }
@@ -73,6 +74,7 @@ export interface Step {
 }
 export interface WorkflowManifest {
   id: string
+  workspace_id?: string
   steps: Step[]
 }
 export interface ThreadSnapshot {
@@ -100,4 +102,28 @@ export interface EventRow {
   prompt?: string
   last_assistant_message?: string
   delta?: string
+}
+
+export interface WorkspaceOption {
+  id: string
+  label: string
+  policy: 'read-only'
+}
+export interface Capabilities {
+  contract: 1
+  features: {
+    static_jobs: boolean
+    hook_continuation: boolean
+    static_teams: boolean
+    dynamic_teams: boolean
+    manual_approvals: boolean
+    runtime_text: boolean
+    facts: boolean
+    model_selection: boolean
+    provider_selection: boolean
+    reusable_threads: boolean
+    schedule_editing: boolean
+    automatic_summary: boolean
+  }
+  workspaces: WorkspaceOption[]
 }

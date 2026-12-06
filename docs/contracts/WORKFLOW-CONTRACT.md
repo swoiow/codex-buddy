@@ -56,9 +56,20 @@ POST `/api/v1/teams` accepts a workflow UUID and an acyclic list of up to
 bind steps to preconfigured `role_threads`; use independent threads and
 isolated worktrees for concurrent writers.
 
-Dynamic mode requires write access and an explicitly configured absolute
-local `dynamic_workspace`. GET/POST `/api/v1/teams/dynamic` lists or
+Dynamic mode requires write access, a local App Server and an authorized
+workspace root declared in `[workspaces.<id>]` (path and optional label),
+or the legacy single `dynamic_workspace` root. The server canonicalizes
+existing absolute directories; duplicate roots are rejected. A configured
+workspace can be used without a preexisting dedicated thread. GET/POST `/api/v1/teams/dynamic` lists or
 queues dynamic workflows with the same DAG shape (up to 8 steps).
+Send `workspace_id` when selecting a workspace; omission is allowed only
+with one configured root. Clients cannot submit filesystem paths. The
+ledger binds the canonical root immutably and the supervisor uses it on
+creation, resume and dispatch. Removing or changing a root prevents new
+allocation/resume for that root; ambiguous preparation remains uncertain.
+A single-step workflow creates an independent read-only task thread using
+the same ledger, not a second execution mechanism. These threads are not
+yet reusable general-purpose sessions.
 Each step receives a persistent independent thread, including steps with
 the same role. The allocation service persists intent before calling
 Codex; only after all assignments are ready are jobs enqueued atomically.

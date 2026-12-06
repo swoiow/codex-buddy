@@ -36,7 +36,8 @@ before diagnosing credentials. Browser reconnect attempts are bounded.
 Hook and observer tokens must differ and have at least 32 characters.
 Write mode requires a third distinct operator token. Write access, text
 capture and manual approvals default to disabled. App Server requires a
-loopback WebSocket URL and a dedicated thread ID. Remote browser access
+loopback WebSocket URL and either a dedicated thread ID or configured
+read-only workspace roots. Remote browser access
 requires trusted TLS, a private network and an exact configured Origin
 allowlist; do not expose the upstream App Server.
 
@@ -63,7 +64,8 @@ The browser keeps credentials in memory; it does not provide OIDC login.
 
 The task-centered Vue workspace reads /health before protected requests.
 In read-only mode it offers observation and settings without operator
-submission controls. An operator credential is explicitly checked before
+submission controls. An operator credential is explicitly checked against the authenticated
+capability projection before
 loading protected snapshots. Authentication failure clears protected data;
 unavailable or stale snapshots cannot authorize new actions. Tokens and
 event buffers remain in memory; changing the observer token clears its

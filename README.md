@@ -54,8 +54,10 @@ Start a local Codex App Server:
 codex app-server --listen ws://127.0.0.1:32008
 ```
 
-Configure its URL and an existing dedicated thread in the local TOML or
-environment. Explicitly enable write mode and set a separate operator token
+Configure its URL and an existing dedicated thread, or authorized
+read-only workspace roots, in the local TOML. For fresh independent
+threads, configure named `[workspaces.<id>]` entries in the example TOML;
+no preexisting thread ID is required. Explicitly enable write mode and set a separate operator token
 to unlock the operator workspace. Tasks and teams use configured execution
 targets and a visual workflow editor; results and review evidence are separate.
 See the contracts for ownership, approval

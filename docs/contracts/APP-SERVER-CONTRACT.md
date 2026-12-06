@@ -23,6 +23,11 @@ Codex build must be verified using the procedure in [tests](../../tests/README.m
 
 All routes below require write mode and the operator bearer token.
 
+GET `/api/v1/capabilities` returns contract version 1, configured feature
+flags and workspace identities, labels and read-only policy. It does not
+imply runtime connectivity or expose workspace roots. Unsupported model,
+provider, reusable-thread, schedule-editing and summary features are false.
+
 - GET `/api/v1/threads` lists connected owned threads and observed active turns.
   The authenticated response also includes `configured_threads`,
   `role_threads`, `default_thread`, `capture_text` and

@@ -2,13 +2,14 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
-import type { ApprovalRecord, ApprovalRequest, Job, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
+import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence } from '../types/operator'
 
 export const useOperatorStore = defineStore('operator', () => {
   const connection = useConnectionStore()
   const status = ref<'locked' | 'checking' | 'ready' | 'stale'>('locked')
   const jobs = ref<Job[]>([])
   const snapshot = ref<ThreadSnapshot | null>(null)
+  const capabilities = ref<Capabilities | null>(null)
   const providers = ref<Provider[]>([])
   const approvals = ref<ApprovalRequest[]>([])
   const history = ref<ApprovalRecord[]>([])
@@ -28,6 +29,7 @@ export const useOperatorStore = defineStore('operator', () => {
   function resetData() {
     jobs.value = []
     snapshot.value = null
+    capabilities.value = null
     providers.value = []
     approvals.value = []
     history.value = []
@@ -63,6 +65,9 @@ export const useOperatorStore = defineStore('operator', () => {
     const get = <T>(path: string) => operatorRequest<T>(credential, path, undefined, controller.signal)
     try {
       // Authenticate once before retrieving any additional protected snapshot.
+      const catalog = await get<Capabilities>('capabilities')
+      if (catalog.contract !== 1 || !catalog.features || !Array.isArray(catalog.workspaces)) throw new Error('Unsupported capability contract')
+      if (!valid() || !connection.writeEnabled) return false
       const threads = await get<ThreadSnapshot>('threads')
       if (!valid() || !connection.writeEnabled) return false
       const [queue, facts, inbox, teams] = await Promise.all([
@@ -72,13 +77,14 @@ export const useOperatorStore = defineStore('operator', () => {
         get<{ enabled: boolean; workflows: TeamWorkflow[] }>('teams/dynamic'),
       ])
       if (!valid() || !connection.writeEnabled) return false
+      capabilities.value = catalog
       snapshot.value = threads
       jobs.value = queue.jobs
       providers.value = facts.providers
       approvals.value = inbox.pending
       history.value = inbox.history
       workflows.value = teams.workflows
-      dynamicEnabled.value = teams.enabled
+      dynamicEnabled.value = catalog.features.dynamic_teams && teams.enabled
       lastSync.value = Date.now()
       status.value = 'ready'
       error.value = ''
@@ -147,7 +153,7 @@ export const useOperatorStore = defineStore('operator', () => {
     if (fresh && current === generation && status.value === 'ready' &&
       window.confirm('Have you inspected the ledger and runtime? This only clears the UI warning; it does not retry or resolve a server job.')) uncertain.value = ''
   }
-  return { status, jobs, snapshot, providers, approvals, history, workflows, dynamicEnabled,
+  return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, dynamicEnabled,
     busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
     readEvidence, readFact, reconcile }
 })

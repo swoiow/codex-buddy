@@ -7,7 +7,8 @@ From web/, run `npm install`, `npm run build`,
 The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
 They cover read-only gating, token failure, target selection, queue/review,
 ambiguous delivery, visual team dependencies, exact approval decisions,
-observer cursor replay and a phone viewport. These tests do not prove
+observer cursor replay, named workspace selection without an existing
+thread, and a phone viewport. These tests do not prove
 compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Live acceptance
@@ -65,7 +66,10 @@ Before App Server testing, record `codex --version` and run
     thread IDs for both analyst steps and the audit step. Verify the join
     cannot start before both predecessor decisions are accepted. Interrupt
     provisioning to verify uncertain state and no automatic recreation.
-    Check reported sandbox/approval policy on create and resume.
+    Check reported sandbox/approval policy on create and resume. Configure
+    two named workspace roots and verify separate workflows use their exact
+    selected cwd on creation, resume and turn start; reject unknown IDs and
+    arbitrary paths. Repeat with no preconfigured thread ID.
 16. Browser: exercise the operator workspace using the target browser or
     local CDP: reconnect the observer, inspect approval details, issue a
     deliberate control command, submit a dynamic workflow, and inspect

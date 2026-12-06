@@ -20,6 +20,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     reviews: [] as { id:string; decision:string; evidence:string }[],
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
+    staticThreads: true,
   }
   await page.route('**/health', route => route.fulfill({json:{status:'ok',mode:model.mode,managed_threads:['primary-thread']}}))
   await page.route('**/api/v1/**', async route => {
@@ -29,6 +30,8 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_approvals:true,runtime_text:true,facts:false,model_selection:false,provider_selection:false,reusable_threads:false,schedule_editing:false,automatic_summary:false},workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='threads'&&!model.staticThreads)return route.fulfill({json:{threads:[],configured_threads:[],default_thread:null,role_threads:{},capture_text:true,approvals_enabled:true}})
     if(path==='threads')return route.fulfill({json:{
       threads:[{thread_id:'primary-thread',busy:false,active_turn:null}],
       configured_threads:['primary-thread','architect-thread','analyst-thread','backend-thread','frontend-thread','auditor-thread'],
@@ -55,7 +58,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     }
     if(path==='teams/dynamic'&&body){
       model.teams.push(body)
-      const workflow:TeamWorkflow={id:body.id,state:'queued',threads:body.steps.map((step:{id:string})=>({step:step.id,state:'queued',thread_id:null}))}
+      const workflow:TeamWorkflow={id:body.id,workspace_id:body.workspace_id,state:'queued',threads:body.steps.map((step:{id:string})=>({step:step.id,state:'queued',thread_id:null}))}
       model.workflows.unshift(workflow)
       return route.fulfill({json:workflow})
     }
@@ -96,7 +99,7 @@ test('read-only and invalid credentials do not expose or call protected operatio
   await page.getByLabel('Operator token',{exact:true}).fill('wrong-fixture-token')
   await page.getByRole('button',{name:'Unlock operator',exact:true}).click()
   await expect(page.getByText('Operator credential rejected.',{exact:true})).toBeVisible()
-  expect(model.requests).toEqual(['GET threads'])
+  expect(model.requests).toEqual(['GET capabilities'])
   await unlock(page)
   expect(model.requests).toContain('GET jobs')
   model.mode='read-only'
@@ -151,6 +154,7 @@ test('visual dynamic team builder submits explicit dependency graph',async({page
   await unlock(page)
   await page.getByRole('button',{name:'Teams',exact:true}).click()
   await page.getByRole('button',{name:'Independent read-only threads',exact:true}).click()
+  await page.getByLabel('Workspace',{exact:true}).selectOption('beta')
   await page.getByRole('button',{name:'Parallel review template',exact:true}).click()
   await expect(page.getByText('Steps · 3 / 8')).toBeVisible()
   await page.getByRole('button',{name:'+ Add step',exact:true}).click()
@@ -160,6 +164,7 @@ test('visual dynamic team builder submits explicit dependency graph',async({page
   page.once('dialog',dialog=>dialog.accept())
   await page.getByRole('button',{name:'Authorize and queue team'}).click()
   await expect.poll(()=>model.teams.length).toBe(1)
+  expect(model.teams[0].workspace_id).toBe('beta')
   const steps=model.teams[0].steps
   expect(steps.map(step=>step.role)).toEqual(['analyst','analyst','auditor'])
   expect(steps[2].depends_on).toEqual([steps[0].id,steps[1].id])
@@ -216,4 +221,22 @@ test('phone viewport keeps navigation and task controls usable',async({page})=>{
   await page.getByRole('button',{name:'Teams',exact:true}).click()
   await expect(page.getByRole('heading',{name:'Build a team'})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
+
+test('new task selects an authorized workspace without any configured thread',async({page})=>{
+  const model=await fixture(page)
+  model.staticThreads=false
+  await page.goto('/')
+  await unlock(page)
+  await expect(page.getByRole('button',{name:'Existing thread',exact:true})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'New workspace thread',exact:true})).toHaveAttribute('aria-pressed','true')
+  await page.getByLabel('Workspace',{exact:true}).selectOption('beta')
+  await page.getByLabel('Task instruction').fill('Analyze the workspace')
+  await page.getByRole('button',{name:'Queue task',exact:true}).click()
+  await expect.poll(()=>model.teams.length).toBe(1)
+  expect(model.teams[0].workspace_id).toBe('beta')
+  expect(model.teams[0].steps).toEqual([{id:'task',role:'operator',prompt:'Analyze the workspace'}])
+  expect(model.submissions).toHaveLength(0)
+  await expect(page.getByRole('heading',{name:'Thread preparation'})).toBeVisible()
+  await expect(page.getByText('Beta workspace',{exact:true})).toBeVisible()
 })
