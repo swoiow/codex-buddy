@@ -307,7 +307,9 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         if method in ("thread/resume", "turn/start") and (
                             params.get("threadId") in native_threads
                         ):
-                            assert not {"sandbox", "sandboxPolicy", "approvalPolicy"} & params.keys()
+                            assert not {
+                                "sandbox", "sandboxPolicy", "approvalPolicy"
+                            } & params.keys()
                     turn = roots["architecture"]["job"]["turn"]
                     ws, thread, _ = turns[turn]
                     await ws.send(

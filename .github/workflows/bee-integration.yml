@@ -123,3 +123,4 @@ jobs:
           python -m pytest -q -W error --tb=no tests
       # Parallel audit scenarios exercise native policy inheritance and human approval
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
+      # The restricted workspace model-selection regression also runs in this suite.

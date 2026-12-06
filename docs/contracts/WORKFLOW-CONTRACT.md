@@ -86,7 +86,7 @@ the same role. The allocation service persists intent before calling
 Codex; only after all assignments are ready are jobs enqueued atomically.
 Ambiguous creation stops preparation in uncertain state; no automatic
 recreation or deletion. Preparing/active allocation capacity is 16.
-The service requests read-only Codex sandbox, no sandbox network access
+For the legacy dynamic endpoint, the service requests read-only Codex sandbox, no sandbox network access
 and approval policy never, verifies the posture on creation/resume, and
 applies restrictions on turn start. These are Codex execution constraints,
 not a sandbox guarantee for external tools. Dynamic writable worktrees
@@ -118,7 +118,7 @@ completion gates, or a policy-authorized workflow must be settled with at least 
 source and failed/cancelled sources. Partial synthesis depends only on accepted
 sources and identifies all missing source IDs and states.
 The summary is a distinct kind of ordinary Jobs Ledger job in the same
-workflow, depends on every original source, uses a stable derived UUID and
+workflow, depends on all eligible accepted sources, uses a stable derived UUID and
 requires manual review. One summary per workflow, including a failed or
 cancelled summary; repeating the same target returns the existing job,
 changing the target is rejected. Original DAG replay still checks only
@@ -168,7 +168,12 @@ previous same-agent assignment as a mandatory accepted predecessor. Cycles
 including these implicit dependencies are rejected. Every role and agent
 must be used; missing references, duplicate
 IDs, cycles, empty criteria and excessive prompt size are rejected before
-provisioning. The runtime policy and workspace authority are unchanged.
+provisioning. Workspace authority remains server-owned. Newly authorized plans
+inherit the installed Codex sandbox and approval policy: Buddy does not supply
+sandbox or approval overrides at start, resume or dispatch. Native allocation
+mode is persisted; pre-existing plans and reusable sessions remain read-only.
+The existing Approval Broker handles supported runtime requests only when
+operator approval mode is enabled. Otherwise requests are declined.
 
 The normalized plan and selection are persisted with the existing dynamic
 workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with
