@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
 from codex_buddy.store import Store
 
@@ -48,11 +48,11 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
             assert provision.sessions.eligible("owned-thread")
             for index in range(2):
                 job = jobs.enqueue(
-                    {
+                    JobRequest.from_payload({
                         "id": str(uuid4()),
                         "session": "owned-thread",
                         "prompt": f"Work {index}",
-                    }
+                    })
                 )
                 with pytest.raises(ValueError):
                     provision.sessions.transition(data["id"], "pause")

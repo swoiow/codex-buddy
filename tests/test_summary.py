@@ -7,7 +7,7 @@ import pytest
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
 from codex_buddy.summary import WorkflowReports
@@ -77,7 +77,7 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
 
         # A bounded recent-jobs snapshot cannot establish workflow completeness.
         for _ in range(201):
-            jobs.enqueue({"id": str(uuid4()), "session": "unrelated", "prompt": "Other"})
+            jobs.enqueue(JobRequest.from_payload({"id": str(uuid4()), "session": "unrelated", "prompt": "Other"}))
         assert not any(job["workflow"] == key for job in jobs.list())
         report = reports.read(key)
         assert report["source_total"] == 2

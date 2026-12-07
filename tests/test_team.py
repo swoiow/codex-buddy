@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.store import Store
 from codex_buddy.team import WorkflowManifest, submit_team, workflow_job_id
 
@@ -53,11 +53,11 @@ def test_atomic_rollback():
         }
     )
     existing = jobs.enqueue(
-        {
+        JobRequest.from_payload({
             "id": workflow_job_id(manifest.id, "second"),
             "session": "unrelated",
             "prompt": "Unrelated task",
-        }
+        })
     )
     with pytest.raises(ValueError):
         submit_team(jobs, (("backend", "b"),), manifest)
