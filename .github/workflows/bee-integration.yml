@@ -17,7 +17,7 @@ concurrency:
 jobs:
   integration:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/adaptive-composition'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     environment: bee-integration
     timeout-minutes: 15
     steps:
