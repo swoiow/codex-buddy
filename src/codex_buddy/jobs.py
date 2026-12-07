@@ -54,6 +54,13 @@ class JobRequest:
 
     def __post_init__(self) -> None:
         """Establish creation invariants before ledger access."""
+        if (
+            type(self.id) is not UUID
+            or (self.workflow is not None and type(self.workflow) is not UUID)
+            or type(self.depends_on) is not tuple
+            or any(type(dep) is not UUID for dep in self.depends_on)
+        ):
+            raise ValueError("Job identities must be UUID objects")
         if not 0 < len(self.session) <= 256:
             raise ValueError("Invalid job target")
         if self.role not in DEFAULT_ROLE_PROMPTS or not 0 < len(self.prompt.strip()) <= MAX_PROMPT:

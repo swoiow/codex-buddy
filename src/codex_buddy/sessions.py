@@ -27,6 +27,8 @@ class SessionCreateRequest:
 
     def __post_init__(self) -> None:
         """Normalize the name and validate the configured identity syntax."""
+        if type(self.id) is not UUID:
+            raise ValueError("Session identity must be a UUID object")
         object.__setattr__(self, "name", bounded_text(self.name, 100))
         identity(self.workspace_id)
 

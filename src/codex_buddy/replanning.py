@@ -67,6 +67,8 @@ class RevisionRequest:
 
     def __post_init__(self) -> None:
         """Validate local revision intent without accessing execution state."""
+        if type(self.id) is not UUID:
+            raise ValueError("Revision identity must be a UUID object")
         if (
             type(self.expected_revision) is not int
             or not 1 <= self.expected_revision <= MAX_REVISIONS

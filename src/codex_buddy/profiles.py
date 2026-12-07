@@ -50,6 +50,8 @@ class ProfileReference:
 
     def __post_init__(self) -> None:
         """Check the revision bound."""
+        if type(self.id) is not UUID:
+            raise ValueError("Profile identity must be a UUID object")
         if type(self.revision) is not int or not 1 <= self.revision <= MAX_REVISIONS:
             raise ValueError("Invalid profile revision")
 
@@ -75,6 +77,8 @@ class ProfileSaveRequest:
 
     def __post_init__(self) -> None:
         """Enforce the asset discriminant, name, context and revision budget."""
+        if type(self.id) is not UUID:
+            raise ValueError("Profile identity must be a UUID object")
         object.__setattr__(self, "name", bounded_text(self.name, 100))
         if (
             type(self.expected_revision) is not int

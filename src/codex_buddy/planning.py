@@ -48,6 +48,8 @@ class PlanningRequest:
 
     def __post_init__(self) -> None:
         """Check planning budgets and the explicit asset reference set."""
+        if type(self.id) is not UUID:
+            raise ValueError("Planner identity must be a UUID object")
         if not self.session or len(self.session) > 256:
             raise ValueError("Invalid planner session")
         identity(self.workspace_id)
