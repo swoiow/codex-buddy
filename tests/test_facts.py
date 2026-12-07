@@ -41,11 +41,11 @@ def test_mcp_content_discriminant_keeps_only_text_blocks():
 
 
 def test_provider_contract_rejects_undeclared_fields_and_retains_authority():
-    providers = prepare_providers((
-        ("local", {"url": "http://127.0.0.1:8000/mcp", "tool": "read"}),
-    ))
+    providers = prepare_providers(
+        (("local", {"url": "http://127.0.0.1:8000/mcp", "tool": "read"}),)
+    )
     assert providers["local"].tool == "read"
     with pytest.raises(ValueError):
-        prepare_providers((
-            ("local", {"url": "http://127.0.0.1:8000/mcp", "tool": "read", "write": True}),
-        ))
+        prepare_providers(
+            (("local", {"url": "http://127.0.0.1:8000/mcp", "tool": "read", "write": True}),)
+        )

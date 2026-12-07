@@ -103,14 +103,15 @@ def normalize(name: str, tool: str, result: FactToolResult) -> FactEvidence:
     if len(raw) > 64000:
         raise ValueError("Fact result exceeds 64 KB; narrow the query")
     return FactEvidence(
-        provider=name, tool=tool, retrieved_at=utcnow(),
-        sha256=hashlib.sha256(raw).hexdigest(), data=body,
+        provider=name,
+        tool=tool,
+        retrieved_at=utcnow(),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        data=body,
     )
 
 
-async def retrieve(
-    name: str, provider: FactProvider, arguments: dict[str, object]
-) -> FactEvidence:
+async def retrieve(name: str, provider: FactProvider, arguments: dict[str, object]) -> FactEvidence:
     """Read one allowlisted MCP tool with bounded arguments and time."""
     if len(encode(arguments).encode()) > 16000:
         raise ValueError("Invalid fact arguments")
