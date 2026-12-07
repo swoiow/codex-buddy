@@ -82,3 +82,57 @@ def verify_native_thread(response, workspace) -> ThreadSnapshot:
     ):
         raise RuntimeProtocolError("App Server did not confirm the native workspace thread")
     return thread
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RpcResponse:
+    """One correlated response, retaining the distinction between error and result."""
+
+    id: str | int
+    result: object
+    error: object
+    rejected: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RpcServerRequest:
+    """Native request requiring a correlated client response."""
+
+    id: str | int
+    method: str
+    params: object
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RpcNotification:
+    """Native notification carrying no correlation ID."""
+
+    method: str
+    params: dict[str, object]
+
+
+type RpcEnvelope = RpcResponse | RpcServerRequest | RpcNotification
+
+
+def decode_envelope(data: object) -> RpcEnvelope | None:
+    """Classify untrusted frames once; ignore unsupported uncorrelated notifications."""
+    if not isinstance(data, dict):
+        raise RuntimeProtocolError("Invalid RPC envelope")
+    if "id" in data:
+        key = data["id"]
+        if type(key) not in (str, int):
+            raise RuntimeProtocolError("Invalid RPC correlation ID")
+        method = data.get("method")
+        if method:
+            if not isinstance(method, str):
+                raise RuntimeProtocolError("Invalid native request method")
+            return RpcServerRequest(id=key, method=method, params=data.get("params"))
+        return RpcResponse(
+            id=key, result=data.get("result", {}), error=data.get("error"),
+            rejected="error" in data,
+        )
+    method = data.get("method")
+    params = data.get("params") or {}
+    if not isinstance(method, str) or not isinstance(params, dict):
+        return None
+    return RpcNotification(method=method, params=params)

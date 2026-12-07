@@ -187,7 +187,9 @@ class Planning:
         self.profiles = profiles
         self.repository = PlanningRepository(jobs.store)
 
-    def enqueue(self, request: PlanningRequest, connections: tuple[LiveThread, ...] = ()) -> dict[str, object]:
+    def enqueue(
+        self, request: PlanningRequest, connections: tuple[LiveThread, ...] = ()
+    ) -> dict[str, object]:
         """Authorize one bounded planner turn without allocating an execution plan."""
         old = self.repository.get(request.id)
         if old is not None:

@@ -2,6 +2,8 @@
 
 import asyncio
 import sys
+from collections.abc import Callable, Coroutine
+from typing import Any
 from uuid import uuid7
 
 from cells import json
@@ -22,14 +24,17 @@ from .evidence import project_completed_turns
 from .jobs import JobState, JobTransport, render_prompt, utcnow
 from .model_catalog import ModelEntry, read_models
 from .models import ModelSelection, runtime_params, verify_selection
-from .protocol import ThreadSnapshot, require_request, verify_native_thread, verify_readonly_thread
+from .protocol import (
+    RpcResponse, RpcServerRequest, ThreadSnapshot, decode_envelope,
+    require_request, verify_native_thread, verify_readonly_thread,
+)
 from .wire import encode, project
 
 
 class RpcError(RuntimeRejected):
     """A structured server rejection; callers must not log its raw payload."""
 
-    def __init__(self, error):
+    def __init__(self, error: object) -> None:
         """Normalize error fields once without exposing raw server payloads."""
         fields = error if isinstance(error, dict) else {}
         code, message = fields.get("code"), fields.get("message")
@@ -57,7 +62,7 @@ class Rpc:
         self.ws, self.store, self.jobs = ws, store, jobs
         self.capture_text = capture_text
         self.write_enabled = write_enabled
-        self.pending = {}
+        self.pending: dict[int, asyncio.Future[object]] = {}
         self.next_id = 0
         self.busy = True
         self.thread = None
@@ -69,7 +74,7 @@ class Rpc:
         self.evidence = evidence
         self.evidence_queue = asyncio.Queue(maxsize=32)
 
-    async def request(self, method, params):
+    async def request(self, method: str, params: dict[str, object]) -> object:
         """Send an allowed request and await its correlated response."""
         require_request(method, write_enabled=self.write_enabled)
         if method == "thread/items/list" and params.get("threadId") != self.thread:
@@ -94,13 +99,12 @@ class Rpc:
         except (WebSocketException, OSError, TimeoutError) as exc:
             raise RuntimeTransportError("Native send failed") from exc
 
-    async def notify(self, method, params):
+    async def notify(self, method: str, params: dict[str, object]) -> None:
         """Send a protocol notification without allocating a request ID."""
         await self.send_frame(encode({"method": method, "params": params}))
 
-    async def _server_request(self, msg):
-        method, key = msg["method"], msg["id"]
-        params = msg.get("params")
+    async def _server_request(self, msg: RpcServerRequest) -> None:
+        method, key, params = msg.method, msg.id, msg.params
         if type(key) not in (str, int) or key in self.approval_tasks:
             raise RuntimeProtocolError("Invalid or duplicate server request ID")
         try:
@@ -151,7 +155,7 @@ class Rpc:
 
         task.add_done_callback(finished)
 
-    async def read(self):
+    async def read(self) -> None:
         """Route responses and thread notifications through the single reader."""
         try:
             async for frame in self.ws:
@@ -159,25 +163,21 @@ class Rpc:
                     msg = json.loads(frame)
                 except (ValueError, UnicodeError) as exc:
                     raise RuntimeProtocolError("Invalid RPC JSON") from exc
-                if not isinstance(msg, dict):
-                    raise RuntimeProtocolError("Invalid RPC envelope")
-                if "id" in msg and type(msg["id"]) not in (str, int):
-                    raise RuntimeProtocolError("Invalid RPC correlation ID")
-                method = msg.get("method")
-                if "id" in msg and method:
-                    await self._server_request(msg)
+                envelope = decode_envelope(msg)
+                if isinstance(envelope, RpcServerRequest):
+                    await self._server_request(envelope)
                     continue
-                if "id" in msg:
-                    f = self.pending.get(msg["id"])
-                    if f and not f.done():
-                        if "error" in msg:
-                            f.set_exception(RpcError(msg["error"]))
+                if isinstance(envelope, RpcResponse):
+                    future = self.pending.get(envelope.id)
+                    if future and not future.done():
+                        if envelope.rejected:
+                            future.set_exception(RpcError(envelope.error))
                         else:
-                            f.set_result(msg.get("result", {}))
+                            future.set_result(envelope.result)
                     continue
-                p = msg.get("params") or {}
-                if not isinstance(p, dict) or not isinstance(method, str):
+                if envelope is None:
                     continue
+                method, p = envelope.method, envelope.params
                 thread = p.get("threadId")
                 if not isinstance(thread, str) or thread != self.thread:
                     continue
@@ -253,7 +253,7 @@ class Rpc:
                     )
 
 
-async def initialize_connection(rpc):
+async def initialize_connection(rpc: Rpc) -> None:
     """Initialize a connection without requesting experimental capabilities."""
     await rpc.request(
         "initialize",
@@ -284,11 +284,11 @@ class RpcConnection:
         self.reader = None
 
     @property
-    def is_open(self):
+    def is_open(self) -> bool:
         """A retained transport without a running reader is not usable."""
         return self.context is not None and self.reader is not None and not self.reader.done()
 
-    async def open(self):
+    async def open(self) -> None:
         """Initialize once, without creating or resuming a thread."""
         if self.context is not None:
             raise RuntimeError("RPC connection already owned")
@@ -315,7 +315,7 @@ class RpcConnection:
             await self.close()
             raise
 
-    async def close(self):
+    async def close(self) -> None:
         """Release resources exactly once, including a cancelled startup."""
         reader, context = self.reader, self.context
         self.reader, self.context, self.rpc = None, None, None
@@ -331,18 +331,18 @@ class RpcConnection:
 class ThreadRuntime:
     """Own the prepared connection and its eventual supervisor task as one unit."""
 
-    def __init__(self, connection=None):
+    def __init__(self, connection: RpcConnection | None = None) -> None:
         """Retain the creator connection even before the supervisor is scheduled."""
         self.connection = connection
-        self.task = None
+        self.task: asyncio.Task[None] | None = None
 
-    def start(self, supervisor):
+    def start(self, supervisor: Callable[[RpcConnection | None], Coroutine[Any, Any, None]]) -> None:
         """Start only once; the supervisor borrows the prepared connection."""
         if self.task is not None:
             raise RuntimeError("Thread runtime already started")
         self.task = asyncio.create_task(supervisor(self.connection))
 
-    async def close(self):
+    async def close(self) -> None:
         """Also close a prepared connection if the task never entered its body."""
         try:
             if self.task is not None:
@@ -584,12 +584,18 @@ async def supervise_connection(
             if on_blocked is not None:
                 on_blocked(cfg.thread_id, "history_unavailable")
             store.append(
-                Event(id=uuid7(), source=EventSource.APP_SERVER, kind="connection/recovery-blocked", session_id=cfg.thread_id, at=utcnow())
+                Event(
+                    id=uuid7(), source=EventSource.APP_SERVER,
+                    kind="connection/recovery-blocked", session_id=cfg.thread_id, at=utcnow(),
+                )
             )
             return
         except RuntimeTransportError:
             store.append(
-                Event(id=uuid7(), source=EventSource.APP_SERVER, kind="connection/retry", session_id=cfg.thread_id, at=utcnow())
+                Event(
+                    id=uuid7(), source=EventSource.APP_SERVER,
+                    kind="connection/retry", session_id=cfg.thread_id, at=utcnow(),
+                )
             )
         # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.
         await ctx.wait_or_stop(3)

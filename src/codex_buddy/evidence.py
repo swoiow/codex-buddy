@@ -247,7 +247,9 @@ class TurnEvidence:
         self.repository.complete(rpc.thread, turn_id, result)
 
 
-async def project_completed_turns(rpc, evidence, queue):
+async def project_completed_turns(
+    rpc: HistoryClient, evidence: TurnEvidence, queue: asyncio.Queue[str]
+) -> None:
     """Process bounded history reads with one worker per connection."""
     while True:
         turn_id = await queue.get()

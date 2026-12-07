@@ -18,6 +18,9 @@ from .errors import (
     RuntimeTransportError,
     SessionConflict,
 )
+from .approval import ApprovalBroker
+from .config import Config
+from .evidence import TurnEvidence
 from .jobs import Jobs, utcnow
 from .models import ModelSelection
 from .revision_store import RevisionRepository
@@ -25,6 +28,7 @@ from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervis
 from .sessions import ManagedSessions, SessionCreateRequest
 from .store import Store
 from .team import WorkflowManifest, compile_team, submit_team
+from .turns import ThreadConnections
 from .wire import encode, project
 from .workspaces import WorkspaceCatalog, canonical_root
 
@@ -622,40 +626,66 @@ class ThreadProvisioning:
         )
 
 
-async def provision_teams(
-    ctx, status, cfg, store, jobs, connections, evidence, provisioning, *, approvals=None
-):
-    """Own one runtime object per thread from creation through supervision."""
-    runtimes = {}
-    status.started(None)
+class RuntimeOwners:
+    """Own prepared native connections until their supervisor assumes the runtime."""
+
+    def __init__(
+        self, cfg: Config, store: Store, jobs: Jobs, evidence: TurnEvidence,
+        provisioning: ThreadProvisioning, approvals: ApprovalBroker | None,
+    ) -> None:
+        """Retain the exact resource authorities used for native allocation."""
+        self.cfg, self.store, self.jobs = cfg, store, jobs
+        self.evidence, self.provisioning, self.approvals = evidence, provisioning, approvals
+        self.runtimes: dict[str, ThreadRuntime] = {}
 
     async def create(
-        workspace, selection: ModelSelection | None = None, *, mode=ExecutionMode.READ_ONLY
-    ):
-        owned = replace(cfg, execution_root=workspace)
+        self, workspace: str, selection: ModelSelection | None = None, *,
+        mode: ExecutionMode = ExecutionMode.READ_ONLY,
+    ) -> str:
+        """Allocate and retain the creator connection; never replace a current owner."""
+        owned = replace(self.cfg, execution_root=workspace)
         connection = RpcConnection(
-            owned,
-            store,
-            jobs,
-            approvals if mode is ExecutionMode.NATIVE else None,
-            evidence,
+            owned, self.store, self.jobs,
+            self.approvals if mode is ExecutionMode.NATIVE else None, self.evidence,
             write_enabled=True,
         )
         thread_id = await create_workspace_thread(
             owned, selection, mode=mode, connection=connection
         )
         if (
-            thread_id in runtimes
-            or thread_id in provisioning.reserved_threads
-            or provisioning.owns(thread_id)
+            thread_id in self.runtimes
+            or thread_id in self.provisioning.reserved_threads
+            or self.provisioning.owns(thread_id)
         ):
             await connection.close()
-            raise ValueError("Provisioned thread already has an owner")
-        runtimes[thread_id] = ThreadRuntime(connection)
+            raise SessionConflict("Provisioned thread already has an owner")
+        self.runtimes[thread_id] = ThreadRuntime(connection)
         return thread_id
 
-    async def create_native(workspace, selection: ModelSelection | None = None):
-        return await create(workspace, selection, mode=ExecutionMode.NATIVE)
+
+async def supervise_bound_thread(
+    connection: RpcConnection | None, *, ctx, cfg: Config, store: Store, jobs: Jobs,
+    connections: ThreadConnections, evidence: TurnEvidence, binding: RuntimeBinding,
+    provisioning: ThreadProvisioning, approvals: ApprovalBroker | None,
+) -> None:
+    """Supervise one explicitly bound runtime using its original creator connection."""
+    await supervise_connection(
+        ctx, cfg, store, jobs, connections,
+        approvals if binding.execution_mode is ExecutionMode.NATIVE else None, evidence,
+        mode=binding.execution_mode, selection=binding.selection,
+        initial_connection=connection, on_blocked=provisioning.mark_recovery_blocked,
+    )
+
+
+async def provision_teams(
+    ctx, status, cfg: Config, store: Store, jobs: Jobs, connections: ThreadConnections,
+    evidence: TurnEvidence, provisioning: ThreadProvisioning, *,
+    approvals: ApprovalBroker | None = None,
+) -> None:
+    """Own one runtime object per thread from creation through supervision."""
+    owners = RuntimeOwners(cfg, store, jobs, evidence, provisioning, approvals)
+    runtimes = owners.runtimes
+    status.started(None)
 
     try:
         while not ctx.stopping:
@@ -666,7 +696,9 @@ async def provision_teams(
                         allowed.add(root)
                 except ValueError:
                     continue
-            await provisioning.advance(allowed, create, create_native=create_native)
+            await provisioning.advance(
+                allowed, owners.create, create_native=partial(owners.create, mode=ExecutionMode.NATIVE)
+            )
             active = {
                 thread: root for root in allowed for thread in provisioning.active_threads(root)
             }
@@ -694,22 +726,11 @@ async def provision_teams(
                     cfg, thread_id=binding.thread_id, execution_root=binding.workspace_root
                 )
 
-                def supervisor(connection, owned=owned, binding=binding):
-                    return supervise_connection(
-                        ctx,
-                        owned,
-                        store,
-                        jobs,
-                        connections,
-                        approvals if binding.execution_mode is ExecutionMode.NATIVE else None,
-                        evidence,
-                        mode=binding.execution_mode,
-                        selection=binding.selection,
-                        initial_connection=connection,
-                        on_blocked=provisioning.mark_recovery_blocked,
-                    )
-
-                runtime.start(supervisor)
+                runtime.start(partial(
+                    supervise_bound_thread, ctx=ctx, cfg=owned, store=store, jobs=jobs,
+                    connections=connections, evidence=evidence, binding=binding,
+                    provisioning=provisioning, approvals=approvals,
+                ))
             await ctx.wait_or_stop(0.5)
     finally:
         await asyncio.gather(

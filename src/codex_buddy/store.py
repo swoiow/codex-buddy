@@ -73,7 +73,10 @@ class Store:
             "SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT ?",
             (after, min(max(limit, 1), 500)),
         )
-        return tuple(StoredEvent(seq=r["seq"], event=Event.from_record(json.loads(r["body"]))) for r in rows)
+        return tuple(
+            StoredEvent(seq=r["seq"], event=Event.from_record(json.loads(r["body"])))
+            for r in rows
+        )
 
     def read(self, after: int = 0, limit: int = 200) -> list[dict[str, object]]:
         """Project committed observations at the replay boundary."""
