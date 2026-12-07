@@ -1,15 +1,46 @@
 """Provider-scoped model discovery and bounded runtime catalog."""
 
 import asyncio
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass
 from time import monotonic
 
 from .errors import RuntimeAuthorityError, RuntimeProtocolError, RuntimeTransportError
 from .models import ModelSelection, validate_providers
 
 
-async def read_models(request, provider):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelEntry:
+    """One visible native model, independent of its wire representation."""
+
+    model: str
+    label: str
+    default: bool = False
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CatalogSnapshot:
+    """Complete provider-scoped discovery, with its cache clock."""
+
+    observed: float
+    models: tuple[ModelEntry, ...]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProviderCatalog:
+    """Public catalog projection, distinct from the cache record."""
+
+    provider: str | None
+    models: tuple[ModelEntry, ...]
+
+
+type ModelRequest = Callable[[str, dict[str, object]], Awaitable[object]]
+type DiscoverModels = Callable[[str | None], Awaitable[tuple[ModelEntry, ...]]]
+
+
+async def read_models(request: ModelRequest, provider: str | None) -> tuple[ModelEntry, ...]:
     """Read a complete, bounded catalog with opaque cursor handling."""
-    result = {}
+    result: dict[str, ModelEntry] = {}
     cursors = set()
     params = {"limit": 64, "includeHidden": False}
     if provider is not None:
@@ -29,14 +60,14 @@ async def read_models(request, provider):
             if not isinstance(model, str) or not 0 < len(model) <= 200:
                 raise RuntimeProtocolError("Invalid model identity")
             label = item.get("displayName")
-            result[model] = {
-                "model": model,
-                "label": label[:200] if isinstance(label, str) and label else model,
-                "default": item.get("isDefault") is True,
-            }
+            result[model] = ModelEntry(
+                model=model,
+                label=label[:200] if isinstance(label, str) and label else model,
+                default=item.get("isDefault") is True,
+            )
         cursor = page.get("nextCursor")
         if cursor is None:
-            return list(result.values())
+            return tuple(result.values())
         if not isinstance(cursor, str) or not cursor or len(cursor) > 4096 or cursor in cursors:
             raise RuntimeProtocolError("Invalid model catalog cursor")
         cursors.add(cursor)
@@ -47,23 +78,26 @@ async def read_models(request, provider):
 class ModelCatalog:
     """Provider-scoped cache; discovery is not an inference entitlement check."""
 
-    def __init__(self, providers, discover, *, ttl=120, clock=monotonic):
+    def __init__(
+        self, providers: Collection[str], discover: DiscoverModels, *,
+        ttl: float = 120, clock: Callable[[], float] = monotonic,
+    ) -> None:
         """Bind the deployment allowlist, discovery transport and cache clock."""
         self.providers = tuple(providers)
         validate_providers(self.providers)
         self.discover = discover
         self.ttl = ttl
         self.clock = clock
-        self.cache = {}
+        self.cache: dict[str | None, CatalogSnapshot] = {}
         self.lock = asyncio.Lock()
 
-    def _fresh(self, provider):
+    def _fresh(self, provider: str | None) -> tuple[ModelEntry, ...] | None:
         record = self.cache.get(provider)
-        if record and self.clock() - record[0] < self.ttl:
-            return record[1]
+        if record and self.clock() - record.observed < self.ttl:
+            return record.models
         return None
 
-    async def list(self, provider):
+    async def list(self, provider: str | None) -> ProviderCatalog:
         """Share discovery calls and never publish incomplete results."""
         if provider is not None and provider not in self.providers:
             raise RuntimeAuthorityError("Provider is not authorized")
@@ -76,8 +110,8 @@ class ModelCatalog:
                         models = await self.discover(provider)
                 except TimeoutError as exc:
                     raise RuntimeTransportError("Model discovery timed out") from exc
-                self.cache[provider] = (self.clock(), models)
-            return {"provider": provider, "models": models}
+                self.cache[provider] = CatalogSnapshot(observed=self.clock(), models=models)
+            return ProviderCatalog(provider=provider, models=models)
 
     def authorize(self, selection: ModelSelection | None) -> None:
         """Require an explicit choice to belong to its fresh provider catalog."""
@@ -85,5 +119,5 @@ class ModelCatalog:
             return
         selection.authorize(self.providers)
         models = self._fresh(selection.provider)
-        if models is None or not any(m["model"] == selection.model for m in models):
+        if models is None or not any(m.model == selection.model for m in models):
             raise RuntimeAuthorityError("Discover the selected provider/model before submitting")

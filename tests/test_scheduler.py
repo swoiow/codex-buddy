@@ -36,12 +36,12 @@ def test_same_minute_is_idempotent(monkeypatch):
     jobs = Jobs(s)
     schedules = prepare(cfg)
     now = datetime(2026, 1, 1, 2, 0, tzinfo=UTC)
-    tick(cfg, jobs, schedules, now.replace(hour=1))
+    tick(jobs, schedules, now.replace(hour=1))
     assert not jobs.list()
-    tick(cfg, jobs, schedules, now)
-    tick(cfg, jobs, schedules, now.replace(second=59))
+    tick(jobs, schedules, now)
+    tick(jobs, schedules, now.replace(second=59))
     assert len(jobs.list()) == 1
-    tick(cfg, jobs, schedules, now.replace(day=2))
+    tick(jobs, schedules, now.replace(day=2))
     assert len(jobs.list()) == 2
     s.close()
 

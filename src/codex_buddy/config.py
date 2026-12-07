@@ -32,7 +32,7 @@ class Config:
     operator_token: str = ""
     app_server_url: str = ""
     thread_id: str = ""
-    schedules: tuple = ()
+    schedules: tuple[Mapping[str, object], ...] = ()
     role_threads: tuple[tuple[str, str], ...] = ()
     fact_providers: tuple[tuple[str, object], ...] = ()
     enable_approvals: bool = False
@@ -59,7 +59,7 @@ class Config:
         )
 
     @classmethod
-    def load(cls):
+    def load(cls) -> "Config":
         """Load explicit TOML settings and apply environment overrides."""
         path = get_env("BUDDY_CONFIG")
         doc = {}
@@ -109,13 +109,13 @@ class Config:
         return cfg
 
     @property
-    def managed_threads(self):
+    def managed_threads(self) -> tuple[str, ...]:
         """Return the unique thread IDs owned by this control plane."""
         return tuple(
             dict.fromkeys(t for t in (self.thread_id, *(v for _, v in self.role_threads)) if t)
         )
 
-    def validated(self):
+    def validated(self) -> "Config":
         """Validate authentication and thread ownership before startup."""
         if (
             min(len(self.hook_token), len(self.read_token)) < 32

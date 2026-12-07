@@ -9,7 +9,7 @@ from websockets.asyncio.server import serve
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.model_catalog import ModelCatalog, read_models
+from codex_buddy.model_catalog import ModelCatalog, ModelEntry, read_models
 from codex_buddy.models import ModelSelection, verify_selection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
@@ -29,7 +29,7 @@ def test_provider_catalog_isolation_expiration_and_no_partial_publish():
             calls.append(provider)
             if provider == "bad":
                 raise RuntimeError()
-            return [{"model": provider + "-model"}]
+            return (ModelEntry(model=provider + "-model", label=provider),)
 
         catalog = ModelCatalog(("a", "b", "bad"), discover, ttl=10, clock=lambda: now[0])
         selected = ModelSelection(model="a-model", provider="a")
@@ -74,7 +74,7 @@ def test_catalog_pagination_and_hidden_model_filter():
             return {"data": [{"model": "next"}, {"model": "visible"}], "nextCursor": None}
 
         models = await read_models(request, "a")
-        assert {item["model"] for item in models} == {"visible", "next"}
+        assert {item.model for item in models} == {"visible", "next"}
         assert len(models) == 2
         assert requests[1]["cursor"] == "page2"
 

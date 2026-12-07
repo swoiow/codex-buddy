@@ -19,7 +19,7 @@ from .errors import (
 )
 from .evidence import project_completed_turns
 from .jobs import JobState, JobTransport, render_prompt, utcnow
-from .model_catalog import read_models
+from .model_catalog import ModelEntry, read_models
 from .models import ModelSelection, runtime_params, verify_selection
 from .protocol import ThreadSnapshot, require_request, verify_native_thread, verify_readonly_thread
 from .wire import encode, project
@@ -352,7 +352,7 @@ class ThreadRuntime:
                 await self.connection.close()
 
 
-async def discover_models(cfg, provider):
+async def discover_models(cfg, provider: str | None) -> tuple[ModelEntry, ...]:
     """Discover without creating or attaching a thread."""
     connection = RpcConnection(cfg, write_enabled=False)
     try:

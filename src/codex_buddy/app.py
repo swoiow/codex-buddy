@@ -30,7 +30,7 @@ from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import JobRequest, JobState, JobTransport, Jobs
-from .model_catalog import ModelCatalog
+from .model_catalog import ModelCatalog, ModelEntry
 from .models import ModelSelection
 from .network import origin_allowed
 from .planning import Planning, PlanningRequest
@@ -44,7 +44,7 @@ from .stop_control import StopSignal, decide_continuation
 from .store import Store, encode, project
 from .summary import WorkflowReports
 from .team import WorkflowManifest, submit_team
-from .turns import ThreadConnections, control_turn
+from .turns import ThreadConnections, TurnCommand, control_turn
 from .workspaces import select_workspace
 
 
@@ -88,7 +88,7 @@ class BuddyController:
         self.profiles: Profiles
         self.planning: Planning
 
-    async def discover_provider_models(self, provider: str | None) -> object:
+    async def discover_provider_models(self, provider: str | None) -> tuple[ModelEntry, ...]:
         """Discover only models authorized by the configured runtime."""
         return await discover_models(self.cfg, provider)
 
@@ -159,7 +159,7 @@ class BuddyController:
         ):
             raise HTTPError(400, "Specify provider or null")
         try:
-            return await self.model_catalog.list(data["provider"])
+            return project(await self.model_catalog.list(data["provider"]))
         except RuntimeAuthorityError:
             raise HTTPError(400, "Invalid provider or model catalog") from None
         except (RuntimeProtocolError, RuntimeRejected, RuntimeTransportError):
@@ -226,16 +226,10 @@ class BuddyController:
         self.operator(request)
         try:
             data = await request.json()
-            match data:
-                case {"thread_id": str(thread), "turn_id": str(turn), "action": str(action)}:
-                    pass
-                case _:
-                    raise InputError("Invalid turn control")
-            if self.provisioning.sessions.owns(thread) and not self.provisioning.sessions.eligible(
-                thread
-            ):
+            command = TurnCommand.from_payload(data)
+            if self.provisioning.sessions.owns(command.thread_id) and not self.provisioning.sessions.eligible(command.thread_id):
                 raise InputError("Session is not available")
-            await control_turn(self.connections, thread, turn, action, data.get("text"))
+            await control_turn(self.connections, command)
         except DomainError:
             raise HTTPError(409, "Invalid or stale turn control") from None
         except (RuntimeTransportError, RuntimeProtocolError, RuntimeRejected):
@@ -655,7 +649,7 @@ class BuddyController:
 
     async def scheduler(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
         """Drive configured schedules through the existing ledger."""
-        await schedule_service(ctx, status, self.cfg, self.jobs, self.schedules)
+        await schedule_service(ctx, status, self.jobs, self.schedules)
 
 
 def create_app(config: Config | None = None) -> AsyncApp:
