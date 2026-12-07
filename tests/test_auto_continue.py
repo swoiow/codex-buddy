@@ -24,13 +24,13 @@ def test_explicit_runtime_policy_advances_only_matching_success():
             {"id": str(uuid4()), "session": "s", "prompt": "next", "depends_on": [a["id"]]}
         )
     )
-    assert jobs.claim("s", "app-server")["id"] == a["id"]
+    assert str(jobs.claim("s", "app-server").id) == a["id"]
     jobs.bind(a["id"], "t")
     jobs.completed("s", "other", "completed")
     assert jobs.claim("s", "app-server") is None
     jobs.completed("s", "t", "completed")
     assert jobs.get(a["id"])["state"] == "accepted"
-    assert jobs.claim("s", "app-server")["id"] == b["id"]
+    assert str(jobs.claim("s", "app-server").id) == b["id"]
     store.close()
 
 

@@ -10,7 +10,7 @@ from websockets.exceptions import WebSocketException
 from .approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from .binding import ExecutionMode
 from .evidence import project_completed_turns
-from .jobs import render_prompt, utcnow
+from .jobs import JobState, JobTransport, render_prompt, utcnow
 from .model_catalog import read_models
 from .models import ModelSelection, runtime_params, verify_selection
 from .protocol import ThreadSnapshot, require_request, verify_native_thread, verify_readonly_thread
@@ -447,7 +447,7 @@ async def run_connection(
             if cfg.enable_write and not rpc.busy:
                 job = jobs.claim(
                     cfg.thread_id,
-                    "app-server",
+                    JobTransport.APP_SERVER,
                     evidence=evidence if cfg.capture_text else None,
                 )
                 if job:
@@ -481,11 +481,12 @@ async def run_connection(
                             params["model"] = selection.model
                         result = await rpc.request("turn/start", params)
                         turn_id = result["turn"]["id"]
-                        jobs.bind(job["id"], turn_id)
-                        if jobs.get(job["id"])["state"] == "running" and rpc.busy:
+                        jobs.bind(str(job.id), turn_id)
+                        bound = jobs.get_record(job.id)
+                        if bound is not None and bound.state is JobState.RUNNING and rpc.busy:
                             rpc.active_turn = turn_id
                     except Exception:
-                        jobs.uncertain(job["id"])
+                        jobs.uncertain(str(job.id))
                         raise
             await ctx.wait_or_stop(0.5)
     finally:

@@ -64,7 +64,7 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                 )
                 with pytest.raises(ValueError):
                     provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)
-                assert jobs.claim("owned-thread", "app-server")["id"] == job["id"]
+                assert str(jobs.claim("owned-thread", "app-server").id) == job["id"]
                 jobs.bind(job["id"], f"turn-{index}")
                 jobs.completed("owned-thread", f"turn-{index}", "completed")
                 assert jobs.get(job["id"])["state"] == "verifying"

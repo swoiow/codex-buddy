@@ -57,9 +57,9 @@ def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
             assert jobs.claim(allocated["join"], "app-server") is None
             for thread in (allocated["left"], allocated["right"]):
                 item = jobs.claim(thread, "app-server")
-                jobs.bind(item["id"], "turn-" + thread)
+                jobs.bind(str(item.id), "turn-" + thread)
                 jobs.completed(thread, "turn-" + thread, "completed")
-                jobs.review(item["id"], "accepted", "verified")
+                jobs.review(str(item.id), "accepted", "verified")
             assert jobs.claim(allocated["join"], "app-server") is not None
         finally:
             store.close()

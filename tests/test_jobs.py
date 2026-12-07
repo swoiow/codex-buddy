@@ -17,14 +17,14 @@ def test_gate_and_early_completion():
     j = Jobs(store)
     a = j.enqueue(JobRequest.from_payload(job(role="backend")))
     b = j.enqueue(JobRequest.from_payload(job(role="auditor", depends_on=[a["id"]])))
-    assert j.claim("s", "app-server")["id"] == a["id"]
+    assert str(j.claim("s", "app-server").id) == a["id"]
     assert j.claim("s", "app-server") is None
     j.completed("s", "turn", "completed")
     j.bind(a["id"], "turn")
     assert j.get(a["id"])["state"] == "verifying"
     assert j.claim("s", "app-server") is None
     j.review(a["id"], "accepted", "pytest report")
-    assert j.claim("s", "app-server")["id"] == b["id"]
+    assert str(j.claim("s", "app-server").id) == b["id"]
     store.close()
 
 
@@ -46,7 +46,7 @@ def test_hook_single_predecessor():
     a = j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
     j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
     assert j.claim("s", "hook", "wrong") is None
-    assert j.claim("s", "hook", "t")["id"] == a["id"]
+    assert str(j.claim("s", "hook", "t").id) == a["id"]
     assert j.get(a["id"])["state"] == "uncertain"
     j.review(a["id"], "accepted", "verified manually")
     assert j.claim("s", "hook", "t") is None
@@ -78,7 +78,7 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
         target = jobs.enqueue(
             JobRequest.from_payload(job(session="b", workflow=workflow, depends_on=[source["id"]]))
         )
-        assert jobs.claim("a", "app-server")["id"] == source["id"]
+        assert str(jobs.claim("a", "app-server").id) == source["id"]
         jobs.bind(source["id"], "turn")
         jobs.completed("a", "turn", "completed")
         evidence.register("a", "turn", "completed", True)
@@ -107,12 +107,12 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
 
         asyncio.run(evidence.project(Runtime(), "turn"))
         claimed = jobs.claim("b", "app-server", evidence=evidence)
-        assert claimed["id"] == target["id"]
+        assert str(claimed.id) == target["id"]
         handoff = jobs.handoff(claimed, evidence, capture_text=True)[0]
-        assert handoff["thread_id"] == source["session"]
-        assert handoff["turn_id"] == "turn"
-        assert handoff["result"]["text"] == (marker if available else None)
-        assert handoff["result"]["state"] == ("complete" if available else "unavailable")
-        assert jobs.handoff(claimed, evidence, capture_text=False)[0]["result"]["text"] is None
+        assert handoff.thread_id == source["session"]
+        assert handoff.turn_id == "turn"
+        assert handoff.result.text == (marker if available else None)
+        assert handoff.result.state == ("complete" if available else "unavailable")
+        assert jobs.handoff(claimed, evidence, capture_text=False)[0].result.text is None
     finally:
         store.close()

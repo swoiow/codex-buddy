@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -26,7 +26,7 @@ def test_independent_threads_and_join():
     assert jobs.claim("b", "app-server") is None
 
     def accept(item, turn):
-        assert jobs.claim(item["session"], "app-server")["id"] == item["id"]
+        assert str(jobs.claim(item["session"], "app-server").id) == item["id"]
         jobs.bind(item["id"], turn)
         jobs.completed(item["session"], turn, "completed")
         jobs.review(item["id"], "accepted", "artifact digest")
@@ -35,8 +35,8 @@ def test_independent_threads_and_join():
     accept(b, "tb")
     assert jobs.claim("q", "app-server") is None
     accept(f, "tf")
-    assert jobs.claim("q", "app-server")["id"] == q["id"]
-    assert len(jobs.handoff(q)) == 2
+    assert str(jobs.claim("q", "app-server").id) == q["id"]
+    assert len(jobs.handoff(jobs.get_record(UUID(q['id'])))) == 2
     store.close()
 
 

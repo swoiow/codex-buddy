@@ -101,7 +101,7 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             first = stage_job(jobs, key, "practice")
             review = stage_job(jobs, key, "review")
             removed = stage_job(jobs, key, "obsolete")
-            assert jobs.claim(first["session"], "app-server")["id"] == first["id"]
+            assert str(jobs.claim(first["session"], "app-server").id) == first["id"]
             jobs.bind(first["id"], "turn-first")
             held = replanning.control(
                 UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1})
@@ -175,15 +175,15 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             )
             assert jobs.claim(first["session"], "app-server") is None
             claimed = jobs.claim(review["session"], "app-server")
-            assert claimed["id"] == review["id"]
-            accept(jobs, claimed, "turn-review")
+            assert str(claimed.id) == review["id"]
+            accept(jobs, jobs.get(str(claimed.id)), "turn-review")
             next_job = jobs.claim(first["session"], "app-server")
-            assert next_job["id"] == followup["id"]
-            assert {item["job_id"] for item in jobs.handoff(next_job)} == {
+            assert str(next_job.id) == followup["id"]
+            assert {str(item.job_id) for item in jobs.handoff(next_job)} == {
                 first["id"],
                 review["id"],
             }
-            accept(jobs, next_job, "turn-followup")
+            accept(jobs, jobs.get(str(next_job.id)), "turn-followup")
             assert jobs.claim(first["session"], "app-server") is None
             cfg = Config(path, "h" * 32, "r" * 32, ())
             report = WorkflowReports(jobs, evidence, provision, cfg).read(key)
@@ -221,7 +221,7 @@ def test_hold_blocks_only_target_workflow_and_uncertain_work_cannot_revise(tmp_p
                     {"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"}
                 )
             )
-            assert jobs.claim("unrelated", "app-server")["id"] == independent["id"]
+            assert str(jobs.claim("unrelated", "app-server").id) == independent["id"]
             assert jobs.get(review["id"])["state"] == "uncertain"
         finally:
             store.close()

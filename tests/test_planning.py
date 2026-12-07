@@ -133,16 +133,16 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             asset["content"]["base_prompt"] = "New method"
             profiles.save(ProfileSaveRequest.from_payload(asset))
             job = jobs.claim(data["session"], "app-server")
-            assert job["kind"] == "planner"
-            assert saved["content"]["base_prompt"] in job["prompt"]
-            assert asset["content"]["base_prompt"] not in job["prompt"]
-            jobs.bind(job["id"], "plan-turn")
-            jobs.completed(job["session"], "plan-turn", "completed")
-            evidence.register(job["session"], "plan-turn", "completed", True)
-            assert planning.read(UUID(job["id"]))["state"] == "projecting"
+            assert job.kind == "planner"
+            assert saved["content"]["base_prompt"] in job.prompt
+            assert asset["content"]["base_prompt"] not in job.prompt
+            jobs.bind(str(job.id), "plan-turn")
+            jobs.completed(job.session, "plan-turn", "completed")
+            evidence.register(job.session, "plan-turn", "completed", True)
+            assert planning.read(job.id)["state"] == "projecting"
 
             class Runtime:
-                thread = job["session"]
+                thread = job.session
 
                 async def request(self, method, params):
                     return {
@@ -158,7 +158,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
                     }
 
             await evidence.project(Runtime(), "plan-turn")
-            result = planning.read(UUID(job["id"]))
+            result = planning.read(job.id)
             assert result["state"] == "proposed"
             assert result["proposal"]["assignments"][1]["depends_on"] == ["practice"]
             assert result["digest"]
@@ -169,9 +169,9 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
                     JobRequest.from_payload(
                         {
                             "id": str(uuid4()),
-                            "session": job["session"],
+                            "session": job.session,
                             "prompt": "Execute",
-                            "depends_on": [job["id"]],
+                            "depends_on": [str(job.id)],
                         }
                     )
                 )
@@ -229,12 +229,12 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
             planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
             planning.enqueue(PlanningRequest.from_payload(data))
             job = jobs.claim(data["session"], "app-server")
-            jobs.bind(job["id"], "turn")
-            jobs.completed(job["session"], "turn", "completed")
-            evidence.register(job["session"], "turn", "completed", True)
+            jobs.bind(str(job.id), "turn")
+            jobs.completed(job.session, "turn", "completed")
+            evidence.register(job.session, "turn", "completed", True)
 
             class Runtime:
-                thread = job["session"]
+                thread = job.session
 
                 async def request(self, method, params):
                     return {
@@ -245,7 +245,7 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
                     }
 
             await evidence.project(Runtime(), "turn")
-            result = planning.read(UUID(job["id"]))
+            result = planning.read(job.id)
             assert result["state"] == expected
             assert result["proposal"] is None
             assert not provision.list()

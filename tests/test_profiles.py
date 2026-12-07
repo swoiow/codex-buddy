@@ -125,12 +125,12 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
             await provision.advance({root}, create, create_native=create)
             assert len(allocated) == 1
             first = jobs.claim("owned-thread", "app-server")
-            assert asset["content"]["roles"][0]["base_prompt"] in first["prompt"]
-            assert revision["content"]["roles"][0]["base_prompt"] not in first["prompt"]
+            assert asset["content"]["roles"][0]["base_prompt"] in first.prompt
+            assert revision["content"]["roles"][0]["base_prompt"] not in first.prompt
             assert jobs.claim("owned-thread", "app-server") is None
-            jobs.bind(first["id"], "first-turn")
-            jobs.completed(first["session"], "first-turn", "completed")
-            jobs.review(first["id"], "accepted", "Practice reviewed")
+            jobs.bind(str(first.id), "first-turn")
+            jobs.completed(first.session, "first-turn", "completed")
+            jobs.review(str(first.id), "accepted", "Practice reviewed")
             assert jobs.claim("owned-thread", "app-server") is not None
             assert len(library.list()) == 1
         finally:

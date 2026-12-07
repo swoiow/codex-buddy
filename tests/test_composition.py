@@ -110,18 +110,18 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
             assert authored["objective"] in rendered
             assert authored["assignments"][0]["task"] in rendered
             assert authored["assignments"][0]["acceptance"][0] in rendered
-            jobs.bind(claimed["id"], "turn-a")
+            jobs.bind(str(claimed.id), "turn-a")
             jobs.completed(first["session"], "turn-a", "completed")
             assert jobs.claim(second["session"], "app-server") is None
             jobs.review(first["id"], "accepted", "Exercise independently verified.")
             next_job = jobs.claim(second["session"], "app-server")
-            assert next_job["id"] == second["id"]
+            assert str(next_job.id) == second["id"]
             handoff = jobs.handoff(next_job)
-            assert handoff[0]["job_id"] == first["id"]
-            assert handoff[0]["assignment"]["agent_id"] == "coach-a"
-            assert handoff[0]["assignment"]["role_id"] == "language-coach"
-            assert handoff[0]["evidence"] == jobs.get(first["id"])["evidence"]
-            assert json.loads(next_job["assignment"])["agent_id"] == "coach-b"
+            assert str(handoff[0].job_id) == first["id"]
+            assert handoff[0].assignment.agent_id == "coach-a"
+            assert handoff[0].assignment.role_id == "language-coach"
+            assert handoff[0].evidence == jobs.get(first["id"])["evidence"]
+            assert next_job.assignment.agent_id == "coach-b"
         finally:
             store.close()
 
@@ -225,7 +225,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             assert len(projection["threads"]) == 2
             assert sorted(len(thread["assignments"]) for thread in projection["threads"]) == [1, 2]
             assert set(json.loads(followup["dependencies"])) == {practice["id"], review["id"]}
-            assert jobs.claim(practice["session"], "app-server")["id"] == practice["id"]
+            assert str(jobs.claim(practice["session"], "app-server").id) == practice["id"]
             assert jobs.claim(practice["session"], "app-server") is None
             assert jobs.claim(review["session"], "app-server") is None
             jobs.bind(practice["id"], "practice-turn")
@@ -233,11 +233,11 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             assert jobs.claim(practice["session"], "app-server") is None
             jobs.review(practice["id"], "accepted", "Practice verified")
             assert jobs.claim(practice["session"], "app-server") is None
-            assert jobs.claim(review["session"], "app-server")["id"] == review["id"]
+            assert str(jobs.claim(review["session"], "app-server").id) == review["id"]
             jobs.bind(review["id"], "review-turn")
             jobs.completed(review["session"], "review-turn", "completed")
             jobs.review(review["id"], "accepted", "Review verified")
-            assert jobs.claim(practice["session"], "app-server")["id"] == followup["id"]
+            assert str(jobs.claim(practice["session"], "app-server").id) == followup["id"]
             assert len(allocations) == 2
             changed = deepcopy(authored)
             changed["agents"][0]["selection"] = changed["agents"][1]["selection"]

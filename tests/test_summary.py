@@ -54,7 +54,7 @@ def manifest():
 
 
 def complete(jobs, job, turn):
-    assert jobs.claim(job["session"], "app-server")["id"] == job["id"]
+    assert str(jobs.claim(job["session"], "app-server").id) == job["id"]
     jobs.bind(job["id"], turn)
     jobs.completed(job["session"], turn, "completed")
 
@@ -101,8 +101,8 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
         assert by_id[UUID(a["id"])].state is JobState.ACCEPTED
         assert by_id[UUID(b["id"])].dependencies == (UUID(a["id"]),)
         assert set(by_id[UUID(summary["id"])].dependencies) == {UUID(a["id"]), UUID(b["id"])}
-        assert {item["job_id"] for item in jobs.handoff(summary)} == {a["id"], b["id"]}
-        assert {item["evidence"] for item in jobs.handoff(summary)} == {
+        assert {str(item.job_id) for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))} == {a["id"], b["id"]}
+        assert {item.evidence for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))} == {
             jobs.get(a["id"])["evidence"],
             jobs.get(b["id"])["evidence"],
         }
@@ -223,7 +223,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             summary = reports.enqueue(UUID(data["id"]), selected)
             with pytest.raises(ValueError):
                 provision.sessions.transition(UUID(same["id"]), SessionAction.RETIRE)
-            assert jobs.claim(selected, "app-server")["id"] == summary["id"]
+            assert str(jobs.claim(selected, "app-server").id) == summary["id"]
         finally:
             store.close()
 
@@ -269,9 +269,9 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
                 await provision.advance({root}, create, create_native=create)
             rows = {job["session"]: job for job in jobs.workflow_jobs(data["id"])}
             a, b, c, d = [rows[thread] for thread in created]
-            assert jobs.claim(a["session"], "app-server")["id"] == a["id"]
+            assert str(jobs.claim(a["session"], "app-server").id) == a["id"]
             jobs.bind(a["id"], "failed-turn")
-            assert jobs.claim(b["session"], "app-server")["id"] == b["id"]
+            assert str(jobs.claim(b["session"], "app-server").id) == b["id"]
             jobs.bind(b["id"], "successful-turn")
             jobs.completed(a["session"], "failed-turn", "failed")
             assert jobs.get(c["id"])["state"] == "cancelled"
@@ -296,9 +296,9 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
             assert report["source_state"] == "partial"
             summary = reports.enqueue(UUID(data["id"]), created[-1])
             expected = {b["id"]} | ({d["id"]} if policy == "continue_independent" else set())
-            assert {item["job_id"] for item in jobs.handoff(summary)} == expected
+            assert {str(item.job_id) for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))} == expected
             assert a["id"] in summary["prompt"] and c["id"] in summary["prompt"]
-            assert jobs.claim(created[-1], "app-server")["id"] == summary["id"]
+            assert str(jobs.claim(created[-1], "app-server").id) == summary["id"]
             assert jobs.get(a["id"])["turn"] == "failed-turn"
         finally:
             store.close()
