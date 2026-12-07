@@ -262,7 +262,7 @@ def test_supervisor_retries_classified_transport_loss(monkeypatch):
     async def scenario():
         ctx = Context()
         store = Store(":memory:")
-        cfg = Config(":memory:", "h" * 32, "r" * 32, ())
+        cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned-thread")
         calls = []
 
         async def reconnect(*args, **kwargs):

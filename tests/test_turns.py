@@ -32,3 +32,12 @@ def test_control_requires_current_turn():
         assert len(rpc.calls) == 2
 
     asyncio.run(scenario())
+
+
+def test_invalid_turn_action_cannot_become_interrupt():
+    with pytest.raises(ValueError):
+        TurnCommand(thread_id="thread", turn_id="turn", action="unsupported")
+    with pytest.raises(ValueError):
+        TurnCommand.from_payload(
+            {"thread_id": "thread", "turn_id": "turn", "action": "unsupported"}
+        )

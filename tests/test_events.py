@@ -33,3 +33,25 @@ def test_server_enforces_metadata_policy():
     assert validate_hook(project(event)).last_assistant_message is None
     with pytest.raises(ValueError):
         validate_hook({"source": "hook", "kind": "Stop"})
+
+
+def test_persisted_event_identity_and_capture_survive_restart(tmp_path):
+    event = project_hook(
+        {"hook_event_name": "Stop", "session_id": "owned", "stop_hook_active": False}
+    )
+    path = str(tmp_path / "events.db")
+    store = Store(path)
+    try:
+        committed = store.append(event)
+    finally:
+        store.close()
+    store = Store(path)
+    try:
+        restored = store.read_records()[0]
+        assert restored == committed
+        assert restored.event == event
+        assert restored.event.stop_hook_active is False
+        assert not store.read_records(restored.seq)
+        assert store.append(event) == restored
+    finally:
+        store.close()
