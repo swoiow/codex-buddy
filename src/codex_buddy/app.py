@@ -220,11 +220,12 @@ def create_app(config=None):
             raise HTTPError(403, "Manual approval mode disabled")
         try:
             data = await request.json()
-            approval_id, digest = data["id"], data["digest"]
-            if not isinstance(approval_id, str) or not isinstance(digest, str):
-                raise ValueError("Invalid approval identity")
-            approvals.decide(approval_id, digest, ApprovalDecision(data["decision"]))
-        except (ValueError, KeyError, TypeError, AttributeError):
+            match data:
+                case {"id": str(approval_id), "digest": str(digest), "decision": str(decision)}:
+                    approvals.decide(approval_id, digest, ApprovalDecision(decision))
+                case _:
+                    raise ValueError("Invalid approval decision payload")
+        except ValueError:
             raise HTTPError(409, "Invalid or expired approval") from None
         return {"status": "decision_recorded"}
 

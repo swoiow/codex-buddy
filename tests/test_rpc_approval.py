@@ -60,3 +60,32 @@ def test_reader_continues_while_human_decides():
             store.close()
 
     asyncio.run(scenario())
+
+
+def test_malformed_or_foreign_approval_never_enters_broker():
+    async def scenario():
+        store = Store(":memory:")
+        broker = ApprovalBroker(store)
+        socket = Socket()
+        rpc = Rpc(socket, store, None, False, write_enabled=True, approval_broker=broker)
+        rpc.thread = "owned"
+        reader = asyncio.create_task(rpc.read())
+        try:
+            for params in (
+                {"threadId": "other", "turnId": "turn"},
+                {"threadId": "owned", "turnId": []},
+            ):
+                await socket.incoming.put(
+                    {"id": "invalid", "method": ApprovalMethod.COMMAND.value, "params": params}
+                )
+                response = await asyncio.wait_for(socket.outgoing.get(), 1)
+                assert response["error"]["code"] == -32602
+                assert not broker.pending
+                assert not reader.done()
+            assert broker.history() == []
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+            store.close()
+
+    asyncio.run(scenario())

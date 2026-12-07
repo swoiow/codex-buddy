@@ -33,7 +33,7 @@ def _paths(value: object) -> tuple[str, ...] | None:
     if value is None:
         return None
     if not isinstance(value, list) or any(
-        not isinstance(path, str) or not path or "\\x00" in path for path in value
+        not isinstance(path, str) or not path or "\x00" in path for path in value
     ):
         raise ValueError("Unsupported filesystem permission paths")
     return tuple(value)
@@ -97,7 +97,11 @@ class ApprovalReply:
         """Encode the native response without session-wide grants."""
         if self.method is ApprovalMethod.PERMISSION:
             return {
-                "permissions": self.grant.to_payload() if self.grant else {},
+                "permissions": (
+                    self.grant.to_payload()
+                    if self.decision is ApprovalDecision.ACCEPT and self.grant is not None
+                    else {}
+                ),
                 "scope": "turn",
             }
         return {"decision": self.decision.value}
@@ -118,14 +122,11 @@ class ApprovalRequest:
     @classmethod
     def from_payload(cls, method: ApprovalMethod, data: object, thread_id: str | None) -> Self:
         """Decode once at ingress; unsupported grants remain decline-only."""
-        if (
-            not thread_id
-            or not isinstance(data, dict)
-            or data.get("threadId") != thread_id
-            or not isinstance(data.get("turnId"), str)
-            or not data["turnId"]
-        ):
-            raise ValueError("Invalid approval request identity")
+        match data:
+            case {"threadId": str(owner), "turnId": str(turn)} if owner and turn and owner == thread_id:
+                pass
+            case _:
+                raise ValueError("Invalid approval request identity")
         payload = encode(data)
         raw = payload.encode()
         if len(raw) > 32_000:
@@ -147,8 +148,8 @@ class ApprovalRequest:
                 error = "Accept is not available for this request"
         return cls(
             method=method,
-            thread_id=thread_id,
-            turn_id=data["turnId"],
+            thread_id=owner,
+            turn_id=turn,
             payload=payload,
             digest=sha256(raw).hexdigest(),
             grant=grant,
@@ -160,6 +161,8 @@ class ApprovalRequest:
         if decision is ApprovalDecision.ACCEPT:
             if self.accept_error is not None:
                 raise ValueError(self.accept_error)
+            if self.method is ApprovalMethod.PERMISSION and self.grant is None:
+                raise ValueError("No validated permission grant")
             return ApprovalReply(method=self.method, decision=decision, grant=self.grant)
         if decision is ApprovalDecision.DECLINE:
             return ApprovalReply(method=self.method, decision=decision)
@@ -188,7 +191,7 @@ class ApprovalBroker:
         """Initialize the audit ledger and invalidate prior pending requests."""
         self.db = store.db
         self.timeout = timeout
-        self.pending = {}
+        self.pending: dict[str, PendingApproval] = {}
         with self.db:
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS approval_requests (
@@ -264,7 +267,7 @@ class ApprovalBroker:
         self._record(item, "decided", reply.decision.value)
         item.future.set_result(reply)
 
-    def _record(self, item, state, decision=None):
+    def _record(self, item: PendingApproval, state: str, decision: str | None = None):
         with self.db:
             self.db.execute(
                 "UPDATE approval_requests SET state=?,decision=COALESCE(?,decision),"
@@ -272,7 +275,7 @@ class ApprovalBroker:
                 (state, decision, utcnow(), item.id),
             )
 
-    async def respond(self, item, send):
+    async def respond(self, item: PendingApproval, send):
         """Wait outside the reader; decline on timeout and never retry a send."""
         decision = None
         sending = False
@@ -295,7 +298,7 @@ class ApprovalBroker:
         finally:
             self.pending.pop(item.id, None)
 
-    def abandon(self, item):
+    def abandon(self, item: PendingApproval) -> None:
         """Invalidate a request whose task was cancelled before it could start."""
         if self.pending.pop(item.id, None) is not None:
             if not item.future.done():

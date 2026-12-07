@@ -181,7 +181,13 @@ inherit the installed Codex sandbox and approval policy: Buddy does not supply
 sandbox or approval overrides at start, resume or dispatch. Native allocation
 mode is persisted; pre-existing plans and reusable sessions remain read-only.
 The existing Approval Broker handles supported runtime requests only when
-operator approval mode is enabled. Otherwise requests are declined.
+operator approval mode is enabled. Otherwise valid requests are declined.
+Approval requests are decoded once into an immutable request with a review digest;
+the broker resolves a typed turn-scoped reply without reparsing the wire parameters.
+Permission acceptance supports only validated network.enabled and filesystem
+read/write path lists. Unknown permission fields (including richer filesystem
+entries), malformed grants and session-wide approvals remain decline-only.
+Malformed or foreign-thread request identities receive a protocol error.
 
 The normalized plan and selection are persisted with the existing dynamic
 workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with

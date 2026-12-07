@@ -91,6 +91,7 @@ def test_permission_timeout_and_disconnect():
         {"fileSystem": {"write": "/tmp"}},
         {"fileSystem": {"write": [123]}},
         {"fileSystem": {"write": [""]}},
+        {"fileSystem": {"read": ["/work\x00bad"]}},
         {"fileSystem": {"entries": []}},
         {"unknown": {}},
         {"network": {}},
@@ -148,3 +149,33 @@ def test_unsupported_approval_options_remain_decline_only(method, fields):
 def test_invalid_request_identity_rejected_at_ingress(params):
     with pytest.raises(ValueError):
         ApprovalRequest.from_payload(ApprovalMethod.COMMAND, params, "t")
+
+
+def test_unsupported_accept_never_resolves_the_pending_request():
+    async def scenario():
+        store = Store(":memory:")
+        broker = ApprovalBroker(store)
+        try:
+            request = ApprovalRequest.from_payload(
+                ApprovalMethod.PERMISSION,
+                {"threadId": "t", "turnId": "u", "permissions": {"network": {"enabled": 1}}},
+                "t",
+            )
+            item = broker.register(request)
+            with pytest.raises(ValueError):
+                broker.decide(item.id, request.digest, ApprovalDecision.ACCEPT)
+            assert not item.future.done()
+            assert broker.history()[0]["state"] == "pending"
+            broker.decide(item.id, request.digest, ApprovalDecision.DECLINE)
+            sent = []
+
+            async def send(result):
+                sent.append(result)
+
+            await broker.respond(item, send)
+            assert sent == [{"permissions": {}, "scope": "turn"}]
+            assert broker.history()[0]["decision"] == "decline"
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
