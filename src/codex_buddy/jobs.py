@@ -258,7 +258,7 @@ class JobRepository:
             (transport, transport, session, session),
         )
 
-    def insert(self, request: JobRequest, due: str) -> JobRecord:
+    def insert(self, request: "JobRequest", due: str) -> JobRecord:
         """Insert the validated creation record inside the caller's transaction."""
         self.db.execute(
             "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,"

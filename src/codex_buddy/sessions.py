@@ -139,7 +139,8 @@ class SessionRepository:
         ).fetchall()
         rows.extend(
             self.db.execute(
-                "SELECT * FROM managed_sessions WHERE state='retired' ORDER BY updated DESC LIMIT 50"
+                "SELECT * FROM managed_sessions WHERE state='retired' "
+                "ORDER BY updated DESC LIMIT 50"
             ).fetchall()
         )
         return tuple(self.restore(row) for row in rows)

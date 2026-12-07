@@ -64,6 +64,7 @@ class Rpc:
         self.approval_broker = approval_broker
         self.request_timeout = request_timeout
         self.approval_tasks = {}
+        self.approval_failure: Exception | None = None
         self.evidence = evidence
         self.evidence_queue = asyncio.Queue(maxsize=32)
 
@@ -111,7 +112,7 @@ class Rpc:
         try:
             request = ApprovalRequest.from_payload(approval_method, params, self.thread)
         except ValueError:
-            await self.ws.send(
+            await self.send_frame(
                 encode(
                     {"id": key, "error": {"code": -32602, "message": "Invalid approval request"}}
                 )
@@ -132,9 +133,11 @@ class Rpc:
         async def respond():
             try:
                 await broker.respond(item, send)
-            except Exception:
-                # Never repeat a possibly transmitted decision.
+            except Exception as exc:
+                # Close a possibly transmitted decision, then surface the original fault.
+                self.approval_failure = exc
                 await self.ws.close()
+                raise
 
         task = asyncio.create_task(respond())
         self.approval_tasks[key] = (task, item)
@@ -233,7 +236,7 @@ class Rpc:
         except WebSocketException as exc:
             raise RuntimeTransportError("Native receive failed") from exc
         finally:
-            failure = sys.exception()
+            failure = self.approval_failure or sys.exception()
             tasks = tuple(task for task, _ in self.approval_tasks.values())
             for task in tasks:
                 task.cancel()
@@ -351,15 +354,12 @@ class ThreadRuntime:
 
 async def discover_models(cfg, provider):
     """Discover without creating or attaching a thread."""
-    async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
-        rpc = Rpc(ws, None, None, False, request_timeout=cfg.request_timeout)
-        reader = asyncio.create_task(rpc.read())
-        try:
-            await initialize_connection(rpc)
-            return await read_models(rpc.request, provider)
-        finally:
-            reader.cancel()
-            await asyncio.gather(reader, return_exceptions=True)
+    connection = RpcConnection(cfg, write_enabled=False)
+    try:
+        await connection.open()
+        return await read_models(connection.rpc.request, provider)
+    finally:
+        await connection.close()
 
 
 async def create_workspace_thread(
@@ -470,8 +470,12 @@ async def run_connection(
         if connections is not None:
             connections.attach(cfg.thread_id, rpc)
         while not ctx.stopping:
+            if projector is not None and projector.done():
+                await projector
             if reader.done():
                 await reader
+                if rpc.approval_failure is not None:
+                    raise rpc.approval_failure
                 return
             if cfg.enable_write and not rpc.busy:
                 job = jobs.claim(

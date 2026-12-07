@@ -164,7 +164,8 @@ class WorkflowRepository:
         return tuple(
             ProvisionRecord(**dict(row))
             for row in self.db.execute(
-                "SELECT step,state,thread_id,recovery_error FROM thread_provisions WHERE workflow=?",
+                "SELECT step,state,thread_id,recovery_error FROM thread_provisions "
+                "WHERE workflow=?",
                 (key,),
             )
         )
@@ -249,7 +250,8 @@ class WorkflowRepository:
             ),
         )
         self.db.executemany(
-            "INSERT INTO thread_provisions(workflow,step,state,thread_id) VALUES(?,?,'queued',NULL)",
+            "INSERT INTO thread_provisions(workflow,step,state,thread_id) "
+            "VALUES(?,?,'queued',NULL)",
             [(key, owner) for owner in owners],
         )
 
@@ -281,7 +283,8 @@ class WorkflowRepository:
     def binding(self, thread: str) -> tuple[WorkflowRecord, ProvisionRecord] | None:
         """Restore workflow authorization and exact allocation owner."""
         row = self.db.execute(
-            "SELECT workflow,step,state,thread_id,recovery_error FROM thread_provisions WHERE thread_id=?",
+            "SELECT workflow,step,state,thread_id,recovery_error FROM thread_provisions "
+            "WHERE thread_id=?",
             (thread,),
         ).fetchone()
         if row is None:

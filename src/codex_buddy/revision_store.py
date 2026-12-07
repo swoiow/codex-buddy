@@ -101,7 +101,8 @@ CREATE TABLE IF NOT EXISTS plan_revisions (
     ) -> tuple[SuperTeam | None, int]:
         """Read the effective authorization without rewriting original history."""
         row = self.db.execute(
-            "SELECT revision,plan FROM plan_revisions WHERE workflow=? ORDER BY revision DESC LIMIT 1",
+            "SELECT revision,plan FROM plan_revisions WHERE workflow=? "
+            "ORDER BY revision DESC LIMIT 1",
             (workflow,),
         ).fetchone()
         return (

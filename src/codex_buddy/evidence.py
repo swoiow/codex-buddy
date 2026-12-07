@@ -235,7 +235,7 @@ class TurnEvidence:
         self.repository.disconnect(thread_id)
 
     async def project(self, rpc: HistoryClient, turn_id: str) -> None:
-        """Read native evidence; unexpected faults propagate rather than masquerade as unavailability."""
+        """Read native evidence and propagate unexpected faults."""
         try:
             result = await read_history(rpc, turn_id)
         except asyncio.CancelledError:

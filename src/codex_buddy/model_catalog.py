@@ -3,6 +3,7 @@
 import asyncio
 from time import monotonic
 
+from .errors import RuntimeAuthorityError, RuntimeProtocolError, RuntimeTransportError
 from .models import ModelSelection, validate_providers
 
 
@@ -16,17 +17,17 @@ async def read_models(request, provider):
     for _ in range(8):
         page = await request("model/list", dict(params))
         if not isinstance(page, dict) or not isinstance(page.get("data"), list):
-            raise ValueError("Invalid model catalog")
+            raise RuntimeProtocolError("Invalid model catalog")
         if len(page["data"]) > 64:
-            raise ValueError("Model page exceeds limit")
+            raise RuntimeProtocolError("Model page exceeds limit")
         for item in page["data"]:
             if not isinstance(item, dict):
-                raise ValueError("Invalid model entry")
+                raise RuntimeProtocolError("Invalid model entry")
             if item.get("hidden") is True:
                 continue
             model = item.get("model")
             if not isinstance(model, str) or not 0 < len(model) <= 200:
-                raise ValueError("Invalid model identity")
+                raise RuntimeProtocolError("Invalid model identity")
             label = item.get("displayName")
             result[model] = {
                 "model": model,
@@ -37,10 +38,10 @@ async def read_models(request, provider):
         if cursor is None:
             return list(result.values())
         if not isinstance(cursor, str) or not cursor or len(cursor) > 4096 or cursor in cursors:
-            raise ValueError("Invalid model catalog cursor")
+            raise RuntimeProtocolError("Invalid model catalog cursor")
         cursors.add(cursor)
         params["cursor"] = cursor
-    raise ValueError("Model catalog exceeds page budget")
+    raise RuntimeProtocolError("Model catalog exceeds page budget")
 
 
 class ModelCatalog:
@@ -65,13 +66,16 @@ class ModelCatalog:
     async def list(self, provider):
         """Share discovery calls and never publish incomplete results."""
         if provider is not None and provider not in self.providers:
-            raise ValueError("Provider is not authorized")
+            raise RuntimeAuthorityError("Provider is not authorized")
         async with self.lock:
             models = self._fresh(provider)
             if models is None:
                 self.cache.pop(provider, None)
-                async with asyncio.timeout(15):
-                    models = await self.discover(provider)
+                try:
+                    async with asyncio.timeout(15):
+                        models = await self.discover(provider)
+                except TimeoutError as exc:
+                    raise RuntimeTransportError("Model discovery timed out") from exc
                 self.cache[provider] = (self.clock(), models)
             return {"provider": provider, "models": models}
 
@@ -82,4 +86,4 @@ class ModelCatalog:
         selection.authorize(self.providers)
         models = self._fresh(selection.provider)
         if models is None or not any(m["model"] == selection.model for m in models):
-            raise ValueError("Discover the selected provider/model before submitting")
+            raise RuntimeAuthorityError("Discover the selected provider/model before submitting")
