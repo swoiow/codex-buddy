@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import { useObserverStore } from '../stores/observer'
 import { ApiError, describeError } from '../api/client'
-import { dependenciesOf, formatTime, roleLabel, shortId, titleOf } from '../domain/jobs'
+import { dependenciesOf, displayJobState, formatTime, jobRoleLabel, shortId, titleOf } from '../domain/jobs'
 import type { Job, TurnEvidence } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 
@@ -68,7 +68,7 @@ async function control(action:'steer'|'interrupt'){
 </script>
 <template>
   <div class="min-w-0">
-    <div class="flex items-start justify-between gap-3 mb-3"><div class="min-w-0"><p class="help">{{job.kind==='summary'?'Summary':roleLabel[job.role]}} · {{job.transport}}</p><h3 class="font-semibold text-base break-words">{{titleOf(job)}}</h3></div><StatusPill :state="job.state"/></div>
+    <div class="flex items-start justify-between gap-3 mb-3"><div class="min-w-0"><p class="help">{{jobRoleLabel(job)}} · {{job.transport}}</p><h3 class="font-semibold text-base break-words">{{titleOf(job)}}</h3></div><StatusPill :state="displayJobState(job)"/></div>
     <p v-if="job.state==='uncertain'" class="alert mb-3">Delivery or completion is uncertain. Inspect the runtime before recording an independent decision. Do not resubmit blindly.</p>
     <p v-if="job.state==='queued' && deps.some(d=>d.job?.state!=='accepted')" class="alert mb-3">Waiting for accepted predecessor evidence. Missing predecessors may be outside the bounded queue snapshot.</p>
     <p v-if="job.state==='accepted'&&job.completion_policy==='runtime_completed'" class="alert mb-3">Runtime-only completion; no independent artifact validation.</p>
@@ -78,7 +78,7 @@ async function control(action:'steer'|'interrupt'){
       <div data-testid="runtime-output" v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
       <div v-else-if="liveText" class="rounded-lg bg-canvas p-4"><p class="help mb-2">Recent streamed text · bounded, not final evidence</p><pre class="text-sm">{{liveText}}</pre></div>
       <div v-else class="empty">{{outputStatus||'Waiting for runtime output.'}}</div>
-      <div v-if="job.evidence" class="rounded-lg bg-canvas p-3"><h4 class="section-title mb-2">Recorded review</h4><pre>{{job.evidence}}</pre></div>
+      <div v-if="job.evidence" class="rounded-lg bg-canvas p-3"><h4 class="section-title mb-2">{{job.state==='accepted'&&job.completion_policy==='runtime_completed'?'Runtime completion evidence':'Recorded evidence'}}</h4><pre>{{job.evidence}}</pre></div>
       <p class="help">Runtime output and acceptance are separate.</p>
     </div>
     <div v-else-if="tab==='Activity'" role="tabpanel" class="grid gap-2">
@@ -89,7 +89,7 @@ async function control(action:'steer'|'interrupt'){
     <div v-else-if="tab==='Evidence'" role="tabpanel" class="grid gap-3">
       <p class="help">Independently validate artifacts, tests and facts before accepting a step. Evidence is an operator attestation.</p>
       <div v-if="evidence" class="rounded-lg bg-canvas p-3"><p class="font-medium">Runtime projection · {{evidence.state}}</p><p class="help mt-1">Turn status: {{evidence.turn_status}}</p><p v-if="evidence.digest" class="mono mt-2">SHA-256 {{evidence.digest}}</p></div>
-      <div data-testid="recorded-review" v-if="job.evidence" class="rounded-lg bg-canvas p-3"><p class="section-title mb-2">Existing review</p><pre>{{job.evidence}}</pre></div>
+      <div data-testid="recorded-review" v-if="job.evidence" class="rounded-lg bg-canvas p-3"><p class="section-title mb-2">{{job.state==='accepted'&&job.completion_policy==='runtime_completed'?'Runtime completion evidence':'Recorded evidence'}}</p><pre>{{job.evidence}}</pre></div>
       <form v-if="['verifying','uncertain','queued'].includes(job.state)" class="grid gap-3" @submit.prevent>
         <label class="field">Independent review evidence<textarea data-testid="review-evidence" v-model="review" rows="4" maxlength="4000" placeholder="Test results, artifact references, independent findings…" :disabled="!canReview"></textarea></label>
         <div class="flex flex-wrap gap-2">
@@ -101,7 +101,7 @@ async function control(action:'steer'|'interrupt'){
     <div v-else role="tabpanel" class="grid gap-3">
       <p class="section-title">Instruction</p><pre class="rounded-lg bg-canvas p-3 text-sm">{{job.prompt}}</pre>
       <dl class="grid gap-3 text-xs"><div><dt class="text-muted">Task ID</dt><dd class="mono">{{job.id}}</dd></div><div><dt class="text-muted">Session / thread</dt><dd class="mono">{{job.session}}</dd></div><div><dt class="text-muted">Turn</dt><dd class="mono">{{job.turn||'Not bound'}}</dd></div><div><dt class="text-muted">Eligible from</dt><dd>{{formatTime(job.due)}}</dd></div><div><dt class="text-muted">Completion policy</dt><dd>{{job.completion_policy}}</dd></div></dl>
-      <div v-if="deps.length"><h4 class="section-title mb-2">Predecessors</h4><div v-for="dep in deps" :key="dep.id" class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs"><span>{{dep.job?titleOf(dep.job):shortId(dep.id)+' · not in snapshot'}}</span><StatusPill :state="dep.job?.state||'unknown'"/></div></div>
+      <div v-if="deps.length"><h4 class="section-title mb-2">Predecessors</h4><div v-for="dep in deps" :key="dep.id" class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs"><span>{{dep.job?titleOf(dep.job):shortId(dep.id)+' · not in snapshot'}}</span><StatusPill :state="dep.job?displayJobState(dep.job):'unknown'"/></div></div>
     </div>
     <details v-if="target && job.turn" class="mt-5 border-t border-line pt-3"><summary class="cursor-pointer font-medium">Control active turn</summary><label class="field mt-3">Steering input<textarea v-model="steering" rows="3" maxlength="16000"></textarea></label><div class="mt-2 flex flex-wrap gap-2"><button class="btn" :disabled="!operator.canMutate||!steering.trim()" @click="control('steer')">Steer</button><button class="btn btn-danger" :disabled="!operator.canMutate" @click="control('interrupt')">Interrupt</button></div></details>
     <button v-if="tab!=='Evidence'&&['verifying','uncertain','queued'].includes(job.state)" class="btn mt-4" data-testid="open-review" @click="tab='Evidence'">{{job.state==='queued'?'Review / cancel':'Open independent review'}}</button>

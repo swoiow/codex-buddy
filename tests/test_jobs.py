@@ -1,7 +1,9 @@
+import asyncio
 from uuid import uuid4
 
 import pytest
 
+from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.store import Store
 
@@ -63,3 +65,52 @@ def test_idempotency_and_role():
     with pytest.raises(ValueError):
         j.enqueue(job(role="unknown"))
     s.close()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
+    store = Store(":memory:")
+    try:
+        jobs = Jobs(store)
+        evidence = TurnEvidence(store)
+        workflow = str(uuid4())
+        source = jobs.enqueue(job(session="a", workflow=workflow))
+        target = jobs.enqueue(job(session="b", workflow=workflow, depends_on=[source["id"]]))
+        assert jobs.claim("a", "app-server")["id"] == source["id"]
+        jobs.bind(source["id"], "turn")
+        jobs.completed("a", "turn", "completed")
+        evidence.register("a", "turn", "completed", True)
+        jobs.review(source["id"], "accepted", "Reviewed.")
+        assert jobs.claim("b", "app-server", evidence=evidence) is None
+
+        marker = str(uuid4())
+
+        class Runtime:
+            thread = "a"
+
+            async def request(self, method, params):
+                if not available:
+                    raise ValueError("History unavailable")
+                return {
+                    "data": [
+                        {
+                            "id": "answer",
+                            "type": "agentMessage",
+                            "phase": "final_answer",
+                            "text": marker,
+                        }
+                    ],
+                    "nextCursor": None,
+                }
+
+        asyncio.run(evidence.project(Runtime(), "turn"))
+        claimed = jobs.claim("b", "app-server", evidence=evidence)
+        assert claimed["id"] == target["id"]
+        handoff = jobs.handoff(claimed, evidence, capture_text=True)[0]
+        assert handoff["thread_id"] == source["session"]
+        assert handoff["turn_id"] == "turn"
+        assert handoff["result"]["text"] == (marker if available else None)
+        assert handoff["result"]["state"] == ("complete" if available else "unavailable")
+        assert jobs.handoff(claimed, evidence, capture_text=False)[0]["result"]["text"] is None
+    finally:
+        store.close()

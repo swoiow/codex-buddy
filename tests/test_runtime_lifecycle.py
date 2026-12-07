@@ -1,0 +1,229 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+from cells import json
+from websockets.asyncio.server import serve
+
+from codex_buddy.config import Config
+from codex_buddy.evidence import TurnEvidence
+from codex_buddy.jobs import Jobs
+from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.rpc import (
+    RpcConnection,
+    ThreadRuntime,
+    create_workspace_thread,
+    supervise_connection,
+)
+from codex_buddy.store import Store, encode
+from codex_buddy.turns import ThreadConnections
+
+
+class Context:
+    stopping = False
+
+    async def wait_or_stop(self, delay):
+        await asyncio.sleep(min(delay, 0.01))
+
+
+def test_creator_connection_and_cancel_before_supervisor_starts(tmp_path):
+    async def scenario():
+        methods = []
+        closed = asyncio.Event()
+        thread_id = str(uuid4())
+
+        async def runtime(ws):
+            try:
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if "id" not in msg:
+                        continue
+                    methods.append(msg["method"])
+                    result = {}
+                    if msg["method"] == "thread/start":
+                        result = {
+                            "thread": {"id": thread_id, "status": {"type": "idle"}},
+                            "sandbox": {"type": "readOnly", "networkAccess": False},
+                            "approvalPolicy": "never",
+                        }
+                    await ws.send(encode({"id": msg["id"], "result": result}))
+            finally:
+                closed.set()
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = Config(
+                database=":memory:",
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=(),
+                app_server_url=f"ws://127.0.0.1:{port}",
+                dynamic_workspace=str(tmp_path.resolve()),
+                enable_write=True,
+            )
+            connection = RpcConnection(cfg, write_enabled=True)
+            owner = ThreadRuntime(connection)
+            try:
+                assert await create_workspace_thread(cfg, connection=connection) == thread_id
+                assert connection.is_open
+                assert not closed.is_set()
+
+                async def unexpected(_):
+                    pytest.fail("Cancelled supervisor must not run")
+
+                owner.start(unexpected)
+                await owner.close()
+                await asyncio.wait_for(closed.wait(), 2)
+                assert not connection.is_open
+                assert methods == ["initialize", "thread/start"]
+            finally:
+                await owner.close()
+
+    asyncio.run(scenario())
+
+
+def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
+    async def scenario():
+        calls = []
+        thread_id = str(uuid4())
+        root = str(tmp_path.resolve())
+        catalog = {"test": {"path": root, "label": "Test"}}
+
+        async def runtime(ws):
+            async for raw in ws:
+                msg = json.loads(raw)
+                if "id" not in msg:
+                    continue
+                calls.append(msg["method"])
+                if msg["method"] == "thread/resume":
+                    response = {"error": {"code": -32600, "message": "no rollout found"}}
+                else:
+                    response = {"result": {}}
+                await ws.send(encode({"id": msg["id"], **response}))
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            url = f"ws://127.0.0.1:{port}"
+            cfg = Config(
+                database=":memory:",
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=(),
+                app_server_url=url,
+                dynamic_workspace=root,
+                thread_id=thread_id,
+                enable_write=True,
+            )
+            store = Store(str(tmp_path / "runtime.db"))
+            jobs = Jobs(store)
+            evidence = TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
+            workflow = {
+                "id": str(uuid4()),
+                "steps": [{"id": "stage", "role": "analyst", "prompt": "Research"}],
+            }
+
+            async def allocated(workspace, selection):
+                return thread_id
+
+            try:
+                provision.enqueue(workflow, root)
+                await provision.advance({root}, allocated)
+                await provision.advance({root}, allocated)
+                job = jobs.workflow_jobs(workflow["id"])[0]
+                await asyncio.wait_for(
+                    supervise_connection(
+                        Context(),
+                        cfg,
+                        store,
+                        jobs,
+                        ThreadConnections(),
+                        evidence=evidence,
+                        readonly_thread=True,
+                        on_blocked=provision.mark_recovery_blocked,
+                    ),
+                    3,
+                )
+                assert calls == ["initialize", "thread/resume"]
+                assert jobs.get(job["id"])["state"] == "queued"
+                assert jobs.get(job["id"])["turn"] is None
+                assert provision.get(workflow["id"])["threads"][0]["recovery_error"]
+                assert provision.capacity_used() == 1
+                with pytest.raises(ValueError):
+                    provision.binding_for_thread(thread_id)
+            finally:
+                store.close()
+
+            store = Store(str(tmp_path / "runtime.db"))
+            try:
+                jobs = Jobs(store)
+                TurnEvidence(store)
+                provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
+                with pytest.raises(ValueError):
+                    provision.binding_for_thread(thread_id)
+                jobs.review(job["id"], "cancelled", "Do not retry the unavailable thread")
+                assert provision.capacity_used() == 0
+                assert provision.owns(thread_id)
+                assert jobs.get(job["id"])["turn"] is None
+            finally:
+                store.close()
+
+    asyncio.run(scenario())
+
+
+def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path):
+    async def scenario():
+        database = str(tmp_path / "binding.db")
+        root = str(tmp_path.resolve())
+        catalog = {"test": {"path": root, "label": "Test"}}
+        url = "ws://127.0.0.1:32008"
+        workflow = {
+            "id": str(uuid4()),
+            "steps": [{"id": "work", "role": "analyst", "prompt": "Research"}],
+        }
+
+        async def create(workspace, selection):
+            return "thread-original"
+
+        store = Store(database)
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
+            provision.enqueue(workflow, root)
+            await provision.advance({root}, create)
+            await provision.advance({root}, create)
+            binding = provision.binding_for_thread("thread-original")
+            assert binding.owner.owner_id == "work"
+            assert binding.owner.workflow_id == workflow["id"]
+            assert binding.runtime_url == url
+            assert binding.workspace_root == root
+        finally:
+            store.close()
+
+        store = Store(database)
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provision = ThreadProvisioning(
+                store, jobs, catalog=catalog, runtime_url="ws://127.0.0.1:32018"
+            )
+            with pytest.raises(ValueError):
+                provision.binding_for_thread("thread-original")
+            assert not provision.get(workflow["id"])["runtime_available"]
+            assert provision.get(workflow["id"])["threads"][0]["recovery_error"]
+            assert "runtime_url" not in provision.get(workflow["id"])
+            assert jobs.workflow_jobs(workflow["id"])[0]["state"] == "queued"
+            # Simulate an existing row migrated without a known runtime endpoint.
+            with store.db:
+                store.db.execute(
+                    "UPDATE dynamic_workflows SET runtime_url=NULL WHERE id=?", (workflow["id"],)
+                )
+            provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
+            with pytest.raises(ValueError):
+                provision.binding_for_thread("thread-original")
+            assert not provision.get(workflow["id"])["runtime_available"]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

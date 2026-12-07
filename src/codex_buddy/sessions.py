@@ -5,6 +5,7 @@ from uuid import UUID
 
 from cells import json
 
+from .binding import BindingOwner, ModelSelection, RuntimeBinding
 from .jobs import utcnow
 from .models import validate_selection
 from .store import encode
@@ -36,6 +37,11 @@ class ManagedSessions:
                 self.db.execute(
                     "ALTER TABLE managed_sessions ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
                 )
+            if not any(
+                row[1] == "recovery_error"
+                for row in self.db.execute("PRAGMA table_info(managed_sessions)")
+            ):
+                self.db.execute("ALTER TABLE managed_sessions ADD COLUMN recovery_error TEXT")
             self.db.execute(
                 "UPDATE managed_sessions SET state='uncertain',updated=? WHERE state='creating'",
                 (utcnow(),),
@@ -77,6 +83,7 @@ class ManagedSessions:
     def _project(self, row, live=None):
         state, thread = row["state"], row["thread_id"]
         allowed = self._allowed(row)
+        recoverable = allowed and not row["recovery_error"]
         busy = bool(live and (live["busy"] or live["active_turn"]))
         idle = not busy and self._quiescent(thread)
         return {
@@ -88,12 +95,13 @@ class ManagedSessions:
             "state": state,
             "created": row["created"],
             "updated": row["updated"],
-            "available": state == "ready" and allowed,
+            "available": state == "ready" and recoverable,
             "configuration_available": allowed,
+            "recovery_error": row["recovery_error"],
             "connected": live is not None,
             "busy": busy,
             "can_pause": state == "ready" and idle,
-            "can_resume": state == "paused" and allowed and idle,
+            "can_resume": state == "paused" and recoverable and idle,
             "can_retire": state in ("queued", "ready", "paused") and idle,
         }
 
@@ -133,7 +141,35 @@ class ManagedSessions:
         row = self.db.execute(
             "SELECT * FROM managed_sessions WHERE thread_id=? AND state='ready'", (thread,)
         ).fetchone()
-        return row is not None and self._allowed(row)
+        return row is not None and not row["recovery_error"] and self._allowed(row)
+
+    def binding_for_thread(self, thread):
+        """Read a reusable session binding without exposing credentials or paths to clients."""
+        row = self.db.execute(
+            "SELECT * FROM managed_sessions WHERE thread_id=?", (thread,)
+        ).fetchone()
+        if row is None:
+            return None
+        if row["recovery_error"] or not self._allowed(row):
+            raise ValueError("Session binding unavailable")
+        selection = validate_selection(json.loads(row["selection"]), self.providers)
+        return RuntimeBinding(
+            BindingOwner("session", row["id"]),
+            thread,
+            row["runtime_url"],
+            row["workspace_id"],
+            row["root"],
+            "read-only",
+            ModelSelection(**selection) if selection else None,
+        )
+
+    def mark_recovery_blocked(self, thread, reason):
+        """Keep the native identity while disabling new dispatch on this session."""
+        with self.db:
+            self.db.execute(
+                "UPDATE managed_sessions SET recovery_error=?,updated=? WHERE thread_id=?",
+                (reason, utcnow(), thread),
+            )
 
     def capacity(self):
         """Reserve capacity even for paused or uncertain allocations."""
@@ -224,7 +260,7 @@ class ManagedSessions:
         return {
             row["thread_id"]: row["root"]
             for row in self.db.execute("SELECT * FROM managed_sessions WHERE state='ready'")
-            if self._allowed(row, allowed_roots)
+            if not row["recovery_error"] and self._allowed(row, allowed_roots)
         }
 
     def transition(self, key, action, live=None):

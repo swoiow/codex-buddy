@@ -42,7 +42,7 @@ const hookTargets = computed(() => observer.status === 'connected'
   : [])
 const chosenHook = computed(() => hookTargets.value.find(event => event.session_id === target.value && event.turn_id === hookTurn.value))
 const chosenThread = computed(() => operator.snapshot?.threads.find(thread => thread.thread_id === target.value))
-const candidates = computed(() => operator.jobs.filter(job => job.session === target.value && job.state === 'accepted'))
+const candidates = computed(() => operator.jobs.filter(job => job.session === target.value && job.state === 'accepted' && job.kind !== 'planner'))
 watch([threadTargets, transport], () => {
   if (transport.value === 'app-server' && !threadTargets.value.length && operator.dynamicEnabled) {
     transport.value = 'workspace'

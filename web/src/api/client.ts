@@ -1,9 +1,11 @@
 /** Same-origin API; never persist or include bearer credentials in error messages. */
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  readonly status: number
+  constructor(status: number) {
     super(status === 401 ? 'Operator credential rejected.' : status === 403
       ? 'Operator access is disabled or denied.' : 'Request failed (HTTP ' + status + ').')
     this.name = 'ApiError'
+    this.status = status
   }
 }
 

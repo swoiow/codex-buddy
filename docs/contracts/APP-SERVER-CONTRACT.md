@@ -12,7 +12,7 @@ RPC forwarding endpoint.
 | thread/resume | Resume a dedicated thread; changes loaded state |
 | model/list | Bounded provider-scoped runtime discovery |
 | thread/items/list | Exact-turn persisted evidence projection |
-| thread/start | Restricted workspace thread provisioning |
+| thread/start | Authorized workspace thread provisioning |
 | turn/start | Dispatch a claimed job |
 | turn/steer, turn/interrupt | Control an exact observed active turn |
 
@@ -25,7 +25,9 @@ Codex build must be verified using the procedure in [tests](../../tests/README.m
 All routes below require write mode and the operator bearer token.
 
 GET `/api/v1/capabilities` returns contract version 1, configured feature
-flags and workspace identities, labels and read-only policy. It does not
+flags and workspace identities, labels and reusable-session read-only policy.
+New composition agents inherit the native Codex policy as described in the
+[Workflow Contract](WORKFLOW-CONTRACT.md). It does not
 imply runtime connectivity or expose workspace roots. Model selection and
 reusable threads require authorized workspace roots. Named provider selection
 requires a deployment allowlist. Schedule editing and automatic summary remain disabled; workflow reports
@@ -68,8 +70,10 @@ selected model. Provider removal prevents reuse; ambiguous creation remains
 uncertain. Catalog membership and echoed configuration do not prove which
 model ultimately served a turn. Codex safety rerouting and provider behavior
 remain external. Existing dedicated/CLI threads cannot be overridden.
-Dynamic workflows share one selection across their independent steps;
-per-role overrides are not yet supported.
+Legacy dynamic workflows share one selection across their independent steps.
+Version-2 execution plans can bind a separate selection per agent; every
+stage assigned to that agent reuses the same thread and runtime selection.
+See [Workflow Contract](WORKFLOW-CONTRACT.md).
 
 ## Reusable managed threads
 

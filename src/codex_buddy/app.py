@@ -10,6 +10,7 @@ from cells import json
 
 from .approval import ApprovalBroker
 from .capabilities import capabilities
+from .composition import compile_plan
 from .config import Config
 from .events import validate_hook
 from .evidence import TurnEvidence
@@ -17,7 +18,10 @@ from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
 from .models import ModelCatalog
 from .network import origin_allowed
+from .planning import Planning
+from .profiles import ProfileConflict, Profiles
 from .provisioning import ThreadProvisioning, provision_teams
+from .replanning import Replanning
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
@@ -48,20 +52,24 @@ def create_app(config=None):
     approvals = None
     evidence = None
     provisioning = None
+    profiles = None
+    planning = None
     connections = ThreadConnections()
 
     @app.resource("events")
     @asynccontextmanager
     async def events_resource(resources):
-        nonlocal store, jobs, approvals, evidence, provisioning
+        nonlocal store, jobs, approvals, evidence, provisioning, profiles, planning
         store = Store(cfg.database)
         try:
             jobs = Jobs(store)
+            profiles = Profiles(store)
             approvals = ApprovalBroker(store, cfg.approval_timeout)
             evidence = TurnEvidence(store)
             provisioning = ThreadProvisioning(
                 store, jobs, cfg.managed_threads, catalog, cfg.app_server_url, cfg.model_providers
             )
+            planning = Planning(jobs, evidence, provisioning.sessions, profiles)
             yield store
         finally:
             store.close()
@@ -294,6 +302,139 @@ def create_app(config=None):
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
 
+    @app.get("/api/v1/profiles")
+    async def list_profiles(request):
+        operator(request)
+        return {"profiles": profiles.list()}
+
+    @app.get("/api/v1/profiles/{profile_id}")
+    async def read_profile(request):
+        operator(request)
+        try:
+            result = profiles.get(request.params["profile_id"])
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPError(400, "Invalid profile identity") from None
+        if result is None:
+            raise HTTPError(404, "Unknown profile")
+        return result
+
+    @app.get("/api/v1/profiles/{profile_id}/revisions/{revision}")
+    async def read_profile_revision(request):
+        operator(request)
+        try:
+            revision = int(request.params["revision"])
+            result = profiles.get(request.params["profile_id"], revision)
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPError(400, "Invalid profile revision") from None
+        if result is None:
+            raise HTTPError(404, "Unknown profile revision")
+        return result
+
+    @app.post("/api/v1/profiles")
+    async def save_profile(request):
+        operator(request)
+        try:
+            return profiles.save(await request.json())
+        except ProfileConflict:
+            raise HTTPError(409, "Profile revision conflict; reload before editing") from None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid profile or capacity exceeded") from None
+
+    def planner_access(request):
+        operator(request)
+        if not catalog or not cfg.capture_text:
+            raise HTTPError(403, "Planning requires an authorized workspace and text capture")
+
+    @app.get("/api/v1/planning")
+    async def list_planning(request):
+        planner_access(request)
+        return {"requests": planning.list()}
+
+    @app.post("/api/v1/planning")
+    async def start_planning(request):
+        planner_access(request)
+        try:
+            return planning.enqueue(await request.json(), connections.list())
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid planning request or session unavailable") from None
+
+    @app.get("/api/v1/planning/{planning_id}")
+    async def read_planning(request):
+        planner_access(request)
+        try:
+            result = planning.read(request.params["planning_id"])
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPError(400, "Invalid planning identity") from None
+        if result is None:
+            raise HTTPError(404, "Unknown planning request")
+        return result
+
+    @app.get("/api/v1/plans/{workflow_id}/revision")
+    async def read_revision(request):
+        operator(request)
+        try:
+            return Replanning(provisioning).read(request.params["workflow_id"])
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Revision unavailable for this workflow") from None
+
+    @app.get("/api/v1/plans/{workflow_id}/revisions/{revision}")
+    async def read_revision_history(request):
+        operator(request)
+        try:
+            result = Replanning(provisioning).history(
+                request.params["workflow_id"], int(request.params["revision"])
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid revision identity") from None
+        if result is None:
+            raise HTTPError(404, "Unknown plan revision")
+        return result
+
+    @app.post("/api/v1/plans/{workflow_id}/revision/control")
+    async def control_revision(request):
+        operator(request)
+        try:
+            return Replanning(provisioning).control(
+                request.params["workflow_id"], await request.json()
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Revision control blocked") from None
+
+    @app.post("/api/v1/plans/{workflow_id}/revision")
+    async def apply_revision(request):
+        operator(request)
+        try:
+            return Replanning(provisioning).apply(
+                request.params["workflow_id"], await request.json()
+            )
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(409, "Revision blocked by stale boundary or invalid graph") from None
+
+    @app.post("/api/v1/plans")
+    async def submit_plan(request):
+        operator(request)
+        if not catalog:
+            raise HTTPError(403, "Adaptive composition is not enabled")
+        try:
+            data = await request.json()
+            workspace = select_workspace(catalog, data)
+            selection = model_catalog.authorize(data.pop("selection", {}))
+            plan, manifest = compile_plan(data, providers=cfg.model_providers)
+            for agent in plan["agents"]:
+                if "selection" in agent:
+                    model_catalog.authorize(agent["selection"])
+            return provisioning.enqueue(manifest, workspace, selection, plan=plan)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
+
+    @app.get("/api/v1/plans/{workflow_id}")
+    async def read_plan(request):
+        operator(request)
+        result = provisioning.read_plan(request.params["workflow_id"])
+        if result is None:
+            raise HTTPError(404, "Unknown execution plan")
+        return result
+
     @app.post("/api/v1/teams")
     async def teams(request):
         operator(request)
@@ -392,7 +533,15 @@ def create_app(config=None):
         @app.service("dynamic-team-provisioning", depends_on=("events",))
         async def dynamic_team_service(ctx, status):
             await provision_teams(
-                ctx, status, cfg, store, jobs, connections, evidence, provisioning
+                ctx,
+                status,
+                cfg,
+                store,
+                jobs,
+                connections,
+                evidence,
+                provisioning,
+                approvals=approvals if cfg.enable_approvals else None,
             )
 
     if schedules:
