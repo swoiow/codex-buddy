@@ -1,10 +1,50 @@
 """Validate team workflows and enqueue their jobs through the existing ledger."""
 
-from contextlib import nullcontext
 from datetime import UTC, datetime
+from typing import NotRequired, TypedDict
 from uuid import UUID, uuid5
 
+from .composition import MAX_PROMPT, SuperTeam, dependency_order
 from .jobs import ROLES
+
+
+class WorkflowStep(TypedDict):
+    """Existing executable step wire contract."""
+
+    id: str
+    role: str
+    prompt: str
+    depends_on: list[str]
+    due: NotRequired[str]
+
+
+class WorkflowManifest(TypedDict):
+    """Execution projection of a team, not a second domain model."""
+
+    id: str
+    steps: list[WorkflowStep]
+
+
+def compile_team(team: SuperTeam) -> WorkflowManifest:
+    """Project an already validated team into the existing execution DAG."""
+    return {
+        "id": str(team.id),
+        "steps": [
+            {
+                "id": item.id,
+                "role": "operator",
+                "prompt": team.context_for(item.id).render(),
+                "depends_on": list(item.depends_on),
+            }
+            for item in team.composition.assignments
+        ],
+    }
+
+
+def workflow_job_id(workflow_id: str | UUID, assignment_id: str) -> str:
+    """Use deterministic identity for idempotent job submission and revisions."""
+    key = workflow_id if isinstance(workflow_id, UUID) else UUID(workflow_id)
+    return str(uuid5(key, assignment_id))
 
 
 def validate_workflow(data, *, max_steps=32):
@@ -28,7 +68,7 @@ def validate_workflow(data, *, max_steps=32):
             or name in by_id
             or role not in ROLES
             or not isinstance(prompt, str)
-            or not 0 < len(prompt.strip()) <= 16000
+            or not 0 < len(prompt.strip()) <= MAX_PROMPT
         ):
             raise ValueError("Invalid step identity, role or prompt")
         if (
@@ -44,25 +84,8 @@ def validate_workflow(data, *, max_steps=32):
                 raise ValueError("Timezone required")
             item["due"] = due.astimezone(UTC).isoformat()
         by_id[name] = item
-    order = []
-    visiting = set()
-    done = set()
-
-    def visit(name):
-        if name in visiting or name not in by_id:
-            raise ValueError("Cycle or missing predecessor")
-        if name in done:
-            return
-        visiting.add(name)
-        for dep in by_id[name]["depends_on"]:
-            visit(dep)
-        visiting.remove(name)
-        done.add(name)
-        order.append(by_id[name])
-
-    for name in by_id:
-        visit(name)
-    return workflow, order
+    ordered = dependency_order({key: item["depends_on"] for key, item in by_id.items()})
+    return workflow, [by_id[key] for key in ordered]
 
 
 def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True, assignments=None):
@@ -96,37 +119,21 @@ def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True, ass
             if agent in previous and previous[agent] not in step["depends_on"]:
                 raise ValueError("Agent assignments must be acceptance-ordered")
             previous[agent] = key
-    ids = {step["id"]: str(uuid5(UUID(workflow), step["id"])) for step in steps}
-    result = []
-    with jobs.db if commit else nullcontext():
-        existing = {
-            row["id"]
-            for row in jobs.db.execute(
-                "SELECT id FROM jobs WHERE workflow=? AND kind='task'", (workflow,)
-            )
+    ids = {step["id"]: workflow_job_id(workflow, step["id"]) for step in steps}
+    entries = []
+    for step in steps:
+        metadata = assignments[step["id"]] if assignments is not None else None
+        item = {
+            "id": ids[step["id"]],
+            "workflow": workflow,
+            "session": targets[step["id"]],
+            "role": step["role"],
+            "prompt": step["prompt"],
+            "depends_on": [ids[dep] for dep in step["depends_on"]],
         }
-        if existing and existing != set(ids.values()):
-            raise ValueError("A submitted workflow cannot change its step set")
-        for step in steps:
-            item = {
-                "id": ids[step["id"]],
-                "workflow": workflow,
-                "session": targets[step["id"]],
-                "role": step["role"],
-                "prompt": step["prompt"],
-                "depends_on": [ids[dep] for dep in step["depends_on"]],
-            }
-            if "due" in step:
-                item["due"] = step["due"]
-            if assignments is not None:
-                item["completion_policy"] = assignments[step["id"]].get(
-                    "completion_policy", "manual"
-                )
-            result.append(
-                jobs.enqueue(
-                    item,
-                    commit=False,
-                    assignment=assignments[step["id"]] if assignments is not None else None,
-                )
-            )
-    return result
+        if "due" in step:
+            item["due"] = step["due"]
+        if metadata is not None:
+            item["completion_policy"] = metadata["completion_policy"]
+        entries.append((item, metadata))
+    return jobs.enqueue_workflow(workflow, entries, commit=commit)

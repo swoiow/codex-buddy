@@ -6,6 +6,7 @@ from uuid import UUID
 
 from cells import json
 
+from .composition import CompletionPolicy, FailurePolicy, MAX_PROMPT
 from .store import encode
 
 
@@ -31,7 +32,6 @@ ROLES = {
     "operator": "Execute the explicitly authorized task and report evidence.",
 }
 ACTIVE = ("dispatching", "running", "verifying", "uncertain")
-FAILURE_POLICIES = ("continue_independent", "stop_pending")
 
 
 def utcnow():
@@ -137,7 +137,7 @@ class Jobs:
             or policy != "runtime_completed"
         ):
             raise ValueError("Invalid planner job")
-        if policy not in ("manual", "runtime_completed") or (
+        if policy not in CompletionPolicy or (
             policy == "runtime_completed"
             and (
                 role != "operator" or transport != "app-server" or (workflow and assignment is None)
@@ -153,7 +153,7 @@ class Jobs:
             or transport not in ("hook", "app-server")
         ):
             raise ValueError("invalid target")
-        if role not in ROLES or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 16000:
+        if role not in ROLES or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= MAX_PROMPT:
             raise ValueError("invalid role or prompt")
         if not isinstance(deps, list) or len(deps) > 32 or len(set(deps)) != len(deps):
             raise ValueError("invalid dependencies")
@@ -237,6 +237,26 @@ class Jobs:
             )
         return self.get(key)
 
+    def enqueue_workflow(self, workflow, entries, *, commit=True):
+        """Submit one immutable job set inside the caller's transaction."""
+        entries = tuple(entries)
+        ids = {item["id"] for item, _ in entries}
+        with self.db if commit else nullcontext():
+            existing = {
+                row["id"]
+                for row in self.db.execute(
+                    "SELECT id FROM jobs WHERE workflow=? AND kind='task'", (workflow,)
+                )
+            }
+            if existing and existing != ids:
+                raise ValueError("A submitted workflow cannot change its step set")
+            if len(ids) != len(entries) or any(item["workflow"] != workflow for item, _ in entries):
+                raise ValueError("Invalid workflow job set")
+            return [
+                self.enqueue(item, commit=False, assignment=metadata)
+                for item, metadata in entries
+            ]
+
     def workflow_jobs(self, workflow):
         """Read one complete bounded workflow, independently of the recent queue."""
         return [
@@ -259,7 +279,7 @@ class Jobs:
         """Compile the immutable plan policy in the same transaction as job submission."""
         if policy is None:
             return
-        if policy not in FAILURE_POLICIES:
+        if policy not in FailurePolicy:
             raise ValueError("Invalid workflow failure policy")
         self.db.execute(
             "INSERT OR IGNORE INTO workflow_failure_policies VALUES(?,?)", (workflow, policy)
@@ -373,7 +393,7 @@ class Jobs:
                 ("Superseded by plan revision " + str(revision), key),
             )
         else:
-            if completion_policy not in ("manual", "runtime_completed"):
+            if completion_policy not in CompletionPolicy:
                 raise ValueError("Invalid completion policy")
             result = self.db.execute(
                 "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"

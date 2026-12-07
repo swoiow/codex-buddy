@@ -1,184 +1,465 @@
-"""Compile an authorized, explicit composition into the existing workflow DAG."""
+"""Super Team domain: immutable identities, responsibilities and collaboration."""
 
 import re
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from typing import Literal, Self, TypedDict
 from uuid import UUID
 
-from .jobs import FAILURE_POLICIES
-from .models import validate_selection
-from .team import validate_workflow
+from .models import ModelSelection
 
 
-def identity(value):
+MAX_AGENTS = 8
+MAX_ASSIGNMENTS = 32
+MAX_PROMPT = 16000
+
+
+class FailurePolicy(StrEnum):
+    """User-selected policy when an assignment fails."""
+
+    CONTINUE_INDEPENDENT = "continue_independent"
+    STOP_PENDING = "stop_pending"
+
+
+class CompletionPolicy(StrEnum):
+    """Determine which evidence opens an assignment's successor gate."""
+
+    MANUAL = "manual"
+    RUNTIME_COMPLETED = "runtime_completed"
+
+
+type AgentSelection = ModelSelection | Literal["inherit"] | None
+
+
+class AssignmentMetadata(TypedDict):
+    assignment_id: str
+    agent_id: str
+    role_id: str
+    role_name: str
+    stage: str
+    completion_policy: str
+
+
+def identity(value: object) -> str:
     """Validate an opaque local identifier, independent of predefined roles."""
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
         raise ValueError("Invalid plan identity")
     return value
 
 
-def bounded_text(value, limit):
+def bounded_text(value: object, limit: int) -> str:
     """Require bounded, nonempty authored instructions."""
     if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
         raise ValueError("Invalid plan text")
     return value.strip()
 
 
-def indexed(items, fields, limit, *, optional=()):
-    """Validate record shape, cardinality and identity uniqueness."""
-    if not isinstance(items, list) or not 1 <= len(items) <= limit:
-        raise ValueError("Invalid plan cardinality")
-    result = {}
-    for item in items:
-        if not isinstance(item, dict) or not fields <= item.keys() <= fields | set(optional):
-            raise ValueError("Invalid plan record")
-        key = identity(item["id"])
-        if key in result:
-            raise ValueError("Duplicate plan identity")
-        result[key] = dict(item)
-    return result
+def _record(data: object, required: set[str], optional: Collection[str] = ()) -> dict:
+    if not isinstance(data, dict) or not required <= data.keys() <= required | set(optional):
+        raise ValueError("Invalid domain record")
+    return data
 
 
-def compile_plan(data, *, max_agents=8, providers=()):
-    """Normalize role, agent and assignment snapshots before provisioning."""
-    required = {
-        "id",
-        "version",
-        "workspace_id",
-        "objective",
-        "roles",
-        "agents",
-        "assignments",
+def _parse_records[T](
+    data: object, limit: int, parse: Callable[[object], T]
+) -> tuple[T, ...]:
+    if not isinstance(data, list) or not 1 <= len(data) <= limit:
+        raise ValueError("Invalid team cardinality")
+    return tuple(parse(item) for item in data)
+
+
+def normalize_role_content(data: object) -> dict[str, str]:
+    """Normalize reusable role instructions without creating an artificial identity."""
+    item = _record(data, {"name", "base_prompt"})
+    return {
+        "name": bounded_text(item["name"], 100),
+        "base_prompt": bounded_text(item["base_prompt"], 8000),
     }
-    if not isinstance(data, dict) or not required <= data.keys() <= required | {"failure_policy"}:
-        raise ValueError("Invalid plan shape")
-    if "failure_policy" in data and data["failure_policy"] not in FAILURE_POLICIES:
-        raise ValueError("Invalid failure policy")
-    version = data["version"]
-    if type(version) is not int or version not in (1, 2):
-        raise ValueError("Unsupported plan version")
-    key = str(UUID(data["id"]))
-    workspace = identity(data["workspace_id"])
-    objective = bounded_text(data["objective"], 8000)
-    roles = indexed(data["roles"], {"id", "name", "base_prompt"}, max_agents)
-    agents = indexed(
-        data["agents"],
-        {"id", "role_id"},
-        max_agents,
-        optional=("selection",) if version == 2 else (),
-    )
-    assignments = indexed(
-        data["assignments"],
-        {"id", "agent_id", "stage", "task", "acceptance", "depends_on"},
-        max_agents if version == 1 else 32,
-        optional=("completion_policy",),
-    )
-    for role in roles.values():
-        role["name"] = bounded_text(role["name"], 100)
-        role["base_prompt"] = bounded_text(role["base_prompt"], 8000)
-    for agent in agents.values():
-        if identity(agent["role_id"]) not in roles:
-            raise ValueError("Unknown role")
-        if "selection" in agent:
-            agent["selection"] = validate_selection(agent["selection"], providers)
-    if {agent["role_id"] for agent in agents.values()} != set(roles):
-        raise ValueError("Unused role")
-    previous = {}
-    steps = []
-    for assignment in assignments.values():
-        if assignment.get("completion_policy", "manual") not in ("manual", "runtime_completed"):
-            raise ValueError("Invalid stage completion policy")
-        agent_id = identity(assignment["agent_id"])
-        if agent_id not in agents or (version == 1 and agent_id in previous):
-            raise ValueError("Invalid agent assignment")
-        deps = assignment["depends_on"]
-        if not isinstance(deps, list) or any(not isinstance(dep, str) for dep in deps):
-            raise ValueError("Invalid assignment dependencies")
-        if len(set(deps)) != len(deps):
-            raise ValueError("Duplicate dependency")
-        # @AI: One agent is a sequential context; independent agents may fan out.
-        predecessor = previous.get(agent_id)
-        if predecessor is not None and predecessor not in deps:
-            assignment["depends_on"] = [*deps, predecessor]
-        previous[agent_id] = assignment["id"]
-        role = roles[agents[agent_id]["role_id"]]
-        assignment["stage"] = bounded_text(assignment["stage"], 100)
-        assignment["task"] = bounded_text(assignment["task"], 8000)
-        criteria = assignment["acceptance"]
-        if not isinstance(criteria, list) or not 1 <= len(criteria) <= 12:
-            raise ValueError("Acceptance criteria required")
-        assignment["acceptance"] = [bounded_text(item, 1000) for item in criteria]
-        prompt = (
-            f"Role: {role['name']}\n"
-            f"Base responsibility:\n{role['base_prompt']}\n\n"
-            f"Shared task objective:\n{objective}\n\n"
-            f"Stage: {assignment['stage']}\n"
-            f"Stage assignment:\n{assignment['task']}\n\n"
-            "Acceptance criteria:\n" + "\n".join("- " + item for item in assignment["acceptance"])
+
+
+def dependency_order(graph: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
+    """Validate a DAG and return deterministic predecessor-first order."""
+    ordered = []
+    visiting = set()
+    done = set()
+
+    def visit(key):
+        if key in visiting or key not in graph:
+            raise ValueError("Cycle or missing predecessor")
+        if key in done:
+            return
+        visiting.add(key)
+        for predecessor in graph[key]:
+            visit(predecessor)
+        visiting.remove(key)
+        done.add(key)
+        ordered.append(key)
+
+    for key in graph:
+        visit(key)
+    return tuple(ordered)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Role:
+    """Reusable expertise, independent of members and execution settings."""
+
+    id: str
+    name: str
+    base_prompt: str
+
+    def __post_init__(self) -> None:
+        """Normalize the role and validate its local identity."""
+        identity(self.id)
+        content = normalize_role_content({"name": self.name, "base_prompt": self.base_prompt})
+        object.__setattr__(self, "name", content["name"])
+        object.__setattr__(self, "base_prompt", content["base_prompt"])
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Read a role declaration."""
+        return cls(**_record(data, {"id", "name", "base_prompt"}))
+
+    def to_payload(self) -> dict:
+        """Serialize the domain declaration."""
+        return {"id": self.id, "name": self.name, "base_prompt": self.base_prompt}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Agent:
+    """Independent member identity with an optional explicit model choice."""
+
+    id: str
+    role_id: str
+    selection: AgentSelection = "inherit"
+
+    def __post_init__(self) -> None:
+        """Validate identity and the three distinct selection states."""
+        identity(self.id)
+        identity(self.role_id)
+        if self.selection not in ("inherit", None) and not isinstance(
+            self.selection, ModelSelection
+        ):
+            raise ValueError("Invalid agent selection")
+
+    @classmethod
+    def from_payload(cls, data: object, *, allow_selection: bool = True) -> Self:
+        """Parse an agent; reusable assets cannot bind execution settings."""
+        item = _record(data, {"id", "role_id"}, ("selection",) if allow_selection else ())
+        selection = (
+            ModelSelection.from_payload(item["selection"])
+            if "selection" in item
+            else "inherit"
         )
-        steps.append(
-            {
-                "id": assignment["id"],
-                "role": "operator",
-                "prompt": prompt,
-                "depends_on": assignment["depends_on"],
+        return cls(id=item["id"], role_id=item["role_id"], selection=selection)
+
+    def resolve_selection(self, shared: ModelSelection | None) -> ModelSelection | None:
+        """Resolve explicit default, explicit model or inherited model."""
+        return shared if self.selection == "inherit" else self.selection
+
+    def to_payload(self) -> dict:
+        """Keep inheritance distinct from explicit native defaults."""
+        item = {"id": self.id, "role_id": self.role_id}
+        if self.selection != "inherit":
+            item["selection"] = self.selection.as_dict() if self.selection else {}
+        return item
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Assignment:
+    """One member's work, acceptance contract and predecessor identities."""
+
+    id: str
+    agent_id: str
+    stage: str
+    task: str
+    acceptance: tuple[str, ...]
+    depends_on: tuple[str, ...]
+    completion_policy: CompletionPolicy = CompletionPolicy.MANUAL
+
+    def __post_init__(self) -> None:
+        """Validate and normalize local work without mutating the source payload."""
+        identity(self.id)
+        identity(self.agent_id)
+        object.__setattr__(self, "stage", bounded_text(self.stage, 100))
+        object.__setattr__(self, "task", bounded_text(self.task, 8000))
+        if not isinstance(self.acceptance, tuple) or not 1 <= len(self.acceptance) <= 12:
+            raise ValueError("Acceptance criteria required")
+        object.__setattr__(
+            self, "acceptance", tuple(bounded_text(item, 1000) for item in self.acceptance)
+        )
+        if (
+            not isinstance(self.depends_on, tuple)
+            or any(not isinstance(dep, str) for dep in self.depends_on)
+            or len(set(self.depends_on)) != len(self.depends_on)
+        ):
+            raise ValueError("Invalid assignment dependencies")
+        object.__setattr__(self, "completion_policy", CompletionPolicy(self.completion_policy))
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Read an assignment declaration and detach its mutable lists."""
+        item = _record(
+            data,
+            {"id", "agent_id", "stage", "task", "acceptance", "depends_on"},
+            ("completion_policy",),
+        )
+        if not isinstance(item["acceptance"], list) or not isinstance(item["depends_on"], list):
+            raise ValueError("Invalid assignment collections")
+        return cls(
+            **{
+                **item,
+                "acceptance": tuple(item["acceptance"]),
+                "depends_on": tuple(item["depends_on"]),
             }
         )
-    if set(previous) != set(agents):
-        raise ValueError("Unused agent")
-    _, ordered = validate_workflow(
-        {"id": key, "steps": steps}, max_steps=max_agents if version == 1 else 32
-    )
-    plan = {
-        "id": key,
-        "version": version,
-        "workspace_id": workspace,
-        "objective": objective,
-        "roles": list(roles.values()),
-        "agents": list(agents.values()),
-        "assignments": [assignments[step["id"]] for step in ordered],
-    }
-    if "failure_policy" in data:
-        plan["failure_policy"] = data["failure_policy"]
-    return plan, {"id": key, "steps": ordered}
 
+    def with_predecessor(self, assignment_id: str) -> Self:
+        """Add a mandatory predecessor without changing the original object."""
+        if assignment_id in self.depends_on:
+            return self
+        return replace(self, depends_on=(*self.depends_on, assignment_id))
 
-def assignment_metadata(plan):
-    """Resolve stage identity for job projection and accepted handoff."""
-    roles = {role["id"]: role for role in plan["roles"]}
-    agents = {agent["id"]: agent for agent in plan["agents"]}
-    result = {}
-    for assignment in plan["assignments"]:
-        agent = agents[assignment["agent_id"]]
-        role = roles[agent["role_id"]]
-        result[assignment["id"]] = {
-            "assignment_id": assignment["id"],
-            "agent_id": agent["id"],
-            "role_id": role["id"],
-            "role_name": role["name"],
-            "stage": assignment["stage"],
+    def to_payload(self) -> dict:
+        """Return a detached assignment snapshot."""
+        return {
+            "id": self.id,
+            "agent_id": self.agent_id,
+            "stage": self.stage,
+            "task": self.task,
+            "acceptance": list(self.acceptance),
+            "depends_on": list(self.depends_on),
+            "completion_policy": self.completion_policy.value,
         }
-        if "completion_policy" in assignment:
-            result[assignment["id"]]["completion_policy"] = assignment["completion_policy"]
-    return result
 
 
-def allocation_map(plan):
-    """Map stage IDs to unique thread owners, preserving version-one storage."""
-    return {
-        item["id"]: item["agent_id"] if plan["version"] == 2 else item["id"]
-        for item in plan["assignments"]
-    }
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AgentContext:
+    """Authored role + objective + stage, before runtime evidence is available."""
 
+    role: Role
+    objective: str
+    assignment: Assignment
 
-def allocation_selections(plan, shared, providers):
-    """Resolve immutable per-agent model bindings against deployment authority."""
-    shared = validate_selection(shared, providers)
-    if plan is None:
-        return {}
-    agents = {agent["id"]: agent for agent in plan["agents"]}
-    mapping = allocation_map(plan)
-    return {
-        mapping[item["id"]]: validate_selection(
-            agents[item["agent_id"]].get("selection", shared), providers
+    def render(self) -> str:
+        """Render bounded professional responsibilities for execution."""
+        prompt = (
+            f"Role: {self.role.name}\n"
+            f"Base responsibility:\n{self.role.base_prompt}\n\n"
+            f"Shared task objective:\n{self.objective}\n\n"
+            f"Stage: {self.assignment.stage}\n"
+            f"Stage assignment:\n{self.assignment.task}\n\n"
+            "Acceptance criteria:\n"
+            + "\n".join("- " + item for item in self.assignment.acceptance)
         )
-        for item in plan["assignments"]
-    }
+        if len(prompt) > MAX_PROMPT:
+            raise ValueError("Assignment context exceeds prompt budget")
+        return prompt
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TeamComposition:
+    """Reusable members and assignment DAG, with one authority for collaboration."""
+
+    roles: tuple[Role, ...]
+    agents: tuple[Agent, ...]
+    assignments: tuple[Assignment, ...]
+
+    def __post_init__(self) -> None:
+        """Validate relationships and normalize one sequential context per agent."""
+        for items, cls, limit in (
+            (self.roles, Role, MAX_AGENTS),
+            (self.agents, Agent, MAX_AGENTS),
+            (self.assignments, Assignment, MAX_ASSIGNMENTS),
+        ):
+            if (
+                not isinstance(items, tuple)
+                or not 1 <= len(items) <= limit
+                or any(not isinstance(item, cls) for item in items)
+                or len({item.id for item in items}) != len(items)
+            ):
+                raise ValueError("Invalid or duplicate composition members")
+        if {agent.role_id for agent in self.agents} != {role.id for role in self.roles}:
+            raise ValueError("Unknown or unused role")
+        if {item.agent_id for item in self.assignments} != {agent.id for agent in self.agents}:
+            raise ValueError("Unknown or unused agent")
+        previous = {}
+        stages = {}
+        for item in self.assignments:
+            if predecessor := previous.get(item.agent_id):
+                item = item.with_predecessor(predecessor)
+            stages[item.id] = item
+            previous[item.agent_id] = item.id
+        ordered = dependency_order({key: item.depends_on for key, item in stages.items()})
+        object.__setattr__(self, "assignments", tuple(stages[key] for key in ordered))
+
+    @classmethod
+    def from_payload(
+        cls,
+        data: object,
+        *,
+        max_agents: int = MAX_AGENTS,
+        max_stages: int = MAX_ASSIGNMENTS,
+        allow_selection: bool = True,
+    ) -> Self:
+        """Parse reusable structure with optional tighter planning budgets."""
+        item = _record(data, {"roles", "agents", "assignments"})
+        return cls(
+            roles=_parse_records(item["roles"], max_agents, Role.from_payload),
+            agents=_parse_records(
+                item["agents"], max_agents,
+                lambda value: Agent.from_payload(value, allow_selection=allow_selection),
+            ),
+            assignments=_parse_records(item["assignments"], max_stages, Assignment.from_payload),
+        )
+
+    def to_payload(self) -> dict:
+        """Serialize detached declarations, not runtime state."""
+        return {
+            "roles": [role.to_payload() for role in self.roles],
+            "agents": [agent.to_payload() for agent in self.agents],
+            "assignments": [item.to_payload() for item in self.assignments],
+        }
+
+    def agent(self, agent_id: str) -> Agent:
+        """Resolve a member or reject an unknown identity."""
+        for agent in self.agents:
+            if agent.id == agent_id:
+                return agent
+        raise ValueError("Unknown agent")
+
+    def assignment(self, assignment_id: str) -> Assignment:
+        """Resolve a stage within the authorized graph."""
+        for item in self.assignments:
+            if item.id == assignment_id:
+                return item
+        raise ValueError("Unknown assignment")
+
+    def role_for(self, agent_id: str) -> Role:
+        """Resolve the member's validated role reference."""
+        role_id = self.agent(agent_id).role_id
+        return next(role for role in self.roles if role.id == role_id)
+
+    def assignments_for(self, agent_id: str) -> tuple[Assignment, ...]:
+        """Return one agent's ordered responsibilities."""
+        self.agent(agent_id)
+        return tuple(item for item in self.assignments if item.agent_id == agent_id)
+
+    def context_for(self, assignment_id: str, *, objective: str) -> AgentContext:
+        """Assemble static context for one assignment."""
+        item = self.assignment(assignment_id)
+        return AgentContext(
+            role=self.role_for(item.agent_id), objective=objective, assignment=item
+        )
+
+    def validate_context_budget(self, objective: str) -> None:
+        """Reject unusable composed context before authorization."""
+        for item in self.assignments:
+            self.context_for(item.id, objective=objective).render()
+
+    def allocation_map(self) -> dict[str, str]:
+        """Map assignments to independent member identities."""
+        return {item.id: item.agent_id for item in self.assignments}
+
+    def allocation_selections(
+        self, shared: ModelSelection | None, *, providers: Collection[str]
+    ) -> dict[str, ModelSelection | None]:
+        """Validate current authority for all member bindings before allocation."""
+        if shared is not None:
+            shared.authorize(providers)
+        selections = {}
+        for agent in self.agents:
+            selected = agent.resolve_selection(shared)
+            if selected is not None:
+                selected.authorize(providers)
+            selections[agent.id] = selected
+        return selections
+
+    def assignment_metadata(self) -> dict[str, AssignmentMetadata]:
+        """Project stable member/role/stage identity into execution records."""
+        result = {}
+        for item in self.assignments:
+            role = self.role_for(item.agent_id)
+            result[item.id] = {
+                "assignment_id": item.id,
+                "agent_id": item.agent_id,
+                "role_id": role.id,
+                "role_name": role.name,
+                "stage": item.stage,
+                "completion_policy": item.completion_policy.value,
+            }
+        return result
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SuperTeam:
+    """A specific authorized task's immutable team plan, not an execution engine."""
+
+    id: UUID
+    workspace_id: str
+    objective: str
+    composition: TeamComposition
+    failure_policy: FailurePolicy | None = None
+
+    def __post_init__(self) -> None:
+        """Validate task scope, composition and its combined context budget."""
+        if not isinstance(self.id, UUID) or not isinstance(self.composition, TeamComposition):
+            raise ValueError("Invalid team identity or composition")
+        identity(self.workspace_id)
+        object.__setattr__(self, "objective", bounded_text(self.objective, 8000))
+        if self.failure_policy is not None:
+            object.__setattr__(self, "failure_policy", FailurePolicy(self.failure_policy))
+        self.composition.validate_context_budget(self.objective)
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Read the single supported plan format without deployment side effects."""
+        item = _record(
+            data,
+            {"id", "version", "workspace_id", "objective", "roles", "agents", "assignments"},
+            ("failure_policy",),
+        )
+        if type(item["version"]) is not int or item["version"] != 2:
+            raise ValueError("Unsupported plan version")
+        policy = FailurePolicy(item["failure_policy"]) if "failure_policy" in item else None
+        return cls(
+            id=UUID(item["id"]),
+            workspace_id=item["workspace_id"],
+            objective=item["objective"],
+            composition=TeamComposition.from_payload(
+                {key: item[key] for key in ("roles", "agents", "assignments")}
+            ),
+            failure_policy=policy,
+        )
+
+    def to_payload(self) -> dict:
+        """Serialize a canonical detached authorization snapshot."""
+        data = {
+            "id": str(self.id),
+            "version": 2,
+            "workspace_id": self.workspace_id,
+            "objective": self.objective,
+            **self.composition.to_payload(),
+        }
+        if self.failure_policy is not None:
+            data["failure_policy"] = self.failure_policy.value
+        return data
+
+    def context_for(self, assignment_id: str) -> AgentContext:
+        """Resolve one assignment's context for this objective."""
+        return self.composition.context_for(assignment_id, objective=self.objective)
+
+    def revise_assignments(self, data: object, *, immutable_ids: Collection[str]) -> Self:
+        """Revise the future graph without changing the team or immutable work."""
+        revised = replace(
+            self.composition,
+            assignments=_parse_records(data, MAX_ASSIGNMENTS, Assignment.from_payload),
+        )
+        old = {item.id: item for item in self.composition.assignments}
+        new = {item.id: item for item in revised.assignments}
+        if old == new:
+            raise ValueError("No assignment change")
+        if any(key not in old or new.get(key) != old[key] for key in immutable_ids):
+            raise ValueError("Accepted assignment is immutable")
+        return replace(self, composition=revised)

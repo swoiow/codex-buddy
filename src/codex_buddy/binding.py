@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from .models import ModelSelection
+
 
 @dataclass(frozen=True, slots=True)
 class BindingOwner:
@@ -11,18 +13,6 @@ class BindingOwner:
     kind: Literal["agent", "legacy_stage", "session"]
     owner_id: str
     workflow_id: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ModelSelection:
-    """Explicit model and provider selection; absent means native defaults."""
-
-    model: str
-    provider: str | None
-
-    def as_dict(self):
-        """Return the existing model selection wire shape."""
-        return {"model": self.model, "provider": self.provider}
 
 
 @dataclass(frozen=True, slots=True)
