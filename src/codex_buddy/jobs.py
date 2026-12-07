@@ -235,12 +235,14 @@ class JobRepository:
             )
         )
 
-
     def recent(self) -> tuple[JobRecord, ...]:
         """Restore the bounded recent non-superseded queue."""
-        return tuple(self.restore(row) for row in self.db.execute(
-            "SELECT * FROM jobs WHERE kind!='superseded' ORDER BY created DESC LIMIT 200"
-        ))
+        return tuple(
+            self.restore(row)
+            for row in self.db.execute(
+                "SELECT * FROM jobs WHERE kind!='superseded' ORDER BY created DESC LIMIT 200"
+            )
+        )
 
     def lookup(self, key: str) -> JobRecord | None:
         """Look up a textual external identity at the persistence boundary."""
@@ -263,11 +265,21 @@ class JobRepository:
             "after_turn,state,turn,evidence,created,workflow,completion_policy,kind,assignment) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                str(request.id), request.session, request.transport.value, request.role,
-                request.prompt, due, encode(request.depends_on), request.after_turn,
-                JobState.QUEUED.value, None, None, utcnow(),
+                str(request.id),
+                request.session,
+                request.transport.value,
+                request.role,
+                request.prompt,
+                due,
+                encode(request.depends_on),
+                request.after_turn,
+                JobState.QUEUED.value,
+                None,
+                None,
+                utcnow(),
                 str(request.workflow) if request.workflow is not None else None,
-                request.effective_completion_policy.value, request.kind.value,
+                request.effective_completion_policy.value,
+                request.kind.value,
                 encode(request.assignment) if request.assignment is not None else None,
             ),
         )
@@ -278,12 +290,15 @@ class JobRepository:
 
     def workflow_count(self, workflow: UUID) -> int:
         """Count all historical job identities for the workflow."""
-        return self.db.execute("SELECT COUNT(*) FROM jobs WHERE workflow=?", (str(workflow),)).fetchone()[0]
+        return self.db.execute(
+            "SELECT COUNT(*) FROM jobs WHERE workflow=?", (str(workflow),)
+        ).fetchone()[0]
 
     def task_ids(self, workflow: UUID) -> set[UUID]:
         """Read the exact submitted task identity set."""
         return {
-            UUID(row["id"]) for row in self.db.execute(
+            UUID(row["id"])
+            for row in self.db.execute(
                 "SELECT id FROM jobs WHERE workflow=? AND kind='task'", (str(workflow),)
             )
         }
@@ -303,9 +318,10 @@ class JobRepository:
 
     def held(self, workflow: str | None) -> bool:
         """Read the persisted workflow hold."""
-        return self.db.execute(
-            "SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)
-        ).fetchone() is not None
+        return (
+            self.db.execute("SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)).fetchone()
+            is not None
+        )
 
     def set_hold(self, workflow: str, held: bool) -> None:
         """Persist the selected dispatch gate."""
@@ -331,42 +347,64 @@ class JobRepository:
         return result.rowcount == 1
 
     def revise(
-        self, key: str, session: str, prompt: str, dependencies: list[str],
+        self,
+        key: str,
+        session: str,
+        prompt: str,
+        dependencies: list[str],
         assignment: AssignmentMetadata,
     ) -> bool:
         """Update only the future assignment fields of an untouched job."""
         result = self.db.execute(
             "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"
             "completion_policy=? WHERE id=? AND state='queued' AND turn IS NULL",
-            (session, prompt, encode(dependencies), encode(assignment),
-             assignment.completion_policy.value, key),
+            (
+                session,
+                prompt,
+                encode(dependencies),
+                encode(assignment),
+                assignment.completion_policy.value,
+                key,
+            ),
         )
         return result.rowcount == 1
 
     def session_busy(self, session: str) -> bool:
         """Read whether a session has a persisted unresolved job."""
-        return self.db.execute(
-            "SELECT 1 FROM jobs WHERE session=? "
-            "AND state IN ('dispatching','running','verifying','uncertain')", (session,)
-        ).fetchone() is not None
+        return (
+            self.db.execute(
+                "SELECT 1 FROM jobs WHERE session=? "
+                "AND state IN ('dispatching','running','verifying','uncertain')",
+                (session,),
+            ).fetchone()
+            is not None
+        )
 
     def predecessor_consumed(self, session: str, after_turn: str | None) -> bool:
         """Read whether the native predecessor has already authorized a continuation."""
-        return self.db.execute(
-            "SELECT 1 FROM jobs WHERE session=? AND transport='hook' "
-            "AND after_turn=? AND state NOT IN ('queued','cancelled')", (session, after_turn)
-        ).fetchone() is not None
+        return (
+            self.db.execute(
+                "SELECT 1 FROM jobs WHERE session=? AND transport='hook' "
+                "AND after_turn=? AND state NOT IN ('queued','cancelled')",
+                (session, after_turn),
+            ).fetchone()
+            is not None
+        )
 
     def candidates(
         self, session: str, transport: JobTransport, after_turn: str | None, now: str
     ) -> tuple[JobRecord, ...]:
         """Read eligible time/hold-filtered candidates in dispatch order."""
-        return tuple(self.restore(row) for row in self.db.execute(
-            "SELECT * FROM jobs WHERE session=? AND transport=? AND state='queued' "
-            "AND due<=? AND after_turn IS ? "
-            "AND NOT EXISTS(SELECT 1 FROM workflow_holds h WHERE h.workflow=jobs.workflow) "
-            "ORDER BY due,created", (session, transport.value, now, after_turn)
-        ))
+        return tuple(
+            self.restore(row)
+            for row in self.db.execute(
+                "SELECT * FROM jobs WHERE session=? AND transport=? AND state='queued' "
+                "AND due<=? AND after_turn IS ? "
+                "AND NOT EXISTS(SELECT 1 FROM workflow_holds h WHERE h.workflow=jobs.workflow) "
+                "ORDER BY due,created",
+                (session, transport.value, now, after_turn),
+            )
+        )
 
     def claim(self, key: UUID, state: JobState) -> JobRecord:
         """Conditionally persist the service-selected claim state."""
@@ -416,7 +454,8 @@ class JobRepository:
         self.db.execute(
             "UPDATE jobs SET state='accepted',evidence=? "
             "WHERE session=? AND turn=? AND state='running' "
-            "AND completion_policy='runtime_completed'", (evidence, session, turn)
+            "AND completion_policy='runtime_completed'",
+            (evidence, session, turn),
         )
 
     def finish(self, session: str, turn: str, state: JobState) -> None:
@@ -428,14 +467,19 @@ class JobRepository:
 
     def affected_workflows(self, session: str, turn: str) -> tuple[str | None, ...]:
         """Find task workflows affected by the terminal turn."""
-        return tuple(row["workflow"] for row in self.db.execute(
-            "SELECT DISTINCT workflow FROM jobs WHERE session=? AND turn=? AND kind='task'",
-            (session, turn),
-        ))
+        return tuple(
+            row["workflow"]
+            for row in self.db.execute(
+                "SELECT DISTINCT workflow FROM jobs WHERE session=? AND turn=? AND kind='task'",
+                (session, turn),
+            )
+        )
 
     def review(self, key: str, state: JobState, evidence: str) -> JobRecord:
         """Persist the explicit review state chosen by the service."""
-        self.db.execute("UPDATE jobs SET state=?,evidence=? WHERE id=?", (state.value, evidence, key))
+        self.db.execute(
+            "UPDATE jobs SET state=?,evidence=? WHERE id=?", (state.value, evidence, key)
+        )
         record = self.lookup(key)
         if record is None:
             raise JobConflict("Unknown reviewed job")
@@ -606,12 +650,27 @@ class Jobs:
             old = self.job_repository.get(request.id)
             if old is not None:
                 if (
-                    old.session, old.transport, old.role, old.prompt, old.dependencies,
-                    old.after_turn, old.workflow, old.completion_policy, old.kind, old.assignment,
+                    old.session,
+                    old.transport,
+                    old.role,
+                    old.prompt,
+                    old.dependencies,
+                    old.after_turn,
+                    old.workflow,
+                    old.completion_policy,
+                    old.kind,
+                    old.assignment,
                 ) != (
-                    request.session, request.transport, request.role, request.prompt,
-                    request.depends_on, request.after_turn, request.workflow,
-                    request.effective_completion_policy, request.kind, request.assignment,
+                    request.session,
+                    request.transport,
+                    request.role,
+                    request.prompt,
+                    request.depends_on,
+                    request.after_turn,
+                    request.workflow,
+                    request.effective_completion_policy,
+                    request.kind,
+                    request.assignment,
                 ) or (request.due is not None and old.due != request.due.isoformat()):
                     raise JobConflict("Idempotency conflict")
                 return project(old)
@@ -675,10 +734,11 @@ class Jobs:
             return
         while True:
             cancelled = {
-                row.id for row in sources
-                if row.state is JobState.QUEUED and row.id not in failed and (
-                    policy is FailurePolicy.STOP_PENDING or failed.intersection(row.dependencies)
-                )
+                row.id
+                for row in sources
+                if row.state is JobState.QUEUED
+                and row.id not in failed
+                and (policy is FailurePolicy.STOP_PENDING or failed.intersection(row.dependencies))
             }
             if not cancelled:
                 break
@@ -740,9 +800,12 @@ class Jobs:
     def _require_queued_revision(self, key: str) -> None:
         row = self.job_repository.lookup(key)
         if (
-            row is None or row.kind is not JobKind.TASK
+            row is None
+            or row.kind is not JobKind.TASK
             or not self.workflow_held(str(row.workflow) if row.workflow is not None else None)
-            or row.state is not JobState.QUEUED or row.turn is not None or row.evidence is not None
+            or row.state is not JobState.QUEUED
+            or row.turn is not None
+            or row.evidence is not None
         ):
             raise JobConflict("Revision requires an untouched queued job")
 
@@ -753,8 +816,13 @@ class Jobs:
             raise JobConflict("Queued job changed during revision")
 
     def revise_queued(
-        self, key: str, *, session: str, prompt: str,
-        dependencies: list[str], assignment: AssignmentMetadata,
+        self,
+        key: str,
+        *,
+        session: str,
+        prompt: str,
+        dependencies: list[str],
+        assignment: AssignmentMetadata,
     ) -> None:
         """Replace future work without changing executed history."""
         self._require_queued_revision(key)
@@ -762,24 +830,34 @@ class Jobs:
             raise JobConflict("Queued job changed during revision")
 
     def claim(
-        self, session: str, transport: JobTransport | str, after_turn: str | None = None,
-        *, evidence: EvidenceReader | None = None,
+        self,
+        session: str,
+        transport: JobTransport | str,
+        after_turn: str | None = None,
+        *,
+        evidence: EvidenceReader | None = None,
     ) -> JobRecord | None:
         """Authorize and durably claim one dependency-ready job."""
         channel = JobTransport(transport)
         with self.transaction():
             if self.job_repository.session_busy(session):
                 return None
-            if channel is JobTransport.HOOK and self.job_repository.predecessor_consumed(session, after_turn):
+            if channel is JobTransport.HOOK and self.job_repository.predecessor_consumed(
+                session, after_turn
+            ):
                 return None
             for job in self.job_repository.candidates(session, channel, after_turn, utcnow()):
                 predecessors = tuple(self.job_repository.get(key) for key in job.dependencies)
-                if not all(item is not None and item.state is JobState.ACCEPTED for item in predecessors):
+                if not all(
+                    item is not None and item.state is JobState.ACCEPTED for item in predecessors
+                ):
                     continue
                 if evidence is not None and any(
-                    item is not None and item.turn
+                    item is not None
+                    and item.turn
                     and (projection := evidence.get(item.session, item.turn))
-                    and projection["state"] == "queued" for item in predecessors
+                    and projection["state"] == "queued"
+                    for item in predecessors
                 ):
                     continue
                 state = JobState.UNCERTAIN if channel is JobTransport.HOOK else JobState.DISPATCHING
@@ -803,13 +881,16 @@ class Jobs:
 
     def _finish(self, session: str, turn: str, status: str) -> None:
         state = {
-            "completed": JobState.VERIFYING, "failed": JobState.FAILED,
+            "completed": JobState.VERIFYING,
+            "failed": JobState.FAILED,
             "interrupted": JobState.FAILED,
         }.get(status, JobState.UNCERTAIN)
         if status == "completed":
             self.job_repository.accept_runtime(
-                session, turn, "Runtime completed under explicit operator policy; "
-                "no business acceptance or artifact verification."
+                session,
+                turn,
+                "Runtime completed under explicit operator policy; "
+                "no business acceptance or artifact verification.",
             )
         self.job_repository.finish(session, turn, state)
         if state is JobState.FAILED:
@@ -835,7 +916,11 @@ class Jobs:
                 row.state in (JobState.VERIFYING, JobState.UNCERTAIN)
                 and state in (JobState.ACCEPTED, JobState.FAILED)
             ) or (row.state is JobState.QUEUED and state is JobState.CANCELLED)
-            if not permitted or not isinstance(evidence, str) or not 0 < len(evidence.strip()) <= 4000:
+            if (
+                not permitted
+                or not isinstance(evidence, str)
+                or not 0 < len(evidence.strip()) <= 4000
+            ):
                 raise JobConflict("Review requires valid state and evidence")
             updated = self.job_repository.review(key, state, evidence)
             if row.kind is JobKind.TASK and state in (JobState.FAILED, JobState.CANCELLED):

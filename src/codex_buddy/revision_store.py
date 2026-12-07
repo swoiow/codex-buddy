@@ -55,13 +55,19 @@ CREATE TABLE IF NOT EXISTS plan_revisions (
     def restore(row: Row) -> RevisionRecord:
         """Decode exactly one stored authorization snapshot."""
         return RevisionRecord(
-            workflow=UUID(row["workflow"]), revision=row["revision"],
+            workflow=UUID(row["workflow"]),
+            revision=row["revision"],
             request=RevisionRequest.from_payload(json.loads(row["request"])),
             plan=SuperTeam.from_payload(json.loads(row["plan"])),
-            evidence=tuple(RevisionEvidence(
-                assignment_id=item["assignment_id"], job_id=UUID(item["job_id"]),
-                turn=item["turn"], evidence=item["evidence"],
-            ) for item in json.loads(row["evidence"])),
+            evidence=tuple(
+                RevisionEvidence(
+                    assignment_id=item["assignment_id"],
+                    job_id=UUID(item["job_id"]),
+                    turn=item["turn"],
+                    evidence=item["evidence"],
+                )
+                for item in json.loads(row["evidence"])
+            ),
             created=row["created"],
         )
 
@@ -82,26 +88,46 @@ CREATE TABLE IF NOT EXISTS plan_revisions (
 
     def list(self, workflow: UUID) -> tuple[RevisionRecord, ...]:
         """Restore the bounded revision history for one workflow."""
-        return tuple(self.restore(row) for row in self.db.execute(
-            "SELECT * FROM plan_revisions WHERE workflow=? ORDER BY revision",
-            (str(workflow),),
-        ))
+        return tuple(
+            self.restore(row)
+            for row in self.db.execute(
+                "SELECT * FROM plan_revisions WHERE workflow=? ORDER BY revision",
+                (str(workflow),),
+            )
+        )
 
-    def latest_team(self, workflow: str, original: SuperTeam | None) -> tuple[SuperTeam | None, int]:
+    def latest_team(
+        self, workflow: str, original: SuperTeam | None
+    ) -> tuple[SuperTeam | None, int]:
         """Read the effective authorization without rewriting original history."""
         row = self.db.execute(
             "SELECT revision,plan FROM plan_revisions WHERE workflow=? ORDER BY revision DESC LIMIT 1",
             (workflow,),
         ).fetchone()
-        return (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"]) if row else (original, 1)
+        return (
+            (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"])
+            if row
+            else (original, 1)
+        )
 
     def insert(
-        self, workflow: UUID, revision: int, request: RevisionRequest,
-        plan: SuperTeam, evidence: tuple[RevisionEvidence, ...],
+        self,
+        workflow: UUID,
+        revision: int,
+        request: RevisionRequest,
+        plan: SuperTeam,
+        evidence: tuple[RevisionEvidence, ...],
     ) -> None:
         """Append a revision within the caller's shared atomic write scope."""
         self.db.execute(
             "INSERT INTO plan_revisions VALUES(?,?,?,?,?,?,?)",
-            (str(workflow), revision, str(request.id), encode(request), encode(plan),
-             encode(evidence), utcnow()),
+            (
+                str(workflow),
+                revision,
+                str(request.id),
+                encode(request),
+                encode(plan),
+                encode(evidence),
+                utcnow(),
+            ),
         )

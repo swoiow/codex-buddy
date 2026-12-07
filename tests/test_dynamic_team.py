@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.evidence import TurnEvidence
 from codex_buddy.errors import RuntimeTransportError
+from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store

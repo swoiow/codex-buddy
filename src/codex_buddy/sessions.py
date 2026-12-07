@@ -1,8 +1,8 @@
 """Durable reusable thread ownership, separate from jobs and transport."""
 
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import Self
 from uuid import UUID
 
@@ -113,7 +113,6 @@ class SessionRepository:
                 (utcnow(),),
             )
 
-
     @staticmethod
     def restore(row) -> SessionRecord:
         """Decode the persisted binding at the repository boundary."""
@@ -138,16 +137,21 @@ class SessionRepository:
         rows = self.db.execute(
             "SELECT * FROM managed_sessions WHERE state!='retired' ORDER BY created DESC"
         ).fetchall()
-        rows.extend(self.db.execute(
-            "SELECT * FROM managed_sessions WHERE state='retired' ORDER BY updated DESC LIMIT 50"
-        ).fetchall())
+        rows.extend(
+            self.db.execute(
+                "SELECT * FROM managed_sessions WHERE state='retired' ORDER BY updated DESC LIMIT 50"
+            ).fetchall()
+        )
         return tuple(self.restore(row) for row in rows)
 
     def by_state(self, state: str) -> tuple[SessionRecord, ...]:
         """Read the selected lifecycle queue in creation order."""
-        return tuple(self.restore(row) for row in self.db.execute(
-            "SELECT * FROM managed_sessions WHERE state=? ORDER BY created", (state,)
-        ))
+        return tuple(
+            self.restore(row)
+            for row in self.db.execute(
+                "SELECT * FROM managed_sessions WHERE state=? ORDER BY created", (state,)
+            )
+        )
 
     def quiescent(self, thread: str | None) -> bool:
         """Read the cross-domain activity projection; do not mutate job or evidence state."""
@@ -155,7 +159,8 @@ class SessionRepository:
             return True
         if self.db.execute(
             "SELECT 1 FROM jobs WHERE session=? AND state NOT IN "
-            "('accepted','failed','cancelled') LIMIT 1", (thread,)
+            "('accepted','failed','cancelled') LIMIT 1",
+            (thread,),
         ).fetchone():
             return False
         return not self.db.execute(
@@ -175,8 +180,16 @@ class SessionRepository:
             "INSERT INTO managed_sessions "
             "(id,name,workspace_id,root,runtime_url,thread_id,state,created,updated,selection) "
             "VALUES(?,?,?,?,?,NULL,'queued',?,?,?)",
-            (str(request.id), request.name, request.workspace_id, root, runtime_url,
-             now, now, encode(request.selection if request.selection is not None else {})),
+            (
+                str(request.id),
+                request.name,
+                request.workspace_id,
+                root,
+                runtime_url,
+                now,
+                now,
+                encode(request.selection if request.selection is not None else {}),
+            ),
         )
 
     def transition(self, key: str, state: str) -> None:
@@ -204,7 +217,10 @@ class ManagedSessions:
     """Authorize reusable thread ownership and lifecycle independently of SQL."""
 
     def __init__(
-        self, store: Store, catalog: WorkspaceCatalog, runtime_url: str,
+        self,
+        store: Store,
+        catalog: WorkspaceCatalog,
+        runtime_url: str,
         providers: Collection[str] = (),
     ) -> None:
         """Bind the deployment authority, persistence and transaction scope."""
@@ -240,7 +256,9 @@ class ManagedSessions:
             return False
         return True
 
-    def _project(self, row: SessionRecord, live: dict[str, object] | None = None) -> dict[str, object]:
+    def _project(
+        self, row: SessionRecord, live: dict[str, object] | None = None
+    ) -> dict[str, object]:
         state, thread = row.state, row.thread_id
         allowed = self._allowed(row)
         recoverable = allowed and not row.recovery_error
@@ -285,8 +303,10 @@ class ManagedSessions:
             return False
         row = self.repository.by_thread(thread)
         return (
-            row is not None and row.state == "ready"
-            and not row.recovery_error and self._allowed(row)
+            row is not None
+            and row.state == "ready"
+            and not row.recovery_error
+            and self._allowed(row)
         )
 
     def binding_for_thread(self, thread: str) -> RuntimeBinding | None:
@@ -316,7 +336,9 @@ class ManagedSessions:
         """Count reusable allocations against the shared capacity."""
         return self.repository.capacity()
 
-    def enqueue(self, request: SessionCreateRequest, *, capacity_available: bool) -> dict[str, object]:
+    def enqueue(
+        self, request: SessionCreateRequest, *, capacity_available: bool
+    ) -> dict[str, object]:
         """Persist one authorized reservation, independently of the external allocator."""
         if request.selection is not None:
             request.selection.authorize(self.providers)
@@ -330,7 +352,11 @@ class ManagedSessions:
             old = self.repository.get(key)
             if old is not None:
                 if (old.name, old.workspace_id, old.root, old.runtime_url, old.selection) != (
-                    request.name, workspace, root, self.runtime_url, request.selection
+                    request.name,
+                    workspace,
+                    root,
+                    self.runtime_url,
+                    request.selection,
                 ):
                     raise SessionConflict("Session identity conflict")
                 return self._project(old)
@@ -340,7 +366,8 @@ class ManagedSessions:
         return self.get(key)
 
     async def advance(
-        self, allowed_roots: Collection[str],
+        self,
+        allowed_roots: Collection[str],
         allocate: Callable[[str, ModelSelection | None], Awaitable[str]],
     ) -> bool:
         """Allocate at most one eligible queued request using the shared allocator."""
@@ -374,7 +401,8 @@ class ManagedSessions:
         return {
             row.thread_id: row.root
             for row in self.repository.by_state("ready")
-            if row.thread_id is not None and not row.recovery_error
+            if row.thread_id is not None
+            and not row.recovery_error
             and self._allowed(row, allowed_roots)
         }
 
@@ -391,6 +419,8 @@ class ManagedSessions:
             if record["state"] == target:
                 return record
             if not record["can_" + action.value]:
-                raise SessionConflict("Lifecycle action blocked by state, configuration or active work")
+                raise SessionConflict(
+                    "Lifecycle action blocked by state, configuration or active work"
+                )
             self.repository.transition(key, target)
         return self.get(key, live)

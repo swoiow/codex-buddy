@@ -1,9 +1,9 @@
 """Single-process durable event log. A cursor is a committed sequence."""
 
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from collections.abc import Iterator
 
 from cells import json
 

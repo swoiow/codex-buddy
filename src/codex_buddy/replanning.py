@@ -51,7 +51,8 @@ class Replanning:
         if any(item.kind is JobKind.SUMMARY for item in rows):
             raise RevisionConflict("A workflow with a summary cannot be revised")
         stages = {
-            item.assignment.assignment_id: item for item in rows
+            item.assignment.assignment_id: item
+            for item in rows
             if item.kind is JobKind.TASK and item.assignment is not None
         }
         if set(stages) != {item.id for item in team.composition.assignments}:
@@ -66,9 +67,7 @@ class Replanning:
             or canonical_root(root) != root
         ):
             raise RevisionConflict("Workspace authority changed")
-        team.composition.allocation_selections(
-            row.selection, providers=self.provisioning.providers
-        )
+        team.composition.allocation_selections(row.selection, providers=self.provisioning.providers)
 
     def _boundary(self, stages: dict[str, JobRecord]) -> str:
         return sha256(encode(tuple(stages.values())).encode()).hexdigest()
@@ -87,7 +86,10 @@ class Replanning:
         """Project the current authorization, revision boundary and evidence."""
         context = self._context(workflow)
         row, plan, revision, stages = (
-            context.workflow, context.plan, context.revision, context.stages
+            context.workflow,
+            context.plan,
+            context.revision,
+            context.stages,
         )
         held = self.provisioning.held(str(row.id))
         authorized = True
@@ -104,7 +106,9 @@ class Replanning:
             "can_resume": held and authorized,
             "stages": [
                 {
-                    "id": key, "job_id": str(item.id), "state": item.state.value,
+                    "id": key,
+                    "job_id": str(item.id),
+                    "state": item.state.value,
                     "turn": item.turn,
                     "evidence": item.evidence if item.state is JobState.ACCEPTED else None,
                 }
@@ -113,7 +117,11 @@ class Replanning:
             "history": [
                 {"revision": 1, "created": row.created, "reason": "Original authorization"},
                 *[
-                    {"revision": item.revision, "created": item.created, "reason": item.request.reason}
+                    {
+                        "revision": item.revision,
+                        "created": item.created,
+                        "reason": item.request.reason,
+                    }
                     for item in self.repository.list(workflow)
                 ],
             ],
@@ -130,8 +138,10 @@ class Replanning:
         if record is None:
             return None
         return {
-            "revision": revision, "plan": project(record.plan),
-            "evidence": project(record.evidence), "request": project(record.request),
+            "revision": revision,
+            "plan": project(record.plan),
+            "evidence": project(record.evidence),
+            "request": project(record.request),
         }
 
     def control(self, workflow: UUID, command: RevisionControl) -> dict[str, object]:
@@ -158,22 +168,30 @@ class Replanning:
                 return self.read(workflow)
             context = self._context(workflow)
             row, plan, revision, stages = (
-                context.workflow, context.plan, context.revision, context.stages
+                context.workflow,
+                context.plan,
+                context.revision,
+                context.stages,
             )
             if (
-                revision != command.expected_revision or revision >= MAX_REVISIONS
-                or not self.provisioning.held(key) or not self._safe(stages)
+                revision != command.expected_revision
+                or revision >= MAX_REVISIONS
+                or not self.provisioning.held(key)
+                or not self._safe(stages)
                 or command.boundary != self._boundary(stages)
             ):
                 raise RevisionConflict("Revision requires current held, accepted boundary")
             self._authority(row, plan)
-            accepted = {name: item for name, item in stages.items() if item.state is JobState.ACCEPTED}
+            accepted = {
+                name: item for name, item in stages.items() if item.state is JobState.ACCEPTED
+            }
             revised = plan.revise_assignments(command.assignments, immutable_ids=accepted)
             manifest = compile_team(revised)
             old = {item.id: item for item in plan.composition.assignments}
             new = {item.id: item for item in revised.composition.assignments}
             allocated = {
-                item.step: item.thread_id for item in self.provisioning.repository.allocations(key)
+                item.step: item.thread_id
+                for item in self.provisioning.repository.allocations(key)
                 if item.state == "ready" and item.thread_id is not None
             }
             if set(allocated) != {item.id for item in plan.composition.agents}:
@@ -195,21 +213,30 @@ class Replanning:
                 deps = tuple(ids[dep] for dep in step.depends_on)
                 if name in stages:
                     self.jobs.revise_queued(
-                        str(ids[name]), session=session, prompt=step.prompt,
-                        dependencies=[str(dep) for dep in deps], assignment=metadata[name],
+                        str(ids[name]),
+                        session=session,
+                        prompt=step.prompt,
+                        dependencies=[str(dep) for dep in deps],
+                        assignment=metadata[name],
                     )
                 else:
                     self.jobs.enqueue(
                         JobRequest(
-                            id=ids[name], session=session, workflow=plan.id, prompt=step.prompt,
-                            depends_on=deps, assignment=metadata[name],
+                            id=ids[name],
+                            session=session,
+                            workflow=plan.id,
+                            prompt=step.prompt,
+                            depends_on=deps,
+                            assignment=metadata[name],
                         ),
                         commit=False,
                     )
             if self.provisioning.capacity_used() > MAX_PENDING_THREADS:
                 raise RevisionConflict("Reactivated agent capacity exceeded")
             evidence = tuple(
-                RevisionEvidence(assignment_id=name, job_id=item.id, turn=item.turn, evidence=item.evidence)
+                RevisionEvidence(
+                    assignment_id=name, job_id=item.id, turn=item.turn, evidence=item.evidence
+                )
                 for name, item in accepted.items()
             )
             self.repository.insert(workflow, revision + 1, command, revised, evidence)

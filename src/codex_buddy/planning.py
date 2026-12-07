@@ -19,8 +19,7 @@ from .evidence import TurnEvidence
 from .jobs import JobKind, JobRequest, Jobs, utcnow
 from .profiles import ProfileReference, Profiles
 from .sessions import ManagedSessions
-from .store import Store
-from .store import encode, project
+from .store import Store, encode, project
 
 
 INSTRUCTIONS = (
@@ -164,7 +163,10 @@ class PlanningRepository:
     def list(self) -> list[dict[str, object]]:
         """Read the bounded recent request projection."""
         return [
-            {**project(PlanningRequest.from_payload(json.loads(row["request"]))), "created": row["created"]}
+            {
+                **project(PlanningRequest.from_payload(json.loads(row["request"]))),
+                "created": row["created"],
+            }
             for row in self.db.execute(
                 "SELECT request,created FROM planning_requests ORDER BY created DESC LIMIT 50"
             )
@@ -174,7 +176,9 @@ class PlanningRepository:
 class Planning:
     """Authorize a planner job and derive proposals independently of SQL."""
 
-    def __init__(self, jobs: Jobs, evidence: TurnEvidence, sessions: ManagedSessions, profiles: Profiles) -> None:
+    def __init__(
+        self, jobs: Jobs, evidence: TurnEvidence, sessions: ManagedSessions, profiles: Profiles
+    ) -> None:
         """Bind the existing ledger, repositories and business authorities."""
         self.jobs = jobs
         self.evidence = evidence
@@ -251,9 +255,7 @@ class Planning:
         digest = None
         if state == "accepted":
             runtime = (
-                self.evidence.read(job.session, job.turn, capture_text=True)
-                if job.turn
-                else None
+                self.evidence.read(job.session, job.turn, capture_text=True) if job.turn else None
             )
             if runtime and runtime.state == "queued":
                 state = "projecting"

@@ -1,11 +1,16 @@
 """Bounded history projection, separate from human job acceptance."""
 
 import asyncio
-from hashlib import sha256
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from typing import Protocol
 
-from .errors import EvidenceUnavailable, RuntimeProtocolError, RuntimeRejected, RuntimeTransportError
+from .errors import (
+    EvidenceUnavailable,
+    RuntimeProtocolError,
+    RuntimeRejected,
+    RuntimeTransportError,
+)
 from .jobs import utcnow
 from .store import Store
 from .wire import project
@@ -193,6 +198,7 @@ class EvidenceRepository:
                 ),
             )
 
+
 class TurnEvidence:
     """Apply runtime evidence and capture policy without owning SQL."""
 
@@ -204,14 +210,18 @@ class TurnEvidence:
         """Register the observed terminal turn and its capture consent."""
         return self.repository.register(thread_id, turn_id, status, capture_text)
 
-    def read(self, thread_id: str, turn_id: str, *, capture_text: bool = False) -> EvidenceRecord | None:
+    def read(
+        self, thread_id: str, turn_id: str, *, capture_text: bool = False
+    ) -> EvidenceRecord | None:
         """Read typed evidence with text redacted when capture is disabled."""
         record = self.repository.get(thread_id, turn_id)
         if record is not None and not capture_text:
             return replace(record, text=None)
         return record
 
-    def get(self, thread_id: str, turn_id: str, *, capture_text: bool = False) -> dict[str, object] | None:
+    def get(
+        self, thread_id: str, turn_id: str, *, capture_text: bool = False
+    ) -> dict[str, object] | None:
         """Project the existing HTTP/legacy consumer shape."""
         record = self.read(thread_id, turn_id, capture_text=capture_text)
         return project(record) if record is not None else None
@@ -235,7 +245,6 @@ class TurnEvidence:
             self.unavailable(rpc.thread, turn_id)
             return
         self.repository.complete(rpc.thread, turn_id, result)
-
 
 
 async def project_completed_turns(rpc, evidence, queue):

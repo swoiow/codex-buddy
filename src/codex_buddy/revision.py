@@ -91,5 +91,3 @@ class RevisionRequest:
                 )
             case _:
                 raise ValueError("Invalid revision request")
-
-

@@ -11,7 +11,10 @@ from websockets.exceptions import WebSocketException
 from .approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from .binding import ExecutionMode
 from .errors import (
-    RecoveryBlocked, RuntimeAuthorityError, RuntimeProtocolError, RuntimeRejected,
+    RecoveryBlocked,
+    RuntimeAuthorityError,
+    RuntimeProtocolError,
+    RuntimeRejected,
     RuntimeTransportError,
 )
 from .evidence import project_completed_turns
@@ -240,7 +243,8 @@ class Rpc:
             for future in self.pending.values():
                 if not future.done():
                     future.set_exception(
-                        failure if isinstance(failure, Exception)
+                        failure
+                        if isinstance(failure, Exception)
                         else RuntimeTransportError("App Server disconnected")
                     )
 
