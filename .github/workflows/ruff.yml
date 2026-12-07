@@ -176,6 +176,7 @@ jobs:
         shell: bash
         run: |
           endpoint="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER"
-          if gh api "$endpoint/labels" --paginate --jq '.[].name' | grep -Fxq 'ruff-format'; then
+          labels="$(gh api "$endpoint/labels" --paginate --jq '.[].name')"
+          if grep -Fxq 'ruff-format' <<< "$labels"; then
             gh api --method DELETE "$endpoint/labels/ruff-format"
           fi
