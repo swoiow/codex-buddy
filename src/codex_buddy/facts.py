@@ -11,10 +11,11 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx2
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult
 
+from .errors import FactRejected, FactResultError, FactTransportError, InputError
 from .jobs import utcnow
 from .store import encode
 from .wire import construct_record
@@ -79,14 +80,14 @@ def prepare_providers(
 def normalize(name: str, tool: str, result: CallToolResult) -> FactEvidence:
     """Normalize bounded provider data and compute its evidence digest."""
     if result.is_error:
-        raise RuntimeError("Fact provider returned an error")
+        raise FactRejected("Fact provider returned an error")
     body = result.structured_content
     if body is None:
         body = {"text": [b.text for b in result.content if b.type == "text"]}
     text = encode(body)
     raw = text.encode("utf-8")
     if len(raw) > 64000:
-        raise ValueError("Fact result exceeds 64 KB; narrow the query")
+        raise FactResultError("Fact result exceeds 64 KB; narrow the query")
     return FactEvidence(
         provider=name,
         tool=tool,
@@ -99,16 +100,21 @@ def normalize(name: str, tool: str, result: CallToolResult) -> FactEvidence:
 async def retrieve(name: str, provider: FactProvider, arguments: dict[str, object]) -> FactEvidence:
     """Read one allowlisted MCP tool with bounded arguments and time."""
     if len(encode(arguments).encode()) > 16000:
-        raise ValueError("Invalid fact arguments")
-    token = os.environ[provider.token_env] if provider.token_env else None
+        raise InputError("Invalid fact arguments")
+    token = os.getenv(provider.token_env) if provider.token_env else None
+    if provider.token_env and not token:
+        raise FactTransportError("Configured provider credential unavailable")
     headers = {"Authorization": "Bearer " + token} if token else {}
-    async with asyncio.timeout(15):
-        async with httpx2.AsyncClient(
-            headers=headers, timeout=httpx2.Timeout(5.0, read=10.0), trust_env=False
-        ) as http:
-            transport = streamable_http_client(
-                provider.url, http_client=http, max_sse_event_size=128000
-            )
-            async with Client(transport) as client:
-                result = await client.call_tool(provider.tool, arguments)
-                return normalize(name, provider.tool, result)
+    try:
+        async with asyncio.timeout(15):
+            async with httpx2.AsyncClient(
+                headers=headers, timeout=httpx2.Timeout(5.0, read=10.0), trust_env=False
+            ) as http:
+                transport = streamable_http_client(
+                    provider.url, http_client=http, max_sse_event_size=128000
+                )
+                async with Client(transport) as client:
+                    result = await client.call_tool(provider.tool, arguments)
+    except (MCPError, httpx2.HTTPError, TimeoutError, OSError) as exc:
+        raise FactTransportError("Fact provider request failed") from exc
+    return normalize(name, provider.tool, result)

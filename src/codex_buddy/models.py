@@ -5,7 +5,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Self
 
-from .errors import RuntimeProtocolError
+from .errors import RuntimeAuthorityError, RuntimeProtocolError
 
 
 def validate_providers(providers):
@@ -57,7 +57,7 @@ class ModelSelection:
     def authorize(self, providers: Collection[str]) -> None:
         """Check the current deployment independently of snapshot parsing."""
         if self.provider is not None and self.provider not in providers:
-            raise ValueError("Provider is not authorized")
+            raise RuntimeAuthorityError("Provider is not authorized")
 
     def runtime_params(self) -> dict[str, str]:
         """Map explicit selection to Codex fields."""

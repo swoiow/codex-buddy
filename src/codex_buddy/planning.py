@@ -207,12 +207,12 @@ class Planning:
             or not target["can_pause"]
             or target["workspace_id"] != request.workspace_id
         ):
-            raise ValueError("Select an idle ready session in the current workspace")
+            raise PlanningConflict("Select an idle ready session in the current workspace")
         assets = []
         for ref in request.profiles:
             asset = self.profiles.get(ref.id, ref.revision)
             if asset is None:
-                raise ValueError("Unknown profile revision")
+                raise PlanningConflict("Unknown profile revision")
             assets.append(asset)
         prompt = (
             INSTRUCTIONS
@@ -227,7 +227,7 @@ class Planning:
             )
         )
         if len(prompt) > 16000:
-            raise ValueError("Planning context exceeds prompt budget")
+            raise PlanningConflict("Planning context exceeds prompt budget")
         with self.jobs.transaction():
             self.jobs.enqueue(
                 JobRequest(

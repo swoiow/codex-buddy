@@ -905,11 +905,14 @@ class Jobs:
             )
             self._finish(session, turn, observed)
 
-    def review(self, key: str, decision: str, evidence: str) -> dict[str, object]:
+    def review(self, key: str, decision: JobState | str, evidence: str) -> dict[str, object]:
         """Apply an explicit operator decision supported by evidence."""
         with self.transaction():
             row = self.job_repository.lookup(key)
-            state = JobState(decision)
+            try:
+                state = JobState(decision)
+            except ValueError as exc:
+                raise JobConflict("Invalid review decision") from exc
             if row is None:
                 raise JobConflict("Unknown job")
             permitted = (
