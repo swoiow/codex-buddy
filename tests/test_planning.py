@@ -212,7 +212,7 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
                 store,
                 jobs,
                 (),
-                {"learning": {"path": root, "label": "Learning"}},
+                {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")},
                 "ws://127.0.0.1:32008",
             )
             data = request()

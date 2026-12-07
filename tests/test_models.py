@@ -186,7 +186,7 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             cfg = SimpleNamespace(
                 app_server_url=f"ws://127.0.0.1:{port}",
                 request_timeout=2,
-                dynamic_workspace=str(tmp_path),
+                runtime_root=str(tmp_path),
                 thread_id="owned",
                 capture_text=False,
                 enable_write=True,

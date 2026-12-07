@@ -15,9 +15,6 @@ from .roles import DEFAULT_ROLE_PROMPTS
 from .store import encode
 
 
-ACTIVE = ("dispatching", "running", "verifying", "uncertain")
-
-
 def utcnow():
     """Return an offset-aware UTC timestamp for durable records."""
     return datetime.now(UTC).isoformat()
