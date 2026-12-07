@@ -7,7 +7,7 @@ from cells import json
 
 from .binding import BindingOwner, RuntimeBinding
 from .jobs import utcnow
-from .models import ModelSelection, validate_selection
+from .models import ModelSelection
 from .store import encode
 from .workspaces import canonical_root, select_workspace
 
@@ -50,7 +50,7 @@ class ManagedSessions:
     def _row(self, key):
         return self.db.execute("SELECT * FROM managed_sessions WHERE id=?", (key,)).fetchone()
 
-    def _allowed(self, row, allowed_roots=None):
+    def _resolve_selection(self, row, allowed_roots=None) -> ModelSelection | None:
         item = self.catalog.get(row["workspace_id"])
         if (
             not item
@@ -59,12 +59,20 @@ class ManagedSessions:
             or self.runtime_url != row["runtime_url"]
             or (allowed_roots is not None and row["root"] not in allowed_roots)
         ):
-            return False
+            raise ValueError("Session workspace or runtime binding unavailable")
+        if canonical_root(row["root"]) != row["root"]:
+            raise ValueError("Session workspace binding changed")
+        selection = ModelSelection.from_payload(json.loads(row["selection"]))
+        if selection is not None:
+            selection.authorize(self.providers)
+        return selection
+
+    def _allowed(self, row, allowed_roots=None):
         try:
-            validate_selection(json.loads(row["selection"]), self.providers)
-            return canonical_root(row["root"]) == row["root"]
+            self._resolve_selection(row, allowed_roots)
         except ValueError:
             return False
+        return True
 
     def _quiescent(self, thread):
         if not thread:
@@ -150,9 +158,9 @@ class ManagedSessions:
         ).fetchone()
         if row is None:
             return None
-        if row["recovery_error"] or not self._allowed(row):
+        if row["recovery_error"]:
             raise ValueError("Session binding unavailable")
-        selection = validate_selection(json.loads(row["selection"]), self.providers)
+        selection = self._resolve_selection(row)
         return RuntimeBinding(
             BindingOwner("session", row["id"]),
             thread,
@@ -160,7 +168,7 @@ class ManagedSessions:
             row["workspace_id"],
             row["root"],
             "read-only",
-            ModelSelection(**selection) if selection else None,
+            selection,
         )
 
     def mark_recovery_blocked(self, thread, reason):
@@ -177,13 +185,13 @@ class ManagedSessions:
             "SELECT COUNT(*) FROM managed_sessions WHERE state!='retired'"
         ).fetchone()[0]
 
-    def enqueue(self, data, *, capacity_available, selection=None):
+    def enqueue(self, data, *, capacity_available, selection: ModelSelection | None = None):
         """Persist an idempotent creation request before any RPC side effect."""
         if not isinstance(data, dict) or set(data) != {"id", "name", "workspace_id"}:
             raise ValueError("Specify id, name and workspace_id")
-        selected = encode(
-            validate_selection(selection if selection is not None else {}, self.providers)
-        )
+        if selection is not None:
+            selection.authorize(self.providers)
+        selected = encode(selection.as_dict() if selection is not None else {})
         key = str(UUID(data["id"]))
         name = data["name"]
         workspace = data["workspace_id"]
@@ -229,8 +237,13 @@ class ManagedSessions:
         rows = self.db.execute(
             "SELECT * FROM managed_sessions WHERE state='queued' ORDER BY created"
         ).fetchall()
-        row = next((item for item in rows if self._allowed(item, allowed_roots)), None)
-        if row is None:
+        for row in rows:
+            try:
+                selection = self._resolve_selection(row, allowed_roots)
+            except ValueError:
+                continue
+            break
+        else:
             return False
         key = row["id"]
         with self.db:
@@ -239,7 +252,7 @@ class ManagedSessions:
                 (utcnow(), key),
             )
         try:
-            thread = await allocate(row["root"], json.loads(row["selection"]))
+            thread = await allocate(row["root"], selection)
             with self.db:
                 self.db.execute(
                     "UPDATE managed_sessions SET state='ready',thread_id=?,updated=? WHERE id=?",

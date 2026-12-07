@@ -3,7 +3,7 @@
 import asyncio
 from time import monotonic
 
-from .models import validate_providers, validate_selection
+from .models import ModelSelection, validate_providers
 
 
 async def read_models(request, provider):
@@ -75,11 +75,11 @@ class ModelCatalog:
                 self.cache[provider] = (self.clock(), models)
             return {"provider": provider, "models": models}
 
-    def authorize(self, selection):
-        """Require membership in the fresh provider-specific catalog."""
-        selected = validate_selection(selection, self.providers)
-        if selected:
-            models = self._fresh(selected["provider"])
-            if models is None or not any(m["model"] == selected["model"] for m in models):
-                raise ValueError("Discover the selected provider/model before submitting")
-        return selected
+    def authorize(self, selection: ModelSelection | None) -> None:
+        """Require an explicit choice to belong to its fresh provider catalog."""
+        if selection is None:
+            return
+        selection.authorize(self.providers)
+        models = self._fresh(selection.provider)
+        if models is None or not any(m["model"] == selection.model for m in models):
+            raise ValueError("Discover the selected provider/model before submitting")

@@ -8,7 +8,7 @@ from cells import json
 from .binding import BindingOwner, RuntimeBinding
 from .composition import SuperTeam
 from .jobs import utcnow
-from .models import ModelSelection, validate_selection
+from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions
 from .store import encode
@@ -230,7 +230,7 @@ class ThreadProvisioning:
         """).fetchone()[0]
         return preparing + len(self.active_threads()) + self.sessions.capacity()
 
-    def enqueue_session(self, data, selection=None):
+    def enqueue_session(self, data, selection: ModelSelection | None = None):
         """Reserve a reusable thread within the same provisioning capacity."""
         return self.sessions.enqueue(
             data,
@@ -238,7 +238,7 @@ class ThreadProvisioning:
             selection=selection,
         )
 
-    async def allocate(self, workspace, create, selection):
+    async def allocate(self, workspace, create, selection: ModelSelection | None):
         """Validate identity once for either allocation purpose."""
         thread_id = await create(workspace, selection)
         if (
@@ -250,11 +250,13 @@ class ThreadProvisioning:
             raise ValueError("Invalid or duplicate provisioned thread")
         return thread_id
 
-    def enqueue_plan(self, team: SuperTeam, workspace: str, selection=None):
+    def enqueue_plan(
+        self, team: SuperTeam, workspace: str, selection: ModelSelection | None = None
+    ):
         """Persist a validated team and its execution projection together."""
         return self._enqueue_prepared(compile_team(team), workspace, selection, team=team)
 
-    def enqueue(self, data, workspace, selection=None):
+    def enqueue(self, data, workspace, selection: ModelSelection | None = None):
         """Persist an explicit legacy workflow with independent per-step threads."""
         workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
         return self._enqueue_prepared(
@@ -262,19 +264,24 @@ class ThreadProvisioning:
         )
 
     def _enqueue_prepared(
-        self, data: WorkflowManifest, workspace: str, selection, *, team: SuperTeam | None
+        self,
+        data: WorkflowManifest,
+        workspace: str,
+        selection: ModelSelection | None,
+        *,
+        team: SuperTeam | None,
     ):
         """Own allocation capacity and the immutable authorization transaction."""
         workflow = data["id"]
-        shared = ModelSelection.from_payload(selection if selection is not None else {})
-        if shared is not None:
-            shared.authorize(self.providers)
+        shared = selection
         if team is not None:
             if self.workspace_ids and self.workspace_ids.get(workspace) != team.workspace_id:
                 raise ValueError("Plan workspace binding changed")
             team.composition.allocation_selections(shared, providers=self.providers)
             owners = list(dict.fromkeys(team.composition.allocation_map().values()))
         else:
+            if shared is not None:
+                shared.authorize(self.providers)
             owners = [step["id"] for step in data["steps"]]
         manifest = encode(data)
         selected = encode(shared.as_dict() if shared else {})
@@ -355,13 +362,13 @@ class ThreadProvisioning:
         workspace = row["workspace"]
         try:
             team = SuperTeam.from_payload(json.loads(row["plan"])) if row["plan"] else None
-            selection = validate_selection(json.loads(row["selection"]), self.providers)
-            shared = ModelSelection.from_payload(selection)
-            bindings = (
-                team.composition.allocation_selections(shared, providers=self.providers)
-                if team is not None
-                else {}
-            )
+            shared = ModelSelection.from_payload(json.loads(row["selection"]))
+            if team is not None:
+                bindings = team.composition.allocation_selections(shared, providers=self.providers)
+            else:
+                if shared is not None:
+                    shared.authorize(self.providers)
+                bindings = {}
             allowed = (
                 row["runtime_url"] == self.runtime_url
                 and workspace in allowed_roots
@@ -401,9 +408,7 @@ class ThreadProvisioning:
                 if allocator is None:
                     raise ValueError("Native allocation is not configured")
                 selected = bindings.get(step, shared)
-                thread_id = await self.allocate(
-                    workspace, allocator, selected.as_dict() if selected else {}
-                )
+                thread_id = await self.allocate(workspace, allocator, selected)
                 with self.db:
                     self.db.execute(
                         "UPDATE thread_provisions SET state='ready',thread_id=? "
@@ -498,11 +503,6 @@ class ThreadProvisioning:
             selection,
         )
 
-    def selection_for_thread(self, thread):
-        """Restore the immutable selection for an owned thread."""
-        return self.binding_for_thread(thread).selection_params()
-
-
 async def provision_teams(
     ctx, status, cfg, store, jobs, connections, evidence, provisioning, *, approvals=None
 ):
@@ -570,7 +570,7 @@ async def provision_teams(
                 native = binding.execution_mode == "native"
 
                 def supervisor(
-                    connection, owned=owned, native=native, selection=binding.selection_params()
+                    connection, owned=owned, native=native, selection=binding.selection
                 ):
                     return supervise_connection(
                         ctx,

@@ -26,7 +26,3 @@ class RuntimeBinding:
     workspace_root: str
     execution_mode: Literal["native", "read-only"]
     selection: ModelSelection | None = None
-
-    def selection_params(self):
-        """Return the existing optional selection contract."""
-        return self.selection.as_dict() if self.selection else {}

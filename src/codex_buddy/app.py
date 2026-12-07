@@ -17,6 +17,7 @@ from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
 from .model_catalog import ModelCatalog
+from .models import ModelSelection
 from .network import origin_allowed
 from .planning import Planning
 from .profiles import ProfileConflict, Profiles
@@ -144,7 +145,8 @@ def create_app(config=None):
             data = await request.json()
             if not isinstance(data, dict):
                 raise ValueError()
-            selection = model_catalog.authorize(data.pop("selection", {}))
+            selection = ModelSelection.from_payload(data.pop("selection", {}))
+            model_catalog.authorize(selection)
             return provisioning.enqueue_session(data, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid session or capacity exceeded") from None
@@ -297,7 +299,8 @@ def create_app(config=None):
         try:
             data = await request.json()
             workspace = select_workspace(catalog, data)
-            selection = model_catalog.authorize(data.pop("selection", {}))
+            selection = ModelSelection.from_payload(data.pop("selection", {}))
+            model_catalog.authorize(selection)
             return provisioning.enqueue(data, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
@@ -418,11 +421,12 @@ def create_app(config=None):
         try:
             data = await request.json()
             workspace = select_workspace(catalog, data)
-            selection = model_catalog.authorize(data.pop("selection", {}))
+            selection = ModelSelection.from_payload(data.pop("selection", {}))
+            model_catalog.authorize(selection)
             team = SuperTeam.from_payload(data)
-            for agent in team.composition.agents:
-                if agent.selection != "inherit":
-                    model_catalog.authorize(agent.selection.as_dict() if agent.selection else {})
+            choices = {agent.resolve_selection(selection) for agent in team.composition.agents}
+            for choice in choices - {selection, None}:
+                model_catalog.authorize(choice)
             return provisioning.enqueue_plan(team, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None

@@ -11,7 +11,7 @@ from .approval import APPROVAL_METHODS, approval_response
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
 from .model_catalog import read_models
-from .models import runtime_params, verify_selection
+from .models import ModelSelection, runtime_params, verify_selection
 from .protocol import require_request, verify_native_thread, verify_readonly_thread
 from .store import encode
 
@@ -325,7 +325,9 @@ async def discover_models(cfg, provider):
             await asyncio.gather(reader, return_exceptions=True)
 
 
-async def create_workspace_thread(cfg, selection=None, *, native=False, connection=None):
+async def create_workspace_thread(
+    cfg, selection: ModelSelection | None = None, *, native=False, connection=None
+):
     """Create a thread; retain its creator connection when supplied by its owner."""
     retained = connection is not None
     connection = connection or RpcConnection(cfg, write_enabled=True)
@@ -368,7 +370,7 @@ async def run_connection(
     *,
     readonly_thread=False,
     native_workspace=False,
-    selection=None,
+    selection: ModelSelection | None = None,
     initial_connection=None,
 ):
     """Operate an owned thread, reusing the creator connection before the first turn."""
@@ -457,8 +459,8 @@ async def run_connection(
                                     },
                                 }
                             )
-                        if selection:
-                            params["model"] = selection["model"]
+                        if selection is not None:
+                            params["model"] = selection.model
                         result = await rpc.request("turn/start", params)
                         turn_id = result["turn"]["id"]
                         jobs.bind(job["id"], turn_id)
@@ -502,7 +504,7 @@ async def supervise_connection(
     *,
     readonly_thread=False,
     native_workspace=False,
-    selection=None,
+    selection: ModelSelection | None = None,
     initial_connection=None,
     on_blocked=None,
 ):

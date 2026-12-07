@@ -168,6 +168,9 @@ runtime selection. No role registration is required. Each role may have
 multiple agents. A plan accepts up to 8 agents and 32 stage assignments. Each
 agent has its own optional model/provider selection; an omitted selection
 inherits the shared selection, an explicit empty object uses runtime defaults.
+The input boundary parses model choices into typed values; the catalog,
+provisioning, session and RPC layers use the validated selection object
+directly. JSON projections are restricted to wire and persistence boundaries.
 Assignments for the same agent run in authored order: the compiler adds the
 previous same-agent assignment as a mandatory accepted predecessor. Cycles
 including these implicit dependencies are rejected. Every role and agent

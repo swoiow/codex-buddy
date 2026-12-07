@@ -208,15 +208,17 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             provision = ThreadProvisioning(store, jobs, catalog=catalog, providers=("a", "b"))
             await provision.advance({root}, create, create_native=create)
             await provision.advance({root}, create, create_native=create)
-            assert allocations == [agent["selection"] for agent in authored["agents"]]
+            assert allocations == [
+                ModelSelection.from_payload(agent["selection"]) for agent in authored["agents"]
+            ]
             by_stage = {
                 json.loads(job["assignment"])["assignment_id"]: job
                 for job in jobs.workflow_jobs(authored["id"])
             }
             practice, review, followup = (by_stage[k] for k in ("practice", "review", "followup"))
             assert practice["session"] == followup["session"] != review["session"]
-            assert provision.selection_for_thread(practice["session"]) == allocations[0]
-            assert provision.selection_for_thread(review["session"]) == allocations[1]
+            assert provision.binding_for_thread(practice["session"]).selection == allocations[0]
+            assert provision.binding_for_thread(review["session"]).selection == allocations[1]
             projection = provision.get(authored["id"])
             assert len(projection["threads"]) == 2
             assert sorted(len(thread["assignments"]) for thread in projection["threads"]) == [1, 2]
@@ -249,8 +251,8 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog, providers=("b",))
             with pytest.raises(ValueError):
-                provision.selection_for_thread(practice["session"])
-            assert provision.selection_for_thread(review["session"]) == allocations[1]
+                provision.binding_for_thread(practice["session"]).selection
+            assert provision.binding_for_thread(review["session"]).selection == allocations[1]
             assert jobs.get(followup["id"])["state"] == "uncertain"
         finally:
             store.close()

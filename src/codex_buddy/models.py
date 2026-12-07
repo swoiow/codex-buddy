@@ -1,6 +1,7 @@
 """Pure model/provider identity, authority checks and protocol projection."""
 
 import re
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Self
 
@@ -43,13 +44,15 @@ class ModelSelection:
     @classmethod
     def from_payload(cls, data: object) -> Self | None:
         """An explicit empty object means native defaults."""
-        if data == {}:
+        if not isinstance(data, dict):
+            raise ValueError("Invalid model selection")
+        if not data:
             return None
-        if not isinstance(data, dict) or set(data) != {"model", "provider"}:
+        if set(data) != {"model", "provider"}:
             raise ValueError("Invalid model selection")
         return cls(model=data["model"], provider=data["provider"])
 
-    def authorize(self, providers) -> None:
+    def authorize(self, providers: Collection[str]) -> None:
         """Check the current deployment independently of snapshot parsing."""
         if self.provider is not None and self.provider not in providers:
             raise ValueError("Provider is not authorized")
@@ -66,22 +69,12 @@ class ModelSelection:
         return params
 
 
-def validate_selection(selection, providers):
-    """Validate selection at an execution boundary."""
-    selected = ModelSelection.from_payload(selection)
-    if selected is None:
-        return {}
-    selected.authorize(providers)
-    return selected.as_dict()
+def runtime_params(selection: ModelSelection | None) -> dict[str, str]:
+    """Project the validated selection directly to the native protocol."""
+    return selection.runtime_params() if selection is not None else {}
 
 
-def runtime_params(selection):
-    """Map optional explicit selection to native protocol fields."""
-    selected = ModelSelection.from_payload(selection or {})
-    return selected.runtime_params() if selected else {}
-
-
-def verify_selection(response, selection):
+def verify_selection(response: Mapping[str, object], selection: ModelSelection | None) -> None:
     """Block explicit selection mismatch before attaching an execution connection."""
     if any(response.get(key) != value for key, value in runtime_params(selection).items()):
         raise ValueError("App Server did not confirm model/provider selection")

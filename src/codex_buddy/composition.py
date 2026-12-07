@@ -3,8 +3,8 @@
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from enum import StrEnum
-from typing import Literal, Self, TypedDict
+from enum import Enum, StrEnum, auto
+from typing import Self, TypedDict
 from uuid import UUID
 
 from .models import ModelSelection
@@ -29,7 +29,14 @@ class CompletionPolicy(StrEnum):
     RUNTIME_COMPLETED = "runtime_completed"
 
 
-type AgentSelection = ModelSelection | Literal["inherit"] | None
+class ModelChoice(Enum):
+    """An agent either inherits the team or explicitly uses native defaults."""
+
+    INHERIT = auto()
+    NATIVE_DEFAULT = auto()
+
+
+type AgentSelection = ModelSelection | ModelChoice
 
 
 class AssignmentMetadata(TypedDict):
@@ -69,13 +76,15 @@ def _parse_records[T](data: object, limit: int, parse: Callable[[object], T]) ->
     return tuple(parse(item) for item in data)
 
 
+def _role_fields(name: object, base_prompt: object) -> tuple[str, str]:
+    return bounded_text(name, 100), bounded_text(base_prompt, 8000)
+
+
 def normalize_role_content(data: object) -> dict[str, str]:
     """Normalize reusable role instructions without creating an artificial identity."""
     item = _record(data, {"name", "base_prompt"})
-    return {
-        "name": bounded_text(item["name"], 100),
-        "base_prompt": bounded_text(item["base_prompt"], 8000),
-    }
+    name, base_prompt = _role_fields(item["name"], item["base_prompt"])
+    return {"name": name, "base_prompt": base_prompt}
 
 
 def dependency_order(graph: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
@@ -112,9 +121,9 @@ class Role:
     def __post_init__(self) -> None:
         """Normalize the role and validate its local identity."""
         identity(self.id)
-        content = normalize_role_content({"name": self.name, "base_prompt": self.base_prompt})
-        object.__setattr__(self, "name", content["name"])
-        object.__setattr__(self, "base_prompt", content["base_prompt"])
+        name, base_prompt = _role_fields(self.name, self.base_prompt)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "base_prompt", base_prompt)
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -132,35 +141,38 @@ class Agent:
 
     id: str
     role_id: str
-    selection: AgentSelection = "inherit"
+    selection: AgentSelection = ModelChoice.INHERIT
 
     def __post_init__(self) -> None:
         """Validate identity and the three distinct selection states."""
         identity(self.id)
         identity(self.role_id)
-        if self.selection not in ("inherit", None) and not isinstance(
-            self.selection, ModelSelection
-        ):
+        if not isinstance(self.selection, (ModelChoice, ModelSelection)):
             raise ValueError("Invalid agent selection")
 
     @classmethod
     def from_payload(cls, data: object, *, allow_selection: bool = True) -> Self:
         """Parse an agent; reusable assets cannot bind execution settings."""
         item = _record(data, {"id", "role_id"}, ("selection",) if allow_selection else ())
-        selection = (
-            ModelSelection.from_payload(item["selection"]) if "selection" in item else "inherit"
-        )
+        selection = ModelChoice.INHERIT
+        if "selection" in item:
+            selection = ModelSelection.from_payload(item["selection"]) or ModelChoice.NATIVE_DEFAULT
         return cls(id=item["id"], role_id=item["role_id"], selection=selection)
 
     def resolve_selection(self, shared: ModelSelection | None) -> ModelSelection | None:
         """Resolve explicit default, explicit model or inherited model."""
-        return shared if self.selection == "inherit" else self.selection
+        if self.selection is ModelChoice.INHERIT:
+            return shared
+        if self.selection is ModelChoice.NATIVE_DEFAULT:
+            return None
+        return self.selection
 
     def to_payload(self) -> dict[str, object]:
         """Keep inheritance distinct from explicit native defaults."""
         item = {"id": self.id, "role_id": self.role_id}
-        if self.selection != "inherit":
-            item["selection"] = self.selection.as_dict() if self.selection else {}
+        if self.selection is not ModelChoice.INHERIT:
+            selected = self.resolve_selection(None)
+            item["selection"] = selected.as_dict() if selected is not None else {}
         return item
 
 
