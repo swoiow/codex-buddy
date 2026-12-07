@@ -113,3 +113,10 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
             store.close()
 
     asyncio.run(run())
+
+
+def test_execution_binding_does_not_create_a_second_catalog_entry(tmp_path):
+    cfg = config(tmp_path)
+    bound = replace(cfg, execution_root=cfg.workspace_catalog["alpha"].path)
+    assert bound.runtime_root == cfg.workspace_catalog["alpha"].path
+    assert bound.workspace_catalog == cfg.workspace_catalog

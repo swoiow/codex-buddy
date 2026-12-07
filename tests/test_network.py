@@ -30,8 +30,8 @@ def test_hook_and_browser_use_distinct_configured_ports(monkeypatch, ports):
     if ports:
         monkeypatch.setenv("BUDDY_API_PORT", str(ports[0]))
         monkeypatch.setenv("BUDDY_WEB_PORT", str(ports[1]))
-    ports = LocalPorts.load()
-    api, web = ports.api, ports.web
+    resolved = LocalPorts.load()
+    api, web = resolved.api, resolved.web
     assert api != web
     if ports:
         assert (api, web) == ports

@@ -1,5 +1,5 @@
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -63,20 +63,20 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                     )
                 )
                 with pytest.raises(ValueError):
-                    provision.sessions.transition(data["id"], SessionAction.PAUSE)
+                    provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)
                 assert jobs.claim("owned-thread", "app-server")["id"] == job["id"]
                 jobs.bind(job["id"], f"turn-{index}")
                 jobs.completed("owned-thread", f"turn-{index}", "completed")
                 assert jobs.get(job["id"])["state"] == "verifying"
                 with pytest.raises(ValueError):
-                    provision.sessions.transition(data["id"], SessionAction.RETIRE)
+                    provision.sessions.transition(UUID(data["id"]), SessionAction.RETIRE)
                 jobs.review(job["id"], "accepted", "verified")
             with pytest.raises(ValueError):
                 provision.sessions.transition(
-                    data["id"], SessionAction.PAUSE, {"busy": True, "active_turn": "external"}
+                    UUID(data["id"]), SessionAction.PAUSE, {"busy": True, "active_turn": "external"}
                 )
             assert (
-                provision.sessions.transition(data["id"], SessionAction.PAUSE)["state"] == "paused"
+                provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)["state"] == "paused"
             )
             assert not provision.sessions.eligible("owned-thread")
             assert not provision.sessions.active({root})
@@ -87,19 +87,19 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         try:
             assert provision.sessions.get(data["id"])["state"] == "paused"
             assert (
-                provision.sessions.transition(data["id"], SessionAction.RESUME)["thread_id"]
+                provision.sessions.transition(UUID(data["id"]), SessionAction.RESUME)["thread_id"]
                 == "owned-thread"
             )
             await provision.advance({root}, create)
             assert calls == [root]
             assert (
-                provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"]
+                provision.sessions.transition(UUID(data["id"]), SessionAction.RETIRE)["state"]
                 == "retired"
             )
             assert provision.owns("owned-thread")
             assert not provision.sessions.eligible("owned-thread")
             with pytest.raises(ValueError):
-                provision.sessions.transition(data["id"], SessionAction.RESUME)
+                provision.sessions.transition(UUID(data["id"]), SessionAction.RESUME)
         finally:
             store.close()
 
@@ -144,7 +144,7 @@ def test_session_uncertain_and_runtime_binding(tmp_path):
             with pytest.raises(ValueError):
                 provision.enqueue_session(SessionCreateRequest.from_payload(data))
             with pytest.raises(ValueError):
-                provision.sessions.transition(second["id"], SessionAction.RETIRE)
+                provision.sessions.transition(UUID(second["id"]), SessionAction.RETIRE)
             assert provision.owns("owned-thread")
         finally:
             store.close()
@@ -199,7 +199,7 @@ def test_recovery_block_preserves_reusable_identity_and_prevents_new_work(tmp_pa
             assert not record["available"]
             assert record["recovery_error"] == "history_unavailable"
             assert (
-                provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"]
+                provision.sessions.transition(UUID(data["id"]), SessionAction.RETIRE)["state"]
                 == "retired"
             )
             assert provision.sessions.capacity() == 0

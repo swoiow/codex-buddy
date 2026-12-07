@@ -36,6 +36,12 @@ class Config:
     model_providers: tuple[str, ...] = ()
     role_prompts: Mapping[str, str] = field(default_factory=load_role_prompts)
     workspace_catalog: WorkspaceCatalog = field(init=False, repr=False)
+    execution_root: str = ""
+
+    @property
+    def runtime_root(self) -> str:
+        """Return the bound runtime root, not a new deployment workspace declaration."""
+        return self.execution_root or self.dynamic_workspace
 
     def __post_init__(self) -> None:
         """Build the immutable workspace authority once for this configuration."""

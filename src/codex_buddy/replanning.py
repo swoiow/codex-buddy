@@ -221,7 +221,6 @@ class Replanning:
 
     def control(self, workflow: UUID, command: RevisionControl):
         """Hold future claims or explicitly resume the current authorized graph."""
-        key = str(workflow)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row, plan, revision, _ = self._context(workflow)

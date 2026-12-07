@@ -166,7 +166,7 @@ def create_app(config=None):
             )
             match data:
                 case {"action": str(action), **unexpected} if not unexpected:
-                    return provisioning.sessions.transition(key, SessionAction(action), live)
+                    return provisioning.sessions.transition(UUID(key), SessionAction(action), live)
                 case _:
                     raise ValueError("Invalid lifecycle action")
         except (ValueError, TypeError, KeyError, AttributeError):

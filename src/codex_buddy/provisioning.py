@@ -506,7 +506,7 @@ async def provision_teams(
     async def create(
         workspace, selection: ModelSelection | None = None, *, mode=ExecutionMode.READ_ONLY
     ):
-        owned = replace(cfg, dynamic_workspace=workspace)
+        owned = replace(cfg, execution_root=workspace)
         connection = RpcConnection(
             owned,
             store,
@@ -565,7 +565,7 @@ async def provision_teams(
                     continue
                 binding = bindings[thread_id]
                 owned = replace(
-                    cfg, thread_id=binding.thread_id, dynamic_workspace=binding.workspace_root
+                    cfg, thread_id=binding.thread_id, execution_root=binding.workspace_root
                 )
 
                 def supervisor(connection, owned=owned, binding=binding):

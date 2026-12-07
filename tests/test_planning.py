@@ -11,6 +11,7 @@ from codex_buddy.profiles import ProfileSaveRequest, Profiles
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.store import Store, encode, project
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 def proposal():
@@ -84,7 +85,7 @@ def test_parser_accepts_one_agent_and_adds_required_stage_dependency():
 def test_planner_turn_is_not_execution_authorization(tmp_path):
     async def scenario():
         root = str(tmp_path.resolve())
-        catalog = {"learning": {"path": root, "label": "Learning"}}
+        catalog = {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")}
         url = "ws://127.0.0.1:32008"
         database = str(tmp_path / "planner.db")
         store = Store(database)
@@ -138,7 +139,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             jobs.bind(job["id"], "plan-turn")
             jobs.completed(job["session"], "plan-turn", "completed")
             evidence.register(job["session"], "plan-turn", "completed", True)
-            assert planning.read(job["id"])["state"] == "projecting"
+            assert planning.read(UUID(job["id"]))["state"] == "projecting"
 
             class Runtime:
                 thread = job["session"]
@@ -157,7 +158,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
                     }
 
             await evidence.project(Runtime(), "plan-turn")
-            result = planning.read(job["id"])
+            result = planning.read(UUID(job["id"]))
             assert result["state"] == "proposed"
             assert result["proposal"]["assignments"][1]["depends_on"] == ["practice"]
             assert result["digest"]
@@ -244,7 +245,7 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
                     }
 
             await evidence.project(Runtime(), "turn")
-            result = planning.read(job["id"])
+            result = planning.read(UUID(job["id"]))
             assert result["state"] == expected
             assert result["proposal"] is None
             assert not provision.list()

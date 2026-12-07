@@ -350,7 +350,7 @@ async def create_workspace_thread(
         await connection.open()
         rpc = connection.rpc
         params = {
-            "cwd": cfg.dynamic_workspace,
+            "cwd": cfg.runtime_root,
             "ephemeral": False,
             **runtime_params(selection),
         }
@@ -359,7 +359,7 @@ async def create_workspace_thread(
         result = await rpc.request("thread/start", params)
         verify_selection(result, selection)
         thread = (
-            verify_native_thread(result, cfg.dynamic_workspace)
+            verify_native_thread(result, cfg.runtime_root)
             if mode is ExecutionMode.NATIVE
             else verify_readonly_thread(result)
         )
@@ -414,7 +414,7 @@ async def run_connection(
             if mode is ExecutionMode.READ_ONLY:
                 params.update(
                     {
-                        "cwd": cfg.dynamic_workspace,
+                        "cwd": cfg.runtime_root,
                         "sandbox": "read-only",
                         "approvalPolicy": "never",
                         **runtime_params(selection),
@@ -432,7 +432,7 @@ async def run_connection(
             if mode is ExecutionMode.READ_ONLY:
                 thread = verify_readonly_thread(resumed)
             elif mode is ExecutionMode.NATIVE:
-                thread = verify_native_thread(resumed, cfg.dynamic_workspace)
+                thread = verify_native_thread(resumed, cfg.runtime_root)
             else:
                 thread = ThreadSnapshot.from_response(resumed)
             if thread.id != cfg.thread_id:
@@ -469,7 +469,7 @@ async def run_connection(
                         if mode is ExecutionMode.READ_ONLY:
                             params.update(
                                 {
-                                    "cwd": cfg.dynamic_workspace,
+                                    "cwd": cfg.runtime_root,
                                     "approvalPolicy": "never",
                                     "sandboxPolicy": {
                                         "type": "readOnly",

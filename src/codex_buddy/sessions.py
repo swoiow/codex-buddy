@@ -317,9 +317,9 @@ class ManagedSessions:
             if not row["recovery_error"] and self._allowed(row, allowed_roots)
         }
 
-    def transition(self, key: str, action: SessionAction, live=None):
+    def transition(self, session_id: UUID, action: SessionAction, live=None):
         """Pause/resume/retire local management; never archive or delete runtime data."""
-        key = str(UUID(key))
+        key = str(session_id)
         with self.db:
             record = self.get(key, live)
             if not record:

@@ -209,13 +209,13 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             assert selected == same["thread_id"]
             with pytest.raises(ValueError):
                 reports.enqueue(UUID(data["id"]), other["thread_id"])
-            provision.sessions.transition(same["id"], SessionAction.PAUSE)
+            provision.sessions.transition(UUID(same["id"]), SessionAction.PAUSE)
             with pytest.raises(ValueError):
                 reports.enqueue(UUID(data["id"]), selected)
-            provision.sessions.transition(same["id"], SessionAction.RESUME)
+            provision.sessions.transition(UUID(same["id"]), SessionAction.RESUME)
             summary = reports.enqueue(UUID(data["id"]), selected)
             with pytest.raises(ValueError):
-                provision.sessions.transition(same["id"], SessionAction.RETIRE)
+                provision.sessions.transition(UUID(same["id"]), SessionAction.RETIRE)
             assert jobs.claim(selected, "app-server")["id"] == summary["id"]
         finally:
             store.close()
