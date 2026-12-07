@@ -106,7 +106,10 @@ class WorkflowJobRepository:
         if row["assignment"] is not None:
             metadata = json.loads(row["assignment"])
             assignment = AssignmentMetadata(
-                **(metadata | {"completion_policy": CompletionPolicy(metadata["completion_policy"])})
+                **(
+                    metadata
+                    | {"completion_policy": CompletionPolicy(metadata["completion_policy"])}
+                )
             )
         return JobRecord(
             id=UUID(row["id"]),
@@ -623,9 +626,7 @@ class Jobs:
                 # A synchronous native Stop reply has no acknowledgement channel.
                 # Persist uncertainty in the same claim transaction, before returning it.
                 state = (
-                    JobState.UNCERTAIN
-                    if transport == JobTransport.HOOK
-                    else JobState.DISPATCHING
+                    JobState.UNCERTAIN if transport == JobTransport.HOOK else JobState.DISPATCHING
                 )
                 self.db.execute("UPDATE jobs SET state=? WHERE id=?", (state.value, row["id"]))
                 return self.get(row["id"])

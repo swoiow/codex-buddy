@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 from .composition import CompletionPolicy, FailurePolicy
 from .config import Config
 from .evidence import TurnEvidence
-from .jobs import JobKind, JobRecord, JobRequest, Jobs, JobState
+from .jobs import JobKind, JobRecord, JobRequest, JobState, Jobs
 from .provisioning import ThreadProvisioning
 from .store import encode
 from .wire import project
@@ -98,7 +98,9 @@ class WorkflowReports:
             bound = dict(self.cfg.role_threads).get("operator")
             for thread in self.cfg.managed_threads:
                 if thread not in excluded and (not bound or thread == bound):
-                    result.append(SummaryTarget(session=thread, label="Configured thread " + thread[:12]))
+                    result.append(
+                        SummaryTarget(session=thread, label="Configured thread " + thread[:12])
+                    )
         for session in self.provisioning.sessions.list():
             thread = session["thread_id"]
             if not session["available"] or thread in excluded:
@@ -212,9 +214,7 @@ class WorkflowReports:
                 workflow=workflow_id,
                 session=session,
                 prompt=prompt,
-                depends_on=tuple(
-                    item.id for item in sources if item.state is JobState.ACCEPTED
-                ),
+                depends_on=tuple(item.id for item in sources if item.state is JobState.ACCEPTED),
                 kind=JobKind.SUMMARY,
             ),
         )

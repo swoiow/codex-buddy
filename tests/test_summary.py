@@ -7,7 +7,7 @@ import pytest
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs, JobState
+from codex_buddy.jobs import JobRequest, JobState, Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store

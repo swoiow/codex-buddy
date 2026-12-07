@@ -95,9 +95,12 @@ def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
             )
             for prompt in ("First authorized step", "Second queued step")
         )
-        assert decide_continuation(
-            signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
-        ).disposition is StopDisposition.CONTINUE
+        assert (
+            decide_continuation(
+                signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
+            ).disposition
+            is StopDisposition.CONTINUE
+        )
         # The response is lost before the caller observes it.
         assert jobs.get(first["id"])["state"] == "uncertain"
     finally:
@@ -107,9 +110,12 @@ def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
     try:
         jobs = Jobs(store)
         jobs.review(first["id"], "accepted", "Operator reconciled the native turn")
-        assert decide_continuation(
-            signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
-        ).disposition is StopDisposition.ALLOW
+        assert (
+            decide_continuation(
+                signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
+            ).disposition
+            is StopDisposition.ALLOW
+        )
         assert jobs.get(second["id"])["state"] == "queued"
     finally:
         store.close()
