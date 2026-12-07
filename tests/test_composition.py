@@ -179,6 +179,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         normalized, manifest = compile_plan(authored, providers=("a", "b"))
         root = str(tmp_path.resolve())
         db = str(tmp_path / "agents.db")
+        catalog = {"learning": {"path": root, "label": "Learning"}}
         allocations = []
 
         async def create(workspace, selection):
@@ -190,7 +191,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
-            provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
+            provision = ThreadProvisioning(store, jobs, catalog=catalog, providers=("a", "b"))
             provision.enqueue(manifest, root, plan=normalized)
             assert provision.capacity_used() == 2
             await provision.advance({root}, create, create_native=create)
@@ -202,7 +203,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
-            provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
+            provision = ThreadProvisioning(store, jobs, catalog=catalog, providers=("a", "b"))
             await provision.advance({root}, create, create_native=create)
             await provision.advance({root}, create, create_native=create)
             assert allocations == [agent["selection"] for agent in authored["agents"]]
@@ -244,7 +245,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
-            provision = ThreadProvisioning(store, jobs, providers=("b",))
+            provision = ThreadProvisioning(store, jobs, catalog=catalog, providers=("b",))
             with pytest.raises(ValueError):
                 provision.selection_for_thread(practice["session"])
             assert provision.selection_for_thread(review["session"]) == allocations[1]

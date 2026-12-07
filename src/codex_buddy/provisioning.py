@@ -443,11 +443,7 @@ class ThreadProvisioning:
             "JOIN thread_provisions p ON p.workflow=w.id WHERE p.thread_id=?",
             (thread,),
         ).fetchone()
-        if (
-            row is None
-            or row["runtime_url"] != self.runtime_url
-            or row["recovery_error"]
-        ):
+        if row is None or row["runtime_url"] != self.runtime_url or row["recovery_error"]:
             raise ValueError("Runtime binding unavailable")
         selection = json.loads(row["selection"])
         plan = json.loads(row["plan"]) if row["plan"] else None

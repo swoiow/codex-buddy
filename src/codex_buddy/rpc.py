@@ -231,6 +231,7 @@ class RpcConnection:
     def __init__(
         self, cfg, store=None, jobs=None, approvals=None, evidence=None, *, write_enabled=None
     ):
+        """Retain deployment dependencies, not a live connection until open."""
         self.cfg = cfg
         self.store, self.jobs = store, jobs
         self.approvals, self.evidence = approvals, evidence
@@ -285,6 +286,7 @@ class ThreadRuntime:
     """Own the prepared connection and its eventual supervisor task as one unit."""
 
     def __init__(self, connection=None):
+        """Retain the creator connection even before the supervisor is scheduled."""
         self.connection = connection
         self.task = None
 

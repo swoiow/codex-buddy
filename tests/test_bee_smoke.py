@@ -161,10 +161,12 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         value[1] == thread for value in turns.values()
                     ):
                         await ws.send(
-                            encode({
-                                "id": message["id"],
-                                "error": {"code": -32600, "message": "no rollout found"},
-                            })
+                            encode(
+                                {
+                                    "id": message["id"],
+                                    "error": {"code": -32600, "message": "no rollout found"},
+                                }
+                            )
                         )
                         continue
                 if method in ("thread/start", "thread/resume"):

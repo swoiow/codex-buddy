@@ -332,9 +332,10 @@ class Jobs:
 
     def workflow_held(self, workflow):
         """Read the durable dispatch gate."""
-        return self.db.execute(
-            "SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)
-        ).fetchone() is not None
+        return (
+            self.db.execute("SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)).fetchone()
+            is not None
+        )
 
     def set_workflow_hold(self, workflow, held):
         """Change the gate inside the caller's revision transaction."""
@@ -359,6 +360,7 @@ class Jobs:
         if (
             not row
             or row["kind"] != "task"
+            or not self.workflow_held(row["workflow"])
             or row["state"] != "queued"
             or row["turn"] is not None
             or row["evidence"] is not None

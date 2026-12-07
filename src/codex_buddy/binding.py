@@ -15,10 +15,13 @@ class BindingOwner:
 
 @dataclass(frozen=True, slots=True)
 class ModelSelection:
+    """Explicit model and provider selection; absent means native defaults."""
+
     model: str
     provider: str | None
 
     def as_dict(self):
+        """Return the existing model selection wire shape."""
         return {"model": self.model, "provider": self.provider}
 
 
@@ -35,4 +38,5 @@ class RuntimeBinding:
     selection: ModelSelection | None = None
 
     def selection_params(self):
+        """Return the existing optional selection contract."""
         return self.selection.as_dict() if self.selection else {}
