@@ -8,7 +8,7 @@ from cells import json
 from .composition import allocation_map, allocation_selections, assignment_metadata, compile_plan
 from .jobs import utcnow
 from .models import validate_selection
-from .rpc import create_workspace_thread, supervise_connection
+from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions
 from .store import encode
 from .team import submit_team, validate_workflow
@@ -184,6 +184,18 @@ class ThreadProvisioning:
                 (workspace, workspace),
             )
         ]
+
+    def preparing_threads(self, allowed_roots):
+        """Keep fresh threads attached until their jobs are submitted atomically."""
+        return {
+            row["thread_id"]
+            for row in self.db.execute(
+                "SELECT p.thread_id,w.workspace FROM thread_provisions p "
+                "JOIN dynamic_workflows w ON w.id=p.workflow "
+                "WHERE w.state='queued' AND p.state='ready'"
+            )
+            if row["workspace"] in allowed_roots
+        }
 
     def capacity_used(self):
         """Count workflow allocations and reusable reservations against one limit."""
@@ -411,17 +423,30 @@ class ThreadProvisioning:
 async def provision_teams(
     ctx, status, cfg, store, jobs, connections, evidence, provisioning, *, approvals=None
 ):
-    """Prepare threads and supervise allocated jobs using the same connection loop."""
-    tasks = {}
+    """Own one runtime object per thread from creation through supervision."""
+    runtimes = {}
     status.started(None)
 
-    async def create(workspace, selection=None):
-        return await create_workspace_thread(replace(cfg, dynamic_workspace=workspace), selection)
+    async def create(workspace, selection=None, *, native=False):
+        owned = replace(cfg, dynamic_workspace=workspace)
+        connection = RpcConnection(
+            owned, store, jobs, approvals if native else None, evidence, write_enabled=True
+        )
+        thread_id = await create_workspace_thread(
+            owned, selection, native=native, connection=connection
+        )
+        if (
+            thread_id in runtimes
+            or thread_id in provisioning.reserved_threads
+            or provisioning.owns(thread_id)
+        ):
+            await connection.close()
+            raise ValueError("Provisioned thread already has an owner")
+        runtimes[thread_id] = ThreadRuntime(connection)
+        return thread_id
 
     async def create_native(workspace, selection=None):
-        return await create_workspace_thread(
-            replace(cfg, dynamic_workspace=workspace), selection, native=True
-        )
+        return await create(workspace, selection, native=True)
 
     try:
         while not ctx.stopping:
@@ -443,16 +468,23 @@ async def provision_teams(
                     selections[thread] = provisioning.selection_for_thread(thread)
                 except ValueError:
                     active.pop(thread)
-            for thread_id, task in tuple(tasks.items()):
-                if thread_id not in active or task.done():
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
-                    tasks.pop(thread_id)
-            for thread_id in active.keys() - tasks.keys():
+            preparing = provisioning.preparing_threads(allowed)
+            for thread_id, runtime in tuple(runtimes.items()):
+                if thread_id not in active and thread_id not in preparing:
+                    await runtime.close()
+                    runtimes.pop(thread_id)
+                elif runtime.task is not None and runtime.task.done():
+                    # A terminated supervisor never becomes a second dispatch owner.
+                    await runtime.close()
+            for thread_id in active:
+                runtime = runtimes.setdefault(thread_id, ThreadRuntime())
+                if runtime.task is not None:
+                    continue
                 owned = replace(cfg, thread_id=thread_id, dynamic_workspace=active[thread_id])
                 native = provisioning.is_native_thread(thread_id)
-                tasks[thread_id] = asyncio.create_task(
-                    supervise_connection(
+
+                def supervisor(connection, owned=owned, native=native, selection=selections[thread_id]):
+                    return supervise_connection(
                         ctx,
                         owned,
                         store,
@@ -462,11 +494,13 @@ async def provision_teams(
                         evidence,
                         readonly_thread=not native,
                         native_workspace=native,
-                        selection=selections[thread_id],
+                        selection=selection,
+                        initial_connection=connection,
                     )
-                )
+
+                runtime.start(supervisor)
             await ctx.wait_or_stop(0.5)
     finally:
-        for task in tasks.values():
-            task.cancel()
-        await asyncio.gather(*tasks.values(), return_exceptions=True)
+        await asyncio.gather(
+            *(runtime.close() for runtime in runtimes.values()), return_exceptions=True
+        )

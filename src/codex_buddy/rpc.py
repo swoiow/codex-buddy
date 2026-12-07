@@ -225,6 +225,90 @@ async def initialize_connection(rpc):
     await rpc.notify("initialized", {})
 
 
+class RpcConnection:
+    """Own an initialized WebSocket and exactly one response reader."""
+
+    def __init__(
+        self, cfg, store=None, jobs=None, approvals=None, evidence=None, *, write_enabled=None
+    ):
+        self.cfg = cfg
+        self.store, self.jobs = store, jobs
+        self.approvals, self.evidence = approvals, evidence
+        self.write_enabled = cfg.enable_write if write_enabled is None else write_enabled
+        self.context = None
+        self.rpc = None
+        self.reader = None
+
+    @property
+    def is_open(self):
+        """A retained transport without a running reader is not usable."""
+        return self.context is not None and self.reader is not None and not self.reader.done()
+
+    async def open(self):
+        """Initialize once, without creating or resuming a thread."""
+        if self.context is not None:
+            raise RuntimeError("RPC connection already owned")
+        context = connect(self.cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024)
+        ws = await context.__aenter__()
+        self.context = context
+        try:
+            self.rpc = Rpc(
+                ws,
+                self.store,
+                self.jobs,
+                self.cfg.capture_text if self.store is not None else False,
+                write_enabled=self.write_enabled,
+                approval_broker=self.approvals,
+                request_timeout=self.cfg.request_timeout,
+                evidence=self.evidence,
+            )
+            self.reader = asyncio.create_task(self.rpc.read())
+            await initialize_connection(self.rpc)
+        except BaseException:
+            await self.close()
+            raise
+
+    async def close(self):
+        """Release resources exactly once, including a cancelled startup."""
+        reader, context = self.reader, self.context
+        self.reader, self.context, self.rpc = None, None, None
+        try:
+            if reader is not None:
+                reader.cancel()
+                await asyncio.gather(reader, return_exceptions=True)
+        finally:
+            if context is not None:
+                await context.__aexit__(None, None, None)
+
+
+class ThreadRuntime:
+    """Own the prepared connection and its eventual supervisor task as one unit."""
+
+    def __init__(self, connection=None):
+        self.connection = connection
+        self.task = None
+
+    def start(self, supervisor):
+        """Start only once; the supervisor borrows the prepared connection."""
+        if self.task is not None:
+            raise RuntimeError("Thread runtime already started")
+        self.task = asyncio.create_task(supervisor(self.connection))
+
+    async def close(self):
+        """Also close a prepared connection if the task never entered its body."""
+        try:
+            if self.task is not None:
+                self.task.cancel()
+                await asyncio.gather(self.task, return_exceptions=True)
+        finally:
+            if self.connection is not None:
+                await self.connection.close()
+
+
+class RecoveryBlocked(RuntimeError):
+    """Native history is unavailable; retrying the same resume cannot prove recovery."""
+
+
 async def discover_models(cfg, provider):
     """Discover without creating or attaching a thread."""
     async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
@@ -238,31 +322,36 @@ async def discover_models(cfg, provider):
             await asyncio.gather(reader, return_exceptions=True)
 
 
-async def create_workspace_thread(cfg, selection=None, *, native=False):
-    """Create one persistent thread, with no implicit turn or permission escalation."""
-    async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
-        rpc = Rpc(ws, None, None, False, write_enabled=True, request_timeout=cfg.request_timeout)
-        reader = asyncio.create_task(rpc.read())
-        try:
-            await initialize_connection(rpc)
-            params = {
-                "cwd": cfg.dynamic_workspace,
-                "ephemeral": False,
-                **runtime_params(selection),
-            }
-            if not native:
-                params.update(sandbox="read-only", approvalPolicy="never")
-            result = await rpc.request("thread/start", params)
-            verify_selection(result, selection)
-            thread = (
-                verify_native_thread(result, cfg.dynamic_workspace)
-                if native
-                else verify_readonly_thread(result)
-            )
-            return thread["id"]
-        finally:
-            reader.cancel()
-            await asyncio.gather(reader, return_exceptions=True)
+async def create_workspace_thread(cfg, selection=None, *, native=False, connection=None):
+    """Create a thread; retain its creator connection when supplied by its owner."""
+    retained = connection is not None
+    connection = connection or RpcConnection(cfg, write_enabled=True)
+    ready = False
+    try:
+        await connection.open()
+        rpc = connection.rpc
+        params = {
+            "cwd": cfg.dynamic_workspace,
+            "ephemeral": False,
+            **runtime_params(selection),
+        }
+        if not native:
+            params.update(sandbox="read-only", approvalPolicy="never")
+        result = await rpc.request("thread/start", params)
+        verify_selection(result, selection)
+        thread = (
+            verify_native_thread(result, cfg.dynamic_workspace)
+            if native
+            else verify_readonly_thread(result)
+        )
+        rpc.thread = thread["id"]
+        status = thread.get("status", {})
+        rpc.busy = not isinstance(status, dict) or status.get("type") != "idle"
+        ready = True
+        return thread["id"]
+    finally:
+        if not retained or not ready:
+            await connection.close()
 
 
 async def run_connection(
@@ -277,28 +366,26 @@ async def run_connection(
     readonly_thread=False,
     native_workspace=False,
     selection=None,
+    initial_connection=None,
 ):
-    """Initialize and operate a dedicated App Server connection."""
-    async with connect(cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024) as ws:
-        rpc = Rpc(
-            ws,
-            store,
-            jobs,
-            cfg.capture_text,
-            write_enabled=cfg.enable_write,
-            approval_broker=approvals,
-            request_timeout=cfg.request_timeout,
-            evidence=evidence,
-        )
+    """Operate an owned thread, reusing the creator connection before the first turn."""
+    connection = initial_connection or RpcConnection(cfg, store, jobs, approvals, evidence)
+    rpc = None
+    projector = None
+    try:
+        if initial_connection is None:
+            await connection.open()
+        if not connection.is_open:
+            raise ConnectionError("Prepared connection is no longer available")
+        rpc, reader = connection.rpc, connection.reader
+        if initial_connection is not None and rpc.thread != cfg.thread_id:
+            raise ValueError("Prepared connection targets another thread")
         rpc.thread = cfg.thread_id
-        reader = asyncio.create_task(rpc.read())
-        projector = None
         if evidence is not None and cfg.capture_text:
             projector = asyncio.create_task(
                 project_completed_turns(rpc, evidence, rpc.evidence_queue)
             )
-        try:
-            await initialize_connection(rpc)
+        if initial_connection is None:
             # Opt-in dedicated thread only; never resume an independently active TUI.
             params = {"threadId": cfg.thread_id}
             if readonly_thread:
@@ -312,7 +399,13 @@ async def run_connection(
                 )
             elif native_workspace:
                 params.update(runtime_params(selection))
-            resumed = await rpc.request("thread/resume", params)
+            try:
+                resumed = await rpc.request("thread/resume", params)
+            except RpcError as exc:
+                message = exc.error.get("message", "") if isinstance(exc.error, dict) else ""
+                if exc.code == -32600 and "no rollout found" in str(message).lower():
+                    raise RecoveryBlocked("Native thread history unavailable") from exc
+                raise
             verify_selection(resumed, selection)
             thread = (
                 verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
@@ -323,68 +416,72 @@ async def run_connection(
                 raise RuntimeError("unexpected thread")
             status = thread.get("status", {})
             rpc.busy = not isinstance(status, dict) or status.get("type") != "idle"
-            if connections is not None:
-                connections.attach(cfg.thread_id, rpc)
-            while not ctx.stopping:
-                if reader.done():
-                    await reader
-                    return
-                if cfg.enable_write and not rpc.busy:
-                    job = jobs.claim(
-                        cfg.thread_id,
-                        "app-server",
-                        evidence=evidence if cfg.capture_text else None,
-                    )
-                    if job:
-                        rpc.busy = True
-                        try:
-                            params = {
-                                "threadId": cfg.thread_id,
-                                "input": [
-                                    {
-                                        "type": "text",
-                                        "text": render_prompt(
-                                            job,
-                                            jobs.handoff(
-                                                job, evidence, capture_text=cfg.capture_text
-                                            ),
+        if connections is not None:
+            connections.attach(cfg.thread_id, rpc)
+        while not ctx.stopping:
+            if reader.done():
+                await reader
+                return
+            if cfg.enable_write and not rpc.busy:
+                job = jobs.claim(
+                    cfg.thread_id,
+                    "app-server",
+                    evidence=evidence if cfg.capture_text else None,
+                )
+                if job:
+                    rpc.busy = True
+                    try:
+                        params = {
+                            "threadId": cfg.thread_id,
+                            "input": [
+                                {
+                                    "type": "text",
+                                    "text": render_prompt(
+                                        job,
+                                        jobs.handoff(
+                                            job, evidence, capture_text=cfg.capture_text
                                         ),
-                                    }
-                                ],
-                            }
-                            if readonly_thread:
-                                params.update(
-                                    {
-                                        "cwd": cfg.dynamic_workspace,
-                                        "approvalPolicy": "never",
-                                        "sandboxPolicy": {
-                                            "type": "readOnly",
-                                            "networkAccess": False,
-                                        },
-                                    }
-                                )
-                            if selection:
-                                params["model"] = selection["model"]
-                            result = await rpc.request("turn/start", params)
-                            turn_id = result["turn"]["id"]
-                            jobs.bind(job["id"], turn_id)
-                            if jobs.get(job["id"])["state"] == "running" and rpc.busy:
-                                rpc.active_turn = turn_id
-                        except Exception:
-                            jobs.uncertain(job["id"])
-                            raise
-                await ctx.wait_or_stop(0.5)
-        finally:
-            if connections is not None:
-                connections.detach(cfg.thread_id, rpc)
-            reader.cancel()
+                                    ),
+                                }
+                            ],
+                        }
+                        if readonly_thread:
+                            params.update(
+                                {
+                                    "cwd": cfg.dynamic_workspace,
+                                    "approvalPolicy": "never",
+                                    "sandboxPolicy": {
+                                        "type": "readOnly",
+                                        "networkAccess": False,
+                                    },
+                                }
+                            )
+                        if selection:
+                            params["model"] = selection["model"]
+                        result = await rpc.request("turn/start", params)
+                        turn_id = result["turn"]["id"]
+                        jobs.bind(job["id"], turn_id)
+                        if jobs.get(job["id"])["state"] == "running" and rpc.busy:
+                            rpc.active_turn = turn_id
+                    except Exception:
+                        jobs.uncertain(job["id"])
+                        raise
+            await ctx.wait_or_stop(0.5)
+    finally:
+        if rpc is not None and connections is not None:
+            connections.detach(cfg.thread_id, rpc)
+        try:
             if projector is not None:
                 projector.cancel()
                 await asyncio.gather(projector, return_exceptions=True)
-            await asyncio.gather(reader, return_exceptions=True)
-            if evidence is not None:
-                evidence.disconnect(cfg.thread_id)
-            jobs.recover("app-server", cfg.thread_id)
+        finally:
+            try:
+                await connection.close()
+            finally:
+                if rpc is not None:
+                    if evidence is not None:
+                        evidence.disconnect(cfg.thread_id)
+                    jobs.recover("app-server", cfg.thread_id)
 
 
 async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None):
@@ -405,9 +502,12 @@ async def supervise_connection(
     readonly_thread=False,
     native_workspace=False,
     selection=None,
+    initial_connection=None,
+    on_blocked=None,
 ):
     """Reconnect an owned thread; provisioning and static teams use the same loop."""
     while not ctx.stopping:
+        connection, initial_connection = initial_connection, None
         try:
             await run_connection(
                 ctx,
@@ -420,7 +520,21 @@ async def supervise_connection(
                 readonly_thread=readonly_thread,
                 native_workspace=native_workspace,
                 selection=selection,
+                initial_connection=connection,
             )
+        except RecoveryBlocked:
+            if on_blocked is not None:
+                on_blocked(cfg.thread_id, "history_unavailable")
+            store.append(
+                {
+                    "id": str(uuid7()),
+                    "source": "app-server",
+                    "kind": "connection/recovery-blocked",
+                    "session_id": cfg.thread_id,
+                    "at": utcnow(),
+                }
+            )
+            return
         except (
             WebSocketException,
             OSError,
