@@ -1,14 +1,18 @@
 """Workflow reports and one explicitly authorized, acceptance-gated summary job."""
 
+from dataclasses import dataclass
 from uuid import UUID, uuid5
 
-from cells import json
-
-from .jobs import JobKind, JobRequest
+from .composition import CompletionPolicy, FailurePolicy
+from .config import Config
+from .evidence import TurnEvidence
+from .jobs import JobKind, JobRecord, JobRequest, Jobs, JobState
+from .provisioning import ThreadProvisioning
 from .store import encode
+from .wire import project
 
 
-TERMINAL_FAILURE = {"failed", "cancelled"}
+TERMINAL_FAILURE = frozenset({JobState.FAILED, JobState.CANCELLED})
 SUMMARY_PROMPT = (
     "Synthesize predecessor results and accepted review evidence into an executive report. "
     "Distinguish runtime-only results from independently reviewed evidence. "
@@ -20,42 +24,81 @@ SUMMARY_PROMPT = (
 )
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ReportEntry:
+    """Job and independently observed dependency and runtime evidence."""
+
+    job: JobRecord
+    dependencies: tuple[UUID, ...]
+    unaccepted_dependencies: tuple[UUID, ...]
+    runtime: dict[str, object] | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SummaryTarget:
+    """An explicitly owned available thread for report synthesis."""
+
+    session: str
+    label: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WorkflowReport:
+    """Authoritative read model, separate from the browser JSON projection."""
+
+    workflow_id: UUID
+    source_state: str
+    source_counts: dict[JobState, int]
+    source_total: int
+    failure_policy: FailurePolicy | None
+    preparation: dict[str, object] | None
+    sources: tuple[ReportEntry, ...]
+    summary: ReportEntry | None
+    summary_targets: tuple[SummaryTarget, ...]
+    can_summarize: bool
+
+
 class WorkflowReports:
     """Project authoritative source states and queue a summary in the same ledger."""
 
-    def __init__(self, jobs, evidence, provisioning, cfg):
+    def __init__(
+        self, jobs: Jobs, evidence: TurnEvidence, provisioning: ThreadProvisioning, cfg: Config
+    ) -> None:
         """Bind the existing ledger, evidence projection and execution authority."""
         self.jobs = jobs
         self.evidence = evidence
         self.provisioning = provisioning
         self.cfg = cfg
 
-    def _entry(self, job, by_id):
+    def _entry(self, job: JobRecord, by_id: dict[UUID, JobRecord]) -> ReportEntry:
         runtime = (
-            self.evidence.get(job["session"], job["turn"], capture_text=self.cfg.capture_text)
-            if job["turn"]
+            self.evidence.get(job.session, job.turn, capture_text=self.cfg.capture_text)
+            if job.turn
             else None
         )
-        dependencies = json.loads(job["dependencies"])
-        return {
-            "job": job,
-            "dependencies": dependencies,
-            "unaccepted_dependencies": [
-                key for key in dependencies if by_id.get(key, {}).get("state") != "accepted"
-            ],
-            "runtime": runtime,
-        }
+        return ReportEntry(
+            job=job,
+            dependencies=job.dependencies,
+            unaccepted_dependencies=tuple(
+                key
+                for key in job.dependencies
+                if key not in by_id or by_id[key].state is not JobState.ACCEPTED
+            ),
+            runtime=runtime,
+        )
 
-    def _targets(self, sources, preparation):
+    def _targets(
+        self, sources: tuple[JobRecord, ...], preparation: dict[str, object] | None
+    ) -> tuple[SummaryTarget, ...]:
         if not (self.cfg.enable_write and self.cfg.app_server_url):
-            return []
-        excluded = {item["session"] for item in sources}
-        result = []
+            return ()
+        excluded = {item.session for item in sources}
+        result: list[SummaryTarget] = []
         if preparation is None:
             bound = dict(self.cfg.role_threads).get("operator")
             for thread in self.cfg.managed_threads:
                 if thread not in excluded and (not bound or thread == bound):
-                    result.append({"session": thread, "label": "Configured thread " + thread[:12]})
+                    result.append(SummaryTarget(session=thread, label="Configured thread " + thread[:12]))
         for session in self.provisioning.sessions.list():
             thread = session["thread_id"]
             if not session["available"] or thread in excluded:
@@ -65,34 +108,37 @@ class WorkflowReports:
                 or session["workspace_id"] != preparation["workspace_id"]
             ):
                 continue
-            result.append({"session": thread, "label": session["name"]})
-        return result
+            result.append(SummaryTarget(session=thread, label=session["name"]))
+        return tuple(result)
 
-    def read(self, workflow_id: UUID):
-        """Read an exact workflow, including preparation and separate synthesis state."""
+    def read(self, workflow_id: UUID) -> dict[str, object] | None:
+        """Project the exact workflow report to its current browser contract."""
+        report = self._report(workflow_id)
+        return project(report) if report is not None else None
+
+    def _report(self, workflow_id: UUID) -> WorkflowReport | None:
         workflow = str(workflow_id)
-        rows = self.jobs.workflow_jobs(workflow)
+        rows = self.jobs.workflow_records(workflow_id)
         preparation = self.provisioning.get(workflow)
         if not rows and preparation is None:
             return None
-        sources = [row for row in rows if row["kind"] == "task"]
-        summaries = [row for row in rows if row["kind"] == "summary"]
+        sources = tuple(row for row in rows if row.kind is JobKind.TASK)
+        summaries = tuple(row for row in rows if row.kind is JobKind.SUMMARY)
         if len(sources) > 32 or len(summaries) > 1 or len(rows) > 33:
             raise ValueError("Workflow exceeds report bounds")
-        by_id = {row["id"]: row for row in rows}
-        counts = {}
+        by_id = {row.id: row for row in rows}
+        counts: dict[JobState, int] = {}
         for row in sources:
-            state = row["state"]
-            counts[state] = counts.get(state, 0) + 1
+            counts[row.state] = counts.get(row.state, 0) + 1
         accepted = bool(sources) and all(
-            row["state"] == "accepted" and row["evidence"] for row in sources
+            row.state is JobState.ACCEPTED and row.evidence for row in sources
         )
         policy = self.jobs.failure_policy(workflow)
         partial = (
             policy is not None
-            and bool(counts.get("accepted"))
+            and bool(counts.get(JobState.ACCEPTED))
             and bool(TERMINAL_FAILURE & counts.keys())
-            and all(row["state"] in TERMINAL_FAILURE | {"accepted"} for row in sources)
+            and all(row.state in TERMINAL_FAILURE | {JobState.ACCEPTED} for row in sources)
         )
         if preparation is not None and preparation["state"] != "submitted":
             state = preparation["state"]
@@ -100,18 +146,18 @@ class WorkflowReports:
         elif accepted:
             state = (
                 "accepted"
-                if all(row["completion_policy"] == "manual" for row in sources)
+                if all(row.completion_policy is CompletionPolicy.MANUAL for row in sources)
                 else "completed"
             )
         elif partial:
             state = "partial"
         elif TERMINAL_FAILURE & counts.keys():
             state = "blocked"
-        elif counts.get("uncertain"):
+        elif counts.get(JobState.UNCERTAIN):
             state = "uncertain"
-        elif counts.get("verifying"):
+        elif counts.get(JobState.VERIFYING):
             state = "verifying"
-        elif counts.get("running") or counts.get("dispatching"):
+        elif counts.get(JobState.RUNNING) or counts.get(JobState.DISPATCHING):
             state = "running"
         else:
             state = "queued"
@@ -119,40 +165,40 @@ class WorkflowReports:
         targets = (
             self._targets(sources, preparation)
             if (accepted or partial) and not summaries and not held
-            else []
+            else ()
         )
-        return {
-            "workflow_id": workflow,
-            "source_state": state,
-            "source_counts": counts,
-            "source_total": len(sources),
-            "failure_policy": policy.value if policy is not None else None,
-            "preparation": preparation,
-            "sources": [self._entry(row, by_id) for row in sources],
-            "summary": self._entry(summaries[0], by_id) if summaries else None,
-            "summary_targets": targets,
-            "can_summarize": bool(targets),
-        }
+        return WorkflowReport(
+            workflow_id=workflow_id,
+            source_state=state,
+            source_counts=counts,
+            source_total=len(sources),
+            failure_policy=policy,
+            preparation=preparation,
+            sources=tuple(self._entry(row, by_id) for row in sources),
+            summary=self._entry(summaries[0], by_id) if summaries else None,
+            summary_targets=targets,
+            can_summarize=bool(targets),
+        )
 
-    def enqueue(self, workflow_id: UUID, session: str):
+    def enqueue(self, workflow_id: UUID, session: str) -> dict[str, object]:
         """Append one manual-review synthesis of successful settled sources."""
         if not isinstance(session, str):
             raise ValueError("Invalid summary target")
-        report = self.read(workflow_id)
+        report = self._report(workflow_id)
         if report is None:
             raise ValueError("Unknown workflow")
-        if report["summary"]:
-            old = report["summary"]["job"]
-            if old["session"] != session:
+        if report.summary is not None:
+            old = report.summary.job
+            if old.session != session:
                 raise ValueError("Summary identity conflict")
-            return old
-        if session not in {target["session"] for target in report["summary_targets"]}:
+            return project(old)
+        if session not in {target.session for target in report.summary_targets}:
             raise ValueError("Summary not authorized")
-        sources = [item["job"] for item in report["sources"]]
+        sources = tuple(item.job for item in report.sources)
         missing = [
-            {"job_id": item["id"], "state": item["state"]}
+            {"job_id": item.id, "state": item.state}
             for item in sources
-            if item["state"] != "accepted"
+            if item.state is not JobState.ACCEPTED
         ]
         prompt = SUMMARY_PROMPT
         if missing:
@@ -167,7 +213,7 @@ class WorkflowReports:
                 session=session,
                 prompt=prompt,
                 depends_on=tuple(
-                    UUID(item["id"]) for item in sources if item["state"] == "accepted"
+                    item.id for item in sources if item.state is JobState.ACCEPTED
                 ),
                 kind=JobKind.SUMMARY,
             ),

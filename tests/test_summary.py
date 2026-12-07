@@ -7,7 +7,7 @@ import pytest
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs
+from codex_buddy.jobs import JobRequest, Jobs, JobState
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store
@@ -96,6 +96,11 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
         assert reports.enqueue(UUID(key), cfg.thread_id)["id"] == summary["id"]
         assert len(submit_team(jobs, cfg.role_threads, WorkflowManifest.from_payload(data))) == 2
         assert len(jobs.workflow_jobs(key)) == 3
+        records = jobs.workflow_records(UUID(key))
+        by_id = {record.id: record for record in records}
+        assert by_id[UUID(a["id"])].state is JobState.ACCEPTED
+        assert by_id[UUID(b["id"])].dependencies == (UUID(a["id"]),)
+        assert set(by_id[UUID(summary["id"])].dependencies) == {UUID(a["id"]), UUID(b["id"])}
         assert {item["job_id"] for item in jobs.handoff(summary)} == {a["id"], b["id"]}
         assert {item["evidence"] for item in jobs.handoff(summary)} == {
             jobs.get(a["id"])["evidence"],

@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from sqlite3 import Connection, Row
 from typing import Self
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from cells import json
 from .composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy, FailurePolicy
 from .roles import DEFAULT_ROLE_PROMPTS
 from .store import encode
+from .wire import project
 
 
 def utcnow():
@@ -33,6 +35,108 @@ class JobKind(StrEnum):
     TASK = "task"
     SUMMARY = "summary"
     PLANNER = "planner"
+
+
+class JobState(StrEnum):
+    """Durable states of a ledger job."""
+
+    QUEUED = "queued"
+    DISPATCHING = "dispatching"
+    RUNNING = "running"
+    VERIFYING = "verifying"
+    UNCERTAIN = "uncertain"
+    ACCEPTED = "accepted"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class JobRecord:
+    """Restored job identity, dependencies and execution state."""
+
+    id: UUID
+    session: str
+    transport: JobTransport
+    role: str
+    prompt: str
+    due: str
+    dependencies: tuple[UUID, ...]
+    after_turn: str | None
+    state: JobState
+    turn: str | None
+    evidence: str | None
+    created: str
+    workflow: UUID | None
+    completion_policy: CompletionPolicy
+    kind: JobKind
+    assignment: AssignmentMetadata | None
+
+    def to_dict(self) -> dict[str, object]:
+        """Preserve the existing job wire contract with JSON-encoded column fields."""
+        return {
+            "id": self.id,
+            "session": self.session,
+            "transport": self.transport,
+            "role": self.role,
+            "prompt": self.prompt,
+            "due": self.due,
+            "dependencies": encode(self.dependencies),
+            "after_turn": self.after_turn,
+            "state": self.state,
+            "turn": self.turn,
+            "evidence": self.evidence,
+            "created": self.created,
+            "workflow": self.workflow,
+            "completion_policy": self.completion_policy,
+            "kind": self.kind,
+            "assignment": encode(self.assignment) if self.assignment is not None else None,
+        }
+
+
+class WorkflowJobRepository:
+    """Own the bounded workflow read query and restore the canonical ledger identities."""
+
+    def __init__(self, db: Connection) -> None:
+        """Bind the existing ledger connection without a second transaction owner."""
+        self.db = db
+
+    @staticmethod
+    def _restore(row: Row) -> JobRecord:
+        assignment = None
+        if row["assignment"] is not None:
+            metadata = json.loads(row["assignment"])
+            assignment = AssignmentMetadata(
+                **(metadata | {"completion_policy": CompletionPolicy(metadata["completion_policy"])})
+            )
+        return JobRecord(
+            id=UUID(row["id"]),
+            session=row["session"],
+            transport=JobTransport(row["transport"]),
+            role=row["role"],
+            prompt=row["prompt"],
+            due=row["due"],
+            dependencies=tuple(UUID(key) for key in json.loads(row["dependencies"])),
+            after_turn=row["after_turn"],
+            state=JobState(row["state"]),
+            turn=row["turn"],
+            evidence=row["evidence"],
+            created=row["created"],
+            workflow=UUID(row["workflow"]) if row["workflow"] is not None else None,
+            completion_policy=CompletionPolicy(row["completion_policy"]),
+            kind=JobKind(row["kind"]),
+            assignment=assignment,
+        )
+
+    def read(self, key: str) -> tuple[JobRecord, ...]:
+        """Read one complete bounded workflow, independently of the recent queue."""
+        return tuple(
+            self._restore(row)
+            for row in self.db.execute(
+                "SELECT * FROM jobs WHERE workflow=? AND kind!='superseded' "
+                "ORDER BY created,id LIMIT 34",
+                (key,),
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -169,6 +273,7 @@ class Jobs:
     def __init__(self, store):
         """Initialize and migrate the job ledger, then recover uncertain work."""
         self.db = store.db
+        self.workflow_repository = WorkflowJobRepository(self.db)
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs(
           id TEXT PRIMARY KEY, session TEXT NOT NULL, transport TEXT NOT NULL,
@@ -324,16 +429,13 @@ class Jobs:
                 raise ValueError("Invalid workflow job set")
             return [self.enqueue(item, commit=False) for item in entries]
 
-    def workflow_jobs(self, workflow):
-        """Read one complete bounded workflow, independently of the recent queue."""
-        return [
-            dict(row)
-            for row in self.db.execute(
-                "SELECT * FROM jobs WHERE workflow=? AND kind!='superseded' "
-                "ORDER BY created,id LIMIT 34",
-                (workflow,),
-            )
-        ]
+    def workflow_records(self, workflow: UUID) -> tuple[JobRecord, ...]:
+        """Return domain job records with restored UUIDs and state."""
+        return self.workflow_repository.read(str(workflow))
+
+    def workflow_jobs(self, workflow: str) -> list[dict[str, object]]:
+        """Project the same records for existing wire-shaped ledger consumers."""
+        return project(self.workflow_repository.read(workflow))
 
     def failure_policy(self, workflow: str) -> FailurePolicy | None:
         """Read the authorized policy; legacy workflows have no automatic failure handling."""
