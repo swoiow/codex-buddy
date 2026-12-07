@@ -227,9 +227,9 @@ class BuddyController:
         try:
             data = await request.json()
             command = TurnCommand.from_payload(data)
-            if self.provisioning.sessions.owns(command.thread_id) and not self.provisioning.sessions.eligible(
+            if self.provisioning.sessions.owns(
                 command.thread_id
-            ):
+            ) and not self.provisioning.sessions.eligible(command.thread_id):
                 raise InputError("Session is not available")
             await control_turn(self.connections, command)
         except DomainError:

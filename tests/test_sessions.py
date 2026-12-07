@@ -8,8 +8,8 @@ from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
 from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store
-from codex_buddy.turns import LiveThread
 from codex_buddy.team import WorkflowManifest
+from codex_buddy.turns import LiveThread
 from codex_buddy.workspaces import WorkspaceSpec
 
 
@@ -74,7 +74,9 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                 jobs.review(job["id"], "accepted", "verified")
             with pytest.raises(ValueError):
                 provision.sessions.transition(
-                    UUID(data["id"]), SessionAction.PAUSE, LiveThread(thread_id="owned-thread", busy=True, active_turn="external")
+                    UUID(data["id"]),
+                    SessionAction.PAUSE,
+                    LiveThread(thread_id="owned-thread", busy=True, active_turn="external"),
                 )
             assert (
                 provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)["state"]

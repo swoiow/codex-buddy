@@ -25,8 +25,13 @@ from .jobs import JobState, JobTransport, render_prompt, utcnow
 from .model_catalog import ModelEntry, read_models
 from .models import ModelSelection, runtime_params, verify_selection
 from .protocol import (
-    RpcResponse, RpcServerRequest, ThreadSnapshot, decode_envelope,
-    require_request, verify_native_thread, verify_readonly_thread,
+    RpcResponse,
+    RpcServerRequest,
+    ThreadSnapshot,
+    decode_envelope,
+    require_request,
+    verify_native_thread,
+    verify_readonly_thread,
 )
 from .wire import encode, project
 
@@ -336,7 +341,9 @@ class ThreadRuntime:
         self.connection = connection
         self.task: asyncio.Task[None] | None = None
 
-    def start(self, supervisor: Callable[[RpcConnection | None], Coroutine[Any, Any, None]]) -> None:
+    def start(
+        self, supervisor: Callable[[RpcConnection | None], Coroutine[Any, Any, None]]
+    ) -> None:
         """Start only once; the supervisor borrows the prepared connection."""
         if self.task is not None:
             raise RuntimeError("Thread runtime already started")
@@ -585,16 +592,22 @@ async def supervise_connection(
                 on_blocked(cfg.thread_id, "history_unavailable")
             store.append(
                 Event(
-                    id=uuid7(), source=EventSource.APP_SERVER,
-                    kind="connection/recovery-blocked", session_id=cfg.thread_id, at=utcnow(),
+                    id=uuid7(),
+                    source=EventSource.APP_SERVER,
+                    kind="connection/recovery-blocked",
+                    session_id=cfg.thread_id,
+                    at=utcnow(),
                 )
             )
             return
         except RuntimeTransportError:
             store.append(
                 Event(
-                    id=uuid7(), source=EventSource.APP_SERVER,
-                    kind="connection/retry", session_id=cfg.thread_id, at=utcnow(),
+                    id=uuid7(),
+                    source=EventSource.APP_SERVER,
+                    kind="connection/retry",
+                    session_id=cfg.thread_id,
+                    at=utcnow(),
                 )
             )
         # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.

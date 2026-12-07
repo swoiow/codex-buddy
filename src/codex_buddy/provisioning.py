@@ -9,8 +9,10 @@ from uuid import UUID
 
 from cells import json
 
+from .approval import ApprovalBroker
 from .binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from .composition import SuperTeam
+from .config import Config
 from .errors import (
     ProvisioningConflict,
     RuntimeProtocolError,
@@ -18,8 +20,6 @@ from .errors import (
     RuntimeTransportError,
     SessionConflict,
 )
-from .approval import ApprovalBroker
-from .config import Config
 from .evidence import TurnEvidence
 from .jobs import Jobs, utcnow
 from .models import ModelSelection
@@ -630,8 +630,13 @@ class RuntimeOwners:
     """Own prepared native connections until their supervisor assumes the runtime."""
 
     def __init__(
-        self, cfg: Config, store: Store, jobs: Jobs, evidence: TurnEvidence,
-        provisioning: ThreadProvisioning, approvals: ApprovalBroker | None,
+        self,
+        cfg: Config,
+        store: Store,
+        jobs: Jobs,
+        evidence: TurnEvidence,
+        provisioning: ThreadProvisioning,
+        approvals: ApprovalBroker | None,
     ) -> None:
         """Retain the exact resource authorities used for native allocation."""
         self.cfg, self.store, self.jobs = cfg, store, jobs
@@ -639,14 +644,20 @@ class RuntimeOwners:
         self.runtimes: dict[str, ThreadRuntime] = {}
 
     async def create(
-        self, workspace: str, selection: ModelSelection | None = None, *,
+        self,
+        workspace: str,
+        selection: ModelSelection | None = None,
+        *,
         mode: ExecutionMode = ExecutionMode.READ_ONLY,
     ) -> str:
         """Allocate and retain the creator connection; never replace a current owner."""
         owned = replace(self.cfg, execution_root=workspace)
         connection = RpcConnection(
-            owned, self.store, self.jobs,
-            self.approvals if mode is ExecutionMode.NATIVE else None, self.evidence,
+            owned,
+            self.store,
+            self.jobs,
+            self.approvals if mode is ExecutionMode.NATIVE else None,
+            self.evidence,
             write_enabled=True,
         )
         thread_id = await create_workspace_thread(
@@ -664,22 +675,44 @@ class RuntimeOwners:
 
 
 async def supervise_bound_thread(
-    connection: RpcConnection | None, *, ctx, cfg: Config, store: Store, jobs: Jobs,
-    connections: ThreadConnections, evidence: TurnEvidence, binding: RuntimeBinding,
-    provisioning: ThreadProvisioning, approvals: ApprovalBroker | None,
+    connection: RpcConnection | None,
+    *,
+    ctx,
+    cfg: Config,
+    store: Store,
+    jobs: Jobs,
+    connections: ThreadConnections,
+    evidence: TurnEvidence,
+    binding: RuntimeBinding,
+    provisioning: ThreadProvisioning,
+    approvals: ApprovalBroker | None,
 ) -> None:
     """Supervise one explicitly bound runtime using its original creator connection."""
     await supervise_connection(
-        ctx, cfg, store, jobs, connections,
-        approvals if binding.execution_mode is ExecutionMode.NATIVE else None, evidence,
-        mode=binding.execution_mode, selection=binding.selection,
-        initial_connection=connection, on_blocked=provisioning.mark_recovery_blocked,
+        ctx,
+        cfg,
+        store,
+        jobs,
+        connections,
+        approvals if binding.execution_mode is ExecutionMode.NATIVE else None,
+        evidence,
+        mode=binding.execution_mode,
+        selection=binding.selection,
+        initial_connection=connection,
+        on_blocked=provisioning.mark_recovery_blocked,
     )
 
 
 async def provision_teams(
-    ctx, status, cfg: Config, store: Store, jobs: Jobs, connections: ThreadConnections,
-    evidence: TurnEvidence, provisioning: ThreadProvisioning, *,
+    ctx,
+    status,
+    cfg: Config,
+    store: Store,
+    jobs: Jobs,
+    connections: ThreadConnections,
+    evidence: TurnEvidence,
+    provisioning: ThreadProvisioning,
+    *,
     approvals: ApprovalBroker | None = None,
 ) -> None:
     """Own one runtime object per thread from creation through supervision."""
@@ -697,7 +730,9 @@ async def provision_teams(
                 except ValueError:
                     continue
             await provisioning.advance(
-                allowed, owners.create, create_native=partial(owners.create, mode=ExecutionMode.NATIVE)
+                allowed,
+                owners.create,
+                create_native=partial(owners.create, mode=ExecutionMode.NATIVE),
             )
             active = {
                 thread: root for root in allowed for thread in provisioning.active_threads(root)
@@ -726,11 +761,20 @@ async def provision_teams(
                     cfg, thread_id=binding.thread_id, execution_root=binding.workspace_root
                 )
 
-                runtime.start(partial(
-                    supervise_bound_thread, ctx=ctx, cfg=owned, store=store, jobs=jobs,
-                    connections=connections, evidence=evidence, binding=binding,
-                    provisioning=provisioning, approvals=approvals,
-                ))
+                runtime.start(
+                    partial(
+                        supervise_bound_thread,
+                        ctx=ctx,
+                        cfg=owned,
+                        store=store,
+                        jobs=jobs,
+                        connections=connections,
+                        evidence=evidence,
+                        binding=binding,
+                        provisioning=provisioning,
+                        approvals=approvals,
+                    )
+                )
             await ctx.wait_or_stop(0.5)
     finally:
         await asyncio.gather(

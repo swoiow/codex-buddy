@@ -61,15 +61,18 @@ class Event:
         if type(self.id) is not UUID or not isinstance(self.source, EventSource):
             raise ValueError("Invalid event identity")
         if (
-            not isinstance(self.kind, str) or not self.kind
-            or not isinstance(self.session_id, str) or not self.session_id
+            not isinstance(self.kind, str)
+            or not self.kind
+            or not isinstance(self.session_id, str)
+            or not self.session_id
         ):
             raise ValueError("Invalid event kind or session")
 
     def to_dict(self) -> dict[str, object]:
         """Preserve the existing sparse flat envelope."""
         return {
-            field.name: value for field in fields(self)
+            field.name: value
+            for field in fields(self)
             if (value := getattr(self, field.name)) is not None
         }
 
@@ -81,9 +84,7 @@ class Event:
         return cls(**(data | {"id": UUID(data["id"]), "source": EventSource(data["source"])}))
 
 
-def project_hook(
-    raw: object, capture_text: bool = False, event_id: UUID | None = None
-) -> Event:
+def project_hook(raw: object, capture_text: bool = False, event_id: UUID | None = None) -> Event:
     """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")

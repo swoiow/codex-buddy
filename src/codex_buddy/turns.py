@@ -24,8 +24,10 @@ class TurnCommand:
 
     def __post_init__(self) -> None:
         if (
-            not isinstance(self.thread_id, str) or not isinstance(self.turn_id, str)
-            or not self.thread_id or not self.turn_id
+            not isinstance(self.thread_id, str)
+            or not isinstance(self.turn_id, str)
+            or not self.thread_id
+            or not self.turn_id
         ):
             raise TurnConflict("Thread and turn identifiers required")
         if not isinstance(self.action, TurnAction):

@@ -128,7 +128,9 @@ def decode_envelope(data: object) -> RpcEnvelope | None:
                 raise RuntimeProtocolError("Invalid native request method")
             return RpcServerRequest(id=key, method=method, params=data.get("params"))
         return RpcResponse(
-            id=key, result=data.get("result", {}), error=data.get("error"),
+            id=key,
+            result=data.get("result", {}),
+            error=data.get("error"),
             rejected="error" in data,
         )
     method = data.get("method")

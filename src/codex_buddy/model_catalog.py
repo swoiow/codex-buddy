@@ -79,8 +79,12 @@ class ModelCatalog:
     """Provider-scoped cache; discovery is not an inference entitlement check."""
 
     def __init__(
-        self, providers: Collection[str], discover: DiscoverModels, *,
-        ttl: float = 120, clock: Callable[[], float] = monotonic,
+        self,
+        providers: Collection[str],
+        discover: DiscoverModels,
+        *,
+        ttl: float = 120,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         """Bind the deployment allowlist, discovery transport and cache clock."""
         self.providers = tuple(providers)

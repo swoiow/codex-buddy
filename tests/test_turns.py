@@ -19,16 +19,29 @@ def test_control_requires_current_turn():
         rpc = Connection()
         registry.attach("thread", rpc)
         with pytest.raises(ValueError):
-            await control_turn(registry, TurnCommand(thread_id="thread", turn_id="stale", action=TurnAction.INTERRUPT))
+            await control_turn(
+                registry,
+                TurnCommand(thread_id="thread", turn_id="stale", action=TurnAction.INTERRUPT),
+            )
         assert not rpc.calls
-        await control_turn(registry, TurnCommand(thread_id="thread", turn_id="turn", action=TurnAction.STEER, text="continue"))
-        await control_turn(registry, TurnCommand(thread_id="thread", turn_id="turn", action=TurnAction.INTERRUPT))
+        await control_turn(
+            registry,
+            TurnCommand(
+                thread_id="thread", turn_id="turn", action=TurnAction.STEER, text="continue"
+            ),
+        )
+        await control_turn(
+            registry, TurnCommand(thread_id="thread", turn_id="turn", action=TurnAction.INTERRUPT)
+        )
         assert rpc.calls[0][1]["expectedTurnId"] == "turn"
         assert rpc.calls[1][1] == {"threadId": "thread", "turnId": "turn"}
         assert len(rpc.calls) == 2
         registry.detach("thread", rpc)
         with pytest.raises(ValueError):
-            await control_turn(registry, TurnCommand(thread_id="thread", turn_id="turn", action=TurnAction.INTERRUPT))
+            await control_turn(
+                registry,
+                TurnCommand(thread_id="thread", turn_id="turn", action=TurnAction.INTERRUPT),
+            )
         assert len(rpc.calls) == 2
 
     asyncio.run(scenario())

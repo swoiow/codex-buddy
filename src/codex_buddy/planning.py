@@ -19,8 +19,8 @@ from .evidence import TurnEvidence
 from .jobs import JobKind, JobRequest, Jobs, utcnow
 from .profiles import ProfileReference, Profiles
 from .sessions import ManagedSessions
-from .turns import LiveThread
 from .store import Store, encode, project
+from .turns import LiveThread
 
 
 INSTRUCTIONS = (

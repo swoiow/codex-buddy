@@ -3,11 +3,10 @@
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from cells import json
-
-from dataclasses import dataclass
 
 from .events import Event
 from .wire import encode
@@ -74,8 +73,7 @@ class Store:
             (after, min(max(limit, 1), 500)),
         )
         return tuple(
-            StoredEvent(seq=r["seq"], event=Event.from_record(json.loads(r["body"])))
-            for r in rows
+            StoredEvent(seq=r["seq"], event=Event.from_record(json.loads(r["body"]))) for r in rows
         )
 
     def read(self, after: int = 0, limit: int = 200) -> list[dict[str, object]]:

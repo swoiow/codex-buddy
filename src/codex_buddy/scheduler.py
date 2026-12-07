@@ -64,14 +64,21 @@ def prepare(cfg: Config) -> tuple[Schedule, ...]:
             ) from exc
         role = raw.get("role", "operator")
         if (
-            not isinstance(role, str) or role not in cfg.role_prompts
+            not isinstance(role, str)
+            or role not in cfg.role_prompts
             or not 0 < len(prompt.strip()) <= 16000
         ):
             raise ValueError("Invalid schedule prompt or role")
-        result.append(Schedule(
-            id=key, cron=cron, zone=zone, role=role, prompt=prompt,
-            session=roles.get(role, cfg.thread_id),
-        ))
+        result.append(
+            Schedule(
+                id=key,
+                cron=cron,
+                zone=zone,
+                role=role,
+                prompt=prompt,
+                session=roles.get(role, cfg.thread_id),
+            )
+        )
     return tuple(result)
 
 
