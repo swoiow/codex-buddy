@@ -147,6 +147,7 @@ class Agent:
     @classmethod
     def from_payload(cls, data: object, *, allow_selection: bool = True) -> Self:
         """Parse an agent; reusable assets cannot bind execution settings."""
+
         def decode(*, id: str, role_id: str, selection: object = ModelChoice.INHERIT) -> Self:
             if selection is ModelChoice.INHERIT:
                 return cls(id=id, role_id=role_id)
@@ -212,15 +213,26 @@ class Assignment:
         missing = object()
 
         def decode(
-            *, id: str, agent_id: str, stage: str, task: str,
-            acceptance: object, depends_on: object, completion_policy: object = missing,
+            *,
+            id: str,
+            agent_id: str,
+            stage: str,
+            task: str,
+            acceptance: object,
+            depends_on: object,
+            completion_policy: object = missing,
         ) -> Self:
             if not isinstance(acceptance, list) or not isinstance(depends_on, list):
                 raise ValueError("Invalid assignment collections")
             policy = None if completion_policy is missing else CompletionPolicy(completion_policy)
             return cls(
-                id=id, agent_id=agent_id, stage=stage, task=task,
-                acceptance=tuple(acceptance), depends_on=tuple(depends_on), completion_policy=policy,
+                id=id,
+                agent_id=agent_id,
+                stage=stage,
+                task=task,
+                acceptance=tuple(acceptance),
+                depends_on=tuple(depends_on),
+                completion_policy=policy,
             )
 
         return construct_record(decode, data)
@@ -322,25 +334,36 @@ class TeamComposition:
         allow_selection: bool = True,
     ) -> Self:
         """Parse reusable structure with optional tighter planning budgets."""
+
         def decode(*, roles: object, agents: object, assignments: object) -> Self:
             return cls.decode(
-                roles=roles, agents=agents, assignments=assignments,
-                max_agents=max_agents, max_stages=max_stages, allow_selection=allow_selection,
+                roles=roles,
+                agents=agents,
+                assignments=assignments,
+                max_agents=max_agents,
+                max_stages=max_stages,
+                allow_selection=allow_selection,
             )
 
         return construct_record(decode, data)
 
     @classmethod
     def decode(
-        cls, *, roles: object, agents: object, assignments: object,
-        max_agents: int = MAX_AGENTS, max_stages: int = MAX_ASSIGNMENTS,
+        cls,
+        *,
+        roles: object,
+        agents: object,
+        assignments: object,
+        max_agents: int = MAX_AGENTS,
+        max_stages: int = MAX_ASSIGNMENTS,
         allow_selection: bool = True,
     ) -> Self:
         """Decode the three declared collections without rebuilding a raw record."""
         return cls(
             roles=_parse_records(roles, max_agents, lambda value: construct_record(Role, value)),
             agents=_parse_records(
-                agents, max_agents,
+                agents,
+                max_agents,
                 lambda value: Agent.from_payload(value, allow_selection=allow_selection),
             ),
             assignments=_parse_records(assignments, max_stages, Assignment.from_payload),
@@ -440,14 +463,23 @@ class SuperTeam:
         missing = object()
 
         def decode(
-            *, id: str, version: int, workspace_id: str, objective: str,
-            roles: object, agents: object, assignments: object, failure_policy: object = missing,
+            *,
+            id: str,
+            version: int,
+            workspace_id: str,
+            objective: str,
+            roles: object,
+            agents: object,
+            assignments: object,
+            failure_policy: object = missing,
         ) -> Self:
             if not isinstance(id, str) or type(version) is not int or version != 2:
                 raise ValueError("Unsupported plan version")
             policy = None if failure_policy is missing else FailurePolicy(failure_policy)
             return cls(
-                id=UUID(id), workspace_id=workspace_id, objective=objective,
+                id=UUID(id),
+                workspace_id=workspace_id,
+                objective=objective,
                 composition=TeamComposition.decode(
                     roles=roles, agents=agents, assignments=assignments
                 ),
