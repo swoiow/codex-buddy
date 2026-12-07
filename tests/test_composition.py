@@ -6,9 +6,9 @@ import pytest
 from cells import json
 
 from codex_buddy.composition import SuperTeam, TeamComposition
-from codex_buddy.models import ModelSelection
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs, render_prompt
+from codex_buddy.models import ModelSelection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
 from codex_buddy.team import compile_team

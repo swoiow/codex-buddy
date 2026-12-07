@@ -8,7 +8,8 @@ from websockets.asyncio.server import serve
 
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
-from codex_buddy.models import ModelCatalog, read_models, verify_selection
+from codex_buddy.model_catalog import ModelCatalog, read_models
+from codex_buddy.models import verify_selection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
 from codex_buddy.store import Store, encode

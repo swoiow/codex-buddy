@@ -10,7 +10,8 @@ from websockets.exceptions import WebSocketException
 from .approval import APPROVAL_METHODS, approval_response
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
-from .models import read_models, runtime_params, verify_selection
+from .model_catalog import read_models
+from .models import runtime_params, verify_selection
 from .protocol import require_request, verify_native_thread, verify_readonly_thread
 from .store import encode
 

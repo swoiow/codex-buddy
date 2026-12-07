@@ -47,7 +47,6 @@ def parse_proposal(text, request):
     return {"rationale": rationale, **composition.to_payload()}
 
 
-
 class Planning:
     """Reuse a selected owned read-only session; proposals never dispatch a plan."""
 

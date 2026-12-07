@@ -57,17 +57,13 @@ def bounded_text(value: object, limit: int) -> str:
     return value.strip()
 
 
-def _record(
-    data: object, required: set[str], optional: Collection[str] = ()
-) -> dict[str, object]:
+def _record(data: object, required: set[str], optional: Collection[str] = ()) -> dict[str, object]:
     if not isinstance(data, dict) or not required <= data.keys() <= required | set(optional):
         raise ValueError("Invalid domain record")
     return data
 
 
-def _parse_records[T](
-    data: object, limit: int, parse: Callable[[object], T]
-) -> tuple[T, ...]:
+def _parse_records[T](data: object, limit: int, parse: Callable[[object], T]) -> tuple[T, ...]:
     if not isinstance(data, list) or not 1 <= len(data) <= limit:
         raise ValueError("Invalid team cardinality")
     return tuple(parse(item) for item in data)
@@ -152,9 +148,7 @@ class Agent:
         """Parse an agent; reusable assets cannot bind execution settings."""
         item = _record(data, {"id", "role_id"}, ("selection",) if allow_selection else ())
         selection = (
-            ModelSelection.from_payload(item["selection"])
-            if "selection" in item
-            else "inherit"
+            ModelSelection.from_payload(item["selection"]) if "selection" in item else "inherit"
         )
         return cls(id=item["id"], role_id=item["role_id"], selection=selection)
 
@@ -266,8 +260,7 @@ class AgentContext:
             f"Shared task objective:\n{self.objective}\n\n"
             f"Stage: {self.assignment.stage}\n"
             f"Stage assignment:\n{self.assignment.task}\n\n"
-            "Acceptance criteria:\n"
-            + "\n".join("- " + item for item in self.assignment.acceptance)
+            "Acceptance criteria:\n" + "\n".join("- " + item for item in self.assignment.acceptance)
         )
         if len(prompt) > MAX_PROMPT:
             raise ValueError("Assignment context exceeds prompt budget")
@@ -324,7 +317,8 @@ class TeamComposition:
         return cls(
             roles=_parse_records(item["roles"], max_agents, Role.from_payload),
             agents=_parse_records(
-                item["agents"], max_agents,
+                item["agents"],
+                max_agents,
                 lambda value: Agent.from_payload(value, allow_selection=allow_selection),
             ),
             assignments=_parse_records(item["assignments"], max_stages, Assignment.from_payload),
@@ -365,9 +359,7 @@ class TeamComposition:
     def context_for(self, assignment_id: str, *, objective: str) -> AgentContext:
         """Assemble static context for one assignment."""
         item = self.assignment(assignment_id)
-        return AgentContext(
-            role=self.role_for(item.agent_id), objective=objective, assignment=item
-        )
+        return AgentContext(role=self.role_for(item.agent_id), objective=objective, assignment=item)
 
     def validate_context_budget(self, objective: str) -> None:
         """Reject unusable composed context before authorization."""

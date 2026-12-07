@@ -16,7 +16,7 @@ from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
 from .jobs import Jobs, render_prompt
-from .models import ModelCatalog
+from .model_catalog import ModelCatalog
 from .network import origin_allowed
 from .planning import Planning
 from .profiles import ProfileConflict, Profiles

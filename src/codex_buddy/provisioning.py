@@ -102,7 +102,8 @@ class ThreadProvisioning:
         ).fetchone()
         return (
             (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"])
-            if row else (original, 1)
+            if row
+            else (original, 1)
         )
 
     def held(self, workflow):
@@ -358,7 +359,8 @@ class ThreadProvisioning:
             shared = ModelSelection.from_payload(selection)
             bindings = (
                 team.composition.allocation_selections(shared, providers=self.providers)
-                if team is not None else {}
+                if team is not None
+                else {}
             )
             allowed = (
                 row["runtime_url"] == self.runtime_url
@@ -383,7 +385,8 @@ class ThreadProvisioning:
         }
         manifest = json.loads(row["manifest"])
         mapping = (
-            team.composition.allocation_map() if team is not None
+            team.composition.allocation_map()
+            if team is not None
             else {item["id"]: item["id"] for item in manifest["steps"]}
         )
         step = next((owner for owner in mapping.values() if owner in queued), None)

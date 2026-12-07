@@ -6,7 +6,7 @@ from uuid import UUID
 
 from cells import json
 
-from .composition import CompletionPolicy, FailurePolicy, MAX_PROMPT
+from .composition import MAX_PROMPT, CompletionPolicy, FailurePolicy
 from .store import encode
 
 
@@ -153,7 +153,11 @@ class Jobs:
             or transport not in ("hook", "app-server")
         ):
             raise ValueError("invalid target")
-        if role not in ROLES or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= MAX_PROMPT:
+        if (
+            role not in ROLES
+            or not isinstance(prompt, str)
+            or not 0 < len(prompt.strip()) <= MAX_PROMPT
+        ):
             raise ValueError("invalid role or prompt")
         if not isinstance(deps, list) or len(deps) > 32 or len(set(deps)) != len(deps):
             raise ValueError("invalid dependencies")
@@ -253,8 +257,7 @@ class Jobs:
             if len(ids) != len(entries) or any(item["workflow"] != workflow for item, _ in entries):
                 raise ValueError("Invalid workflow job set")
             return [
-                self.enqueue(item, commit=False, assignment=metadata)
-                for item, metadata in entries
+                self.enqueue(item, commit=False, assignment=metadata) for item, metadata in entries
             ]
 
     def workflow_jobs(self, workflow):

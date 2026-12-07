@@ -4,7 +4,13 @@ from datetime import UTC, datetime
 from typing import NotRequired, TypedDict
 from uuid import UUID, uuid5
 
-from .composition import MAX_ASSIGNMENTS, MAX_PROMPT, AssignmentMetadata, SuperTeam, dependency_order
+from .composition import (
+    MAX_ASSIGNMENTS,
+    MAX_PROMPT,
+    AssignmentMetadata,
+    SuperTeam,
+    dependency_order,
+)
 from .jobs import ROLES, Jobs
 
 
@@ -47,7 +53,9 @@ def workflow_job_id(workflow_id: str | UUID, assignment_id: str) -> str:
     return str(uuid5(key, assignment_id))
 
 
-def validate_workflow(data: object, *, max_steps: int = MAX_ASSIGNMENTS) -> tuple[str, list[WorkflowStep]]:
+def validate_workflow(
+    data: object, *, max_steps: int = MAX_ASSIGNMENTS
+) -> tuple[str, list[WorkflowStep]]:
     """Return a normalized workflow ID and dependency-ordered steps."""
     if not isinstance(data, dict):
         raise ValueError("Invalid workflow")
@@ -91,7 +99,12 @@ def validate_workflow(data: object, *, max_steps: int = MAX_ASSIGNMENTS) -> tupl
 
 
 def submit_team(
-    jobs: Jobs, role_threads, data, *, step_threads=None, commit=True,
+    jobs: Jobs,
+    role_threads,
+    data,
+    *,
+    step_threads=None,
+    commit=True,
     assignments: dict[str, AssignmentMetadata] | None = None,
 ):
     """Enqueue a static-role or explicitly provisioned per-step DAG atomically."""
