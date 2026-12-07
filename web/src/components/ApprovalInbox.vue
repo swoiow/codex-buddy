@@ -5,7 +5,7 @@ import type { ApprovalRequest } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 const operator=useOperatorStore()
 function canDecide(request:ApprovalRequest,decision:'accept'|'decline'){
-  return operator.canMutate&&Boolean(operator.snapshot?.approvals_enabled)&&request.expires_in>0&&request.allowed_decisions?.includes(decision)===true
+  return operator.canMutate&&operator.capabilities?.features.manual_approvals===true&&Boolean(operator.snapshot?.approvals_enabled)&&request.expires_in>0&&request.allowed_decisions?.includes(decision)===true
 }
 async function decide(request:ApprovalRequest,decision:'accept'|'decline'){
   if(!canDecide(request,decision))return

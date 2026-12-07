@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
-import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, Profile, RevisionSnapshot, TeamWorkflow, ThreadSnapshot, TurnEvidence, WorkflowReport } from '../types/operator'
+import type { ApprovalRecord, ApprovalRequest, Capabilities, FactEvidence, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, Profile, RevisionSnapshot, TeamWorkflow, ThreadSnapshot, TurnEvidence, WorkflowReport } from '../types/operator'
 
 export const useOperatorStore = defineStore('operator', () => {
   const connection = useConnectionStore()
@@ -220,8 +220,11 @@ export const useOperatorStore = defineStore('operator', () => {
     return snapshot.value?.capture_text?value:null
   }
   async function readFact(provider: string, args: object) {
-    if(!capabilities.value?.features.facts||!providers.value.some(item=>item.name===provider))return null
-    return readProtected<Record<string,unknown>>('facts/'+encodeURIComponent(provider),args)
+    const spec=providers.value.find(item=>item.name===provider)
+    if(!capabilities.value?.features.facts||!spec)return null
+    const value=await readProtected<FactEvidence>('facts/'+encodeURIComponent(provider),args)
+    if(value&&(value.provider!==provider||value.tool!==spec.tool||!/^[a-f0-9]{64}$/.test(value.sha256)||!Number.isFinite(Date.parse(value.retrieved_at))||!Object.hasOwn(value,'data')))throw new Error('Invalid fact evidence')
+    return capabilities.value?.features.facts?value:null
   }
   async function reconcile() {
     if(reconciling.value||!uncertain.value||!connection.writeEnabled)return

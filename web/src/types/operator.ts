@@ -96,6 +96,13 @@ export interface ThreadSnapshot {
   approvals_enabled: boolean
 }
 export interface Provider { name: string; tool: string }
+export interface FactEvidence {
+  provider:string
+  tool:string
+  retrieved_at:string
+  sha256:string
+  data:unknown
+}
 export interface Health { status: 'ok'; mode: 'read-only' | 'write-enabled'; managed_threads: string[] }
 export interface EventRow {
   seq: number

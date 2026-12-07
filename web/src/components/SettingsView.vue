@@ -1,36 +1,16 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { useConnectionStore } from '../stores/connection'
 import { useOperatorStore } from '../stores/operator'
 import { useObserverStore } from '../stores/observer'
-import { describeError } from '../api/client'
+import FactPanel from './FactPanel.vue'
 import StatusPill from './StatusPill.vue'
 import ThreadControls from './ThreadControls.vue'
 const connection=useConnectionStore()
 const operator=useOperatorStore()
 const observer=useObserverStore()
 const observerToken=ref('')
-const provider=ref('')
-const argumentsText=ref('{}')
-const fact=ref<Record<string,unknown>|null>(null)
-const factError=ref('')
-const factBusy=ref(false)
-let factGeneration=0
-watch(()=>[operator.status,operator.capabilities?.features.facts],()=>{if(operator.status!=='ready'||!operator.capabilities?.features.facts){factGeneration++;fact.value=null;factBusy.value=false;provider.value='';factError.value=''}})
-watch(provider,()=>{factGeneration++;fact.value=null;factError.value='';factBusy.value=false})
 function connect(){observer.connect(observerToken.value);observerToken.value=''}
-async function readFact(){
-  if(!operator.capabilities?.features.facts||!provider.value||operator.status!=='ready'||!connection.writeEnabled||factBusy.value)return
-  const current=++factGeneration
-  factBusy.value=true;factError.value='';fact.value=null
-  try{
-    const args:unknown=JSON.parse(argumentsText.value)
-    if(!args||typeof args!=='object'||Array.isArray(args))throw new SyntaxError()
-    const result=await operator.readFact(provider.value,args)
-    if(current===factGeneration)fact.value=result
-  }catch(cause){if(current===factGeneration)factError.value=cause instanceof SyntaxError?'Tool arguments must be a JSON object.':describeError(cause)}
-  finally{if(current===factGeneration)factBusy.value=false}
-}
 </script>
 <template>
   <div class="grid gap-4 lg:grid-cols-2">
@@ -42,11 +22,6 @@ async function readFact(){
     </section>
     <ThreadControls v-if="operator.hasSession"/>
     <section v-if="operator.capabilities" class="panel grid gap-3 lg:col-span-2"><h2 class="title">Authorized workspaces</h2><p class="help">Configured on the server. New threads are independent and read-only; filesystem paths are not exposed.</p><div v-if="!operator.capabilities.workspaces.length" class="empty">No workspace roots configured.</div><div v-for="item in operator.capabilities.workspaces" :key="item.id" class="flex justify-between items-center rounded-lg border border-line p-3"><span>{{item.label}}</span><StatusPill state="idle" :label="item.policy"/></div><p class="help">Model selection is available for new workspace threads when enabled; explicit provider IDs are deployment-owned. Schedule editing is not yet available.</p></section>
-    <section v-if="operator.hasSession" class="panel grid gap-3 lg:col-span-2">
-      <h2 class="title">External facts</h2><p class="help">Read a deployment-allowlisted MCP tool; results and digests never accept a task automatically.</p>
-      <div v-if="!operator.providers.length" class="empty">No configured fact providers.</div>
-      <form v-else @submit.prevent="readFact" class="grid gap-3"><label class="field">Provider<select data-testid="fact-provider" v-model="provider" :disabled="factBusy"><option value="">Select provider</option><option v-for="p in operator.providers" :key="p.name" :value="p.name">{{p.name}} · {{p.tool}}</option></select></label><label class="field">Tool arguments (advanced JSON)<textarea data-testid="fact-arguments" v-model="argumentsText" rows="4" :disabled="factBusy"></textarea></label><button data-testid="read-fact" class="btn" :disabled="!operator.capabilities?.features.facts||!provider||factBusy||operator.status!=='ready'||!connection.writeEnabled">{{factBusy?'Reading…':'Read fact'}}</button></form>
-      <p data-testid="fact-error" v-if="factError" class="error" role="alert">{{factError}}</p><pre data-testid="fact-result" v-if="fact" class="rounded-lg bg-canvas p-3 max-h-96 overflow-auto">{{JSON.stringify(fact,null,2)}}</pre>
-    </section>
+    <FactPanel v-if="operator.hasSession" class="lg:col-span-2"/>
   </div>
 </template>

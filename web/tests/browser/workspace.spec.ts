@@ -21,7 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     reviews: [] as { id:string; decision:string; evidence:string }[],
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false, hookEnabled: true, activeTurn: null as string|null,
-    controls: [] as object[], rejectControl: false, rejectApproval: false, authorized: true, offline: false, captureText: true,
+    controls: [] as object[], rejectControl: false, rejectApproval: false, authorized: true, offline: false, captureText: true, truncatedEvidence:false,
     factProviders: [] as {name:string;tool:string}[], factRequests: [] as object[], failFact:false,
     staticThreads: true,
     compositionEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
@@ -41,7 +41,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(!model.authorized||request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:model.hookEnabled,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:model.captureText,facts:model.factProviders.length>0,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:model.hookEnabled,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled&&model.captureText,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:model.captureText,facts:model.factProviders.length>0,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -87,7 +87,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path.startsWith('facts/')){
       model.factRequests.push({provider:path.split('/')[1],arguments:body})
       if(model.failFact)return route.fulfill({status:502,json:{}})
-      return route.fulfill({json:{provider:path.split('/')[1],tool:'query',sha256:'c'.repeat(64),content:['fixture evidence']}})
+      return route.fulfill({json:{provider:path.split('/')[1],tool:'query',sha256:'c'.repeat(64),retrieved_at:now,data:{text:['fixture evidence']}}})
     }
     if(path==='approvals')return route.fulfill({json:{pending:model.approvals,history:[]}})
     if(path==='approvals/decide'){
@@ -198,7 +198,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     }
     if(path==='turns/evidence')return route.fulfill({json:{
       thread_id:body.thread_id,turn_id:body.turn_id,turn_status:'completed',state:'complete',
-      selection:'final_answer',text:'Fixture assistant result. Tests still require independent review.',digest:'b'.repeat(64),truncated:false,
+      selection:'final_answer',text:'Fixture assistant result. Tests still require independent review.',digest:'b'.repeat(64),truncated:model.truncatedEvidence,
     }})
     return route.fulfill({status:404,json:{}})
   })
@@ -702,7 +702,11 @@ test('AI planning proposal remains a draft until independent plan authorization'
   await page.getByTestId('team-composition').click()
   await page.getByTestId('plan-objective').fill('Improve speaking')
   await page.getByTestId('planner-thread').selectOption('planner-thread')
+  await page.getByTestId('planner-agent-budget').fill('0')
+  await expect(page.getByTestId('planner-generate')).toBeDisabled()
   await page.getByTestId('planner-agent-budget').fill('1')
+  await page.getByTestId('planner-stage-budget').fill('33')
+  await expect(page.getByTestId('planner-generate')).toBeDisabled()
   await page.getByTestId('planner-stage-budget').fill('2')
   await page.getByTestId('planner-profile').check()
   page.once('dialog',dialog=>dialog.accept())
@@ -775,8 +779,8 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   await page.getByTestId('revision-history-select').selectOption('1')
   await page.getByTestId('revision-history-inspect').click()
   await expect(page.getByTestId('revision-history-result')).toBeVisible()
-  await expect(page.getByTestId('revision-diff-first').locator('[data-change]')).toHaveAttribute('data-change','unchanged')
-  await expect(page.getByTestId('revision-diff-second').locator('[data-change]')).toHaveAttribute('data-change','modified')
+  await expect(page.getByTestId('revision-diff-first').getByTestId('revision-change-unchanged')).toBeVisible()
+  await expect(page.getByTestId('revision-diff-second').getByTestId('revision-change-modified')).toBeVisible()
   expect(model.revisionRequests).toHaveLength(1)
   await expect(page.getByTestId('revision-resume')).toBeEnabled()
   page.once('dialog',dialog=>dialog.accept())
@@ -1121,4 +1125,95 @@ test('task search and state filter expose correct records without mutating ledge
   await expect(page.getByTestId('task-row-'+queued.id)).toBeVisible()
   expect(model.reviews).toHaveLength(0)
   expect(model.submissions).toHaveLength(0)
+})
+
+test('task fact reference is explicitly appended without automatic acceptance',async({page})=>{
+  const model=await fixture(page)
+  model.factProviders=[{name:'plan-x',tool:'query'}]
+  const job=jobFrom({id:'fact-review',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Inspect external evidence'})
+  job.state='verifying';job.turn='fact-turn';model.jobs.push(job)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+job.id).click()
+  await page.getByTestId('open-review').click()
+  const panel=page.getByTestId('fact-panel')
+  await panel.getByTestId('fact-provider').selectOption('plan-x')
+  await panel.getByTestId('fact-arguments').fill('{"id":"external-work"}')
+  await panel.getByTestId('read-fact').click()
+  await expect(panel.getByTestId('fact-digest')).toBeVisible()
+  await expect(page.getByTestId('review-accept')).toBeDisabled()
+  expect(model.reviews).toHaveLength(0)
+  await panel.getByTestId('fact-reference').click()
+  const value=await page.getByTestId('review-evidence').inputValue()
+  expect(value).toContain('c'.repeat(64))
+  expect(value).toContain('plan-x/query')
+  expect(value).not.toContain('fixture evidence')
+  expect(model.reviews).toHaveLength(0)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('review-accept').click()
+  await expect.poll(()=>job.state).toBe('accepted')
+  expect(model.reviews[0]).toEqual({id:job.id,decision:'accepted',evidence:value})
+})
+
+test('live output is replaced by terminal evidence and suppressed when capture is revoked',async({page})=>{
+  const model=await fixture(page)
+  const job=jobFrom({id:'live-fixture',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Observe exact turn'})
+  job.state='running';job.turn='live-turn';model.jobs.push(job);model.activeTurn='live-turn'
+  await page.routeWebSocket('**/ws/v1/events',socket=>socket.onMessage(()=>socket.send(JSON.stringify({events:[
+    {seq:1,source:'app-server',kind:'item/agentMessage/delta',at:now,session_id:job.session,turn_id:job.turn,delta:'Live part'},
+    {seq:2,source:'app-server',kind:'item/agentMessage/delta',at:now,session_id:job.session,turn_id:'different-turn',delta:'Different result'},
+  ]}))))
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('connections').click()
+  await page.getByTestId('observer-token').fill('fixture-read')
+  await page.getByTestId('connect-observer').click()
+  await page.getByTestId('nav-tasks').click()
+  await page.getByTestId('task-row-'+job.id).click()
+  await expect(page.getByTestId('live-output')).toBeVisible()
+  expect(await page.getByTestId('live-output').locator('pre').innerText()).toBe('Live part')
+  model.truncatedEvidence=true;job.state='verifying';model.activeTurn=null
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('runtime-output')).toBeVisible()
+  await expect(page.getByTestId('output-truncated')).toBeVisible()
+  await expect(page.getByTestId('live-output')).toHaveCount(0)
+  model.captureText=false
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('runtime-output')).toHaveCount(0)
+  await expect(page.getByTestId('live-output')).toHaveCount(0)
+  expect(model.reviews).toHaveLength(0)
+})
+
+test('observer filters by session and event, disconnects and clears the buffer',async({page})=>{
+  await fixture(page)
+  const requests:number[]=[]
+  await page.routeWebSocket('**/ws/v1/events',socket=>socket.onMessage(message=>{
+    requests.push(JSON.parse(String(message)).after)
+    socket.send(JSON.stringify({events:[
+      {seq:1,source:'hook',kind:'UserPromptSubmit',at:now,session_id:'alpha'},
+      {seq:2,source:'hook',kind:'Stop',at:now,session_id:'beta'},
+    ]}))
+  }))
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('connections').click()
+  await page.getByTestId('observer-token').fill('fixture-read')
+  await page.getByTestId('connect-observer').click()
+  await page.getByTestId('nav-observer').click()
+  await expect(page.getByTestId('event-1')).toBeVisible()
+  await page.getByTestId('observer-session').selectOption('beta')
+  await expect(page.getByTestId('event-1')).toHaveCount(0)
+  await expect(page.getByTestId('event-2')).toBeVisible()
+  await page.getByTestId('observer-kind').fill('UserPromptSubmit')
+  await expect(page.getByTestId('event-2')).toHaveCount(0)
+  await page.getByTestId('connections').click()
+  await page.getByTestId('disconnect-observer').click()
+  await page.getByTestId('nav-observer').click()
+  await expect(page.getByTestId('event-1')).toBeVisible()
+  await page.getByTestId('connections').click()
+  await page.getByTestId('clear-observer').click()
+  await page.getByTestId('nav-observer').click()
+  await expect(page.getByTestId('event-1')).toHaveCount(0)
+  await expect(page.getByTestId('event-2')).toHaveCount(0)
+  expect(requests).toEqual([0])
 })

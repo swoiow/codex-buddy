@@ -6,6 +6,7 @@ import { ApiError, describeError } from '../api/client'
 import { dependenciesOf, displayJobState, formatTime, jobRoleLabel, shortId, titleOf } from '../domain/jobs'
 import type { Job, TurnEvidence } from '../types/operator'
 import StatusPill from './StatusPill.vue'
+import FactPanel from './FactPanel.vue'
 
 const props = defineProps<{job:Job}>()
 const operator = useOperatorStore()
@@ -52,6 +53,11 @@ watch(()=>props.job.id,()=>{review.value='';steering.value='';tab.value='Result'
 watch(()=>target.value?.active_turn,()=>{steering.value=''})
 watch([()=>props.job.id,()=>props.job.turn,()=>props.job.state,()=>operator.status,()=>operator.snapshot?.capture_text],()=>void loadEvidence(),{immediate:true})
 onUnmounted(cancelRead)
+function addFactReference(value:string){
+  if(!canReview.value)return
+  const next=[review.value.trim(),value].filter(Boolean).join('\n')
+  if(next.length<=4000)review.value=next
+}
 async function decide(decision:'accepted'|'failed'|'cancelled'){
   if(!canReview.value||!review.value.trim())return
   const id=props.job.id
@@ -74,7 +80,7 @@ async function control(action:'steer'|'interrupt'){
     <p v-if="job.state==='uncertain'" class="alert mb-3">Delivery or completion is uncertain. Inspect the runtime before recording an independent decision. Do not resubmit blindly.</p>
     <p v-if="job.state==='queued' && deps.some(d=>d.job?.state!=='accepted')" class="alert mb-3">Waiting for accepted predecessor evidence. Missing predecessors may be outside the bounded queue snapshot.</p>
     <p v-if="job.state==='accepted'&&job.completion_policy==='runtime_completed'" class="alert mb-3">Runtime-only completion; no independent artifact validation.</p>
-    <nav class="tabs mb-4" aria-label="Task detail" role="tablist"><button v-for="item in tabs" :key="item" class="tab" role="tab" :aria-selected="tab===item" @click="tab=item">{{item}}</button></nav>
+    <nav class="tabs mb-4" aria-label="Task detail" role="tablist"><button v-for="item in tabs" :key="item" :data-testid="'detail-tab-'+item.toLowerCase()" class="tab" role="tab" :aria-selected="tab===item" @click="tab=item">{{item}}</button></nav>
     <div v-if="tab==='Result'" class="grid gap-3" role="tabpanel">
       <div class="flex justify-between items-center gap-2"><h4 class="section-title">Assistant output</h4><button v-if="terminal && job.turn" class="btn text-xs" @click="loadEvidence()">Refresh output</button></div>
       <div data-testid="runtime-output" v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p data-testid="output-truncated" v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
@@ -99,6 +105,7 @@ async function control(action:'steer'|'interrupt'){
           <button v-else data-testid="review-cancel" type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('cancelled')">Cancel queued task</button>
         </div>
       </form>
+      <FactPanel v-if="operator.capabilities?.features.facts" :key="job.id" :review-reference="canReview" :remaining="Math.max(0,4000-review.trim().length-(review.trim()?1:0))" @reference="addFactReference"/>
     </div>
     <div v-else role="tabpanel" class="grid gap-3">
       <p class="section-title">Instruction</p><pre class="rounded-lg bg-canvas p-3 text-sm">{{job.prompt}}</pre>

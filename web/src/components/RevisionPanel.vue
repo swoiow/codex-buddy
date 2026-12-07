@@ -166,7 +166,7 @@ async function apply(){
           <div v-if="historical" data-testid="revision-history-result" class="grid gap-2">
             <p class="help">r{{historical.revision}} → r{{state.revision}} · {{historical.request?.reason??'Original authorization'}}</p>
             <article v-for="item in historyDiff" :key="item.id" :data-testid="'revision-diff-'+item.id" class="rounded-md border border-line p-2">
-              <div class="flex justify-between gap-2"><b>{{item.after?.stage??item.before?.stage}}</b><span class="help" :data-change="item.change">{{item.change}}</span></div>
+              <div class="flex justify-between gap-2"><b>{{item.after?.stage??item.before?.stage}}</b><span class="help" :data-testid="'revision-change-'+item.change">{{item.change}}</span></div>
               <div class="grid sm:grid-cols-2 gap-2 mt-1"><p v-if="item.before" class="help break-words">{{item.before.task}}</p><p v-if="item.after" class="help break-words">{{item.after.task}}</p></div>
               <p v-if="item.before&&item.after&&item.change==='modified'" class="help">{{item.before.depends_on.length}} → {{item.after.depends_on.length}} dependencies</p>
             </article>

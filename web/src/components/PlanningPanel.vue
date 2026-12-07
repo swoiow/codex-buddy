@@ -20,8 +20,8 @@ let read:AbortController|undefined
 let mounted=true
 const targets=computed(()=>operator.sessions.filter(item=>item.available&&item.can_pause&&item.thread_id&&item.workspace_id===props.workspace))
 const matches=computed(()=>requests.value.filter(item=>item.workspace_id===props.workspace&&item.objective===props.objective.trim()))
-const canStart=computed(()=>!props.disabled&&!loading.value&&!submitting.value&&operator.canMutate&&targets.value.some(item=>item.thread_id===session.value)&&Boolean(props.objective.trim())&&props.objective.trim().length<=8000&&Number.isInteger(maxAgents.value)&&maxAgents.value>=1&&maxAgents.value<=8&&Number.isInteger(maxStages.value)&&maxStages.value>=1&&maxStages.value<=32&&refs.value.length<=2)
-const canImport=computed(()=>!props.disabled&&!loading.value&&operator.canMutate&&result.value?.state==='proposed'&&result.value.request.workspace_id===props.workspace&&result.value.request.objective===props.objective.trim())
+const canStart=computed(()=>!props.disabled&&!loading.value&&!submitting.value&&operator.canMutate&&operator.capabilities?.features.ai_planning===true&&operator.snapshot?.capture_text===true&&targets.value.some(item=>item.thread_id===session.value)&&Boolean(props.objective.trim())&&props.objective.trim().length<=8000&&Number.isInteger(maxAgents.value)&&maxAgents.value>=1&&maxAgents.value<=8&&Number.isInteger(maxStages.value)&&maxStages.value>=1&&maxStages.value<=32&&refs.value.length<=2)
+const canImport=computed(()=>!props.disabled&&!loading.value&&operator.canMutate&&operator.capabilities?.features.ai_planning===true&&operator.snapshot?.capture_text===true&&result.value?.state==='proposed'&&result.value.request.workspace_id===props.workspace&&result.value.request.objective===props.objective.trim())
 function stop(){read?.abort();read=undefined}
 async function refresh(){
   stop()
