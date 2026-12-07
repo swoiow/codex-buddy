@@ -381,7 +381,11 @@ async def run_connection(
     initial_connection=None,
 ):
     """Operate an owned thread, reusing the creator connection before the first turn."""
-    if mode is not None and mode is not ExecutionMode.READ_ONLY and mode is not ExecutionMode.NATIVE:
+    if (
+        mode is not None
+        and mode is not ExecutionMode.READ_ONLY
+        and mode is not ExecutionMode.NATIVE
+    ):
         raise ValueError("Invalid thread execution mode")
     connection = initial_connection or RpcConnection(cfg, store, jobs, approvals, evidence)
     rpc = None
