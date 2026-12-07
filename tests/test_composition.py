@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from cells import json
 
+from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.composition import CompletionPolicy, ModelChoice, SuperTeam, TeamComposition
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs, render_prompt
@@ -182,7 +183,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         team = SuperTeam.from_payload(authored)
         root = str(tmp_path.resolve())
         db = str(tmp_path / "agents.db")
-        catalog = {"learning": {"path": root, "label": "Learning"}}
+        catalog = {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")}
         allocations = []
 
         async def create(workspace, selection):

@@ -5,6 +5,7 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -89,7 +90,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
         calls = []
         thread_id = str(uuid4())
         root = str(tmp_path.resolve())
-        catalog = {"test": {"path": root, "label": "Test"}}
+        catalog = {"test": WorkspaceSpec(id="test", path=root, label="Test")}
 
         async def runtime(ws):
             async for raw in ws:
@@ -177,7 +178,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
     async def scenario():
         database = str(tmp_path / "binding.db")
         root = str(tmp_path.resolve())
-        catalog = {"test": {"path": root, "label": "Test"}}
+        catalog = {"test": WorkspaceSpec(id="test", path=root, label="Test")}
         url = "ws://127.0.0.1:32008"
         workflow = {
             "id": str(uuid4()),

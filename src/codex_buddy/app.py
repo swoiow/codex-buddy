@@ -16,7 +16,7 @@ from .config import Config
 from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
-from .jobs import JobRequest, JobTransport, Jobs, render_prompt
+from .jobs import JobRequest, JobTransport, Jobs
 from .model_catalog import ModelCatalog
 from .models import ModelSelection
 from .network import origin_allowed
@@ -27,11 +27,12 @@ from .replanning import Replanning, RevisionControl, RevisionRequest
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .sessions import SessionAction, SessionCreateRequest
+from .stop_control import StopSignal, decide_continuation
 from .store import Store, encode, project
 from .summary import WorkflowReports
 from .team import WorkflowManifest, submit_team
 from .turns import ThreadConnections, control_turn
-from .workspaces import select_workspace, workspace_catalog
+from .workspaces import select_workspace
 
 
 def matches(actual, expected):
@@ -42,7 +43,7 @@ def matches(actual, expected):
 def create_app(config=None):
     """Construct the Bee-ASGI application with configured lifecycle and routes."""
     cfg = (config or Config.load()).validated()
-    catalog = workspace_catalog(cfg)
+    catalog = cfg.workspace_catalog
     schedules = prepare(cfg)
     providers = prepare_providers(cfg.fact_providers)
     fact_slots = asyncio.Semaphore(2)
@@ -372,7 +373,7 @@ def create_app(config=None):
     async def read_planning(request):
         planner_access(request)
         try:
-            result = planning.read(request.params["planning_id"])
+            result = planning.read(UUID(request.params["planning_id"]))
         except (ValueError, TypeError, AttributeError):
             raise HTTPError(400, "Invalid planning identity") from None
         if result is None:
@@ -383,7 +384,7 @@ def create_app(config=None):
     async def read_revision(request):
         operator(request)
         try:
-            return Replanning(provisioning).read(request.params["workflow_id"])
+            return Replanning(provisioning).read(UUID(request.params["workflow_id"]))
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Revision unavailable for this workflow") from None
 
@@ -392,7 +393,7 @@ def create_app(config=None):
         operator(request)
         try:
             result = Replanning(provisioning).history(
-                request.params["workflow_id"], int(request.params["revision"])
+                UUID(request.params["workflow_id"]), int(request.params["revision"])
             )
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid revision identity") from None
@@ -467,7 +468,7 @@ def create_app(config=None):
         operator(request)
         reports = WorkflowReports(jobs, evidence, provisioning, cfg)
         try:
-            result = reports.read(request.params["workflow_id"])
+            result = reports.read(UUID(request.params["workflow_id"]))
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid workflow") from None
         if result is None:
@@ -482,7 +483,7 @@ def create_app(config=None):
         try:
             if not isinstance(data, dict) or set(data) != {"session"}:
                 raise ValueError()
-            return reports.enqueue(request.params["workflow_id"], data["session"])
+            return reports.enqueue(UUID(request.params["workflow_id"]), data["session"])
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(
                 409, "Summary blocked by source acceptance or target authority"
@@ -504,23 +505,16 @@ def create_app(config=None):
         if not matches(request.headers.get("authorization"), "Bearer " + cfg.hook_token):
             raise HTTPError(401, "Unauthorized")
         try:
-            event = validate_hook(await request.json(), False)
+            data = await request.json()
+            signal = StopSignal.from_event(data)
+            validate_hook(data, False)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
-        if (
-            event["kind"] != "Stop"
-            or event.get("stop_hook_active")
-            or not event.get("turn_id")
-            or event["session_id"] in cfg.managed_threads
-            or provisioning.owns(event["session_id"])
-        ):
-            return {}
-        job = jobs.claim(event["session_id"], "hook", event["turn_id"])
-        if not job:
-            return {}
-        # A hook response is not a runtime ACK; resolve manually.
-        jobs.uncertain(job["id"])
-        return {"decision": "block", "reason": render_prompt(job, jobs.handoff(job))}
+        return project(decide_continuation(
+            signal, jobs,
+            managed=signal.session_id in cfg.managed_threads or provisioning.owns(signal.session_id),
+            role_prompts=cfg.role_prompts,
+        ))
 
     def register_thread(index, thread):
         owned = replace(cfg, thread_id=thread)

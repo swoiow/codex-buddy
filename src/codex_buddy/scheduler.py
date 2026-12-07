@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
 
-from .jobs import ROLES, JobRequest
+from .jobs import JobRequest
 
 
 def prepare(cfg):
@@ -33,7 +33,7 @@ def prepare(cfg):
             ) from exc
         role = s.get("role", "operator")
         prompt = s["prompt"]
-        if role not in ROLES or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 16000:
+        if role not in cfg.role_prompts or not isinstance(prompt, str) or not 0 < len(prompt.strip()) <= 16000:
             raise ValueError("Invalid schedule prompt or role")
         result.append((key, cron, zone, role, prompt))
     return tuple(result)

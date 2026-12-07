@@ -110,8 +110,8 @@ class Replanning:
         self.jobs = provisioning.jobs
         self.db = self.jobs.db
 
-    def _context(self, workflow):
-        key = str(UUID(workflow))
+    def _context(self, workflow: UUID):
+        key = str(workflow)
         row = self.db.execute("SELECT * FROM dynamic_workflows WHERE id=?", (key,)).fetchone()
         if row is None or row["state"] != "submitted" or not row["plan"]:
             raise ValueError("A submitted execution plan is required")
@@ -155,7 +155,7 @@ class Replanning:
             for item in stages.values()
         )
 
-    def read(self, workflow):
+    def read(self, workflow: UUID):
         """Project current plan, independent review evidence and revision metadata."""
         row, plan, revision, stages = self._context(workflow)
         held = self.provisioning.held(row["id"])
@@ -198,9 +198,9 @@ class Replanning:
             ],
         }
 
-    def history(self, workflow, revision):
+    def history(self, workflow: UUID, revision: int):
         """Read an exact immutable authorization snapshot, even after summary."""
-        key = str(UUID(workflow))
+        key = str(workflow)
         original = self.provisioning.read_plan(key)
         if original is None:
             return None
@@ -224,7 +224,7 @@ class Replanning:
         key = str(workflow)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row, plan, revision, _ = self._context(key)
+            row, plan, revision, _ = self._context(workflow)
             if revision != command.expected_revision:
                 raise ValueError("Revision changed")
             if command.action is RevisionAction.HOLD:
@@ -232,7 +232,7 @@ class Replanning:
             else:
                 self._authority(row, plan)
                 self.jobs.set_workflow_hold(row["id"], False)
-        return self.read(key)
+        return self.read(workflow)
 
     def apply(self, workflow: UUID, command: RevisionRequest):
         """Append a revision and atomically change only the queued assignment graph."""
@@ -248,8 +248,8 @@ class Replanning:
             if replay:
                 if replay["workflow"] != key or json.loads(replay["request"]) != request:
                     raise ValueError("Revision identity conflict")
-                return self.read(key)
-            row, plan, revision, stages = self._context(key)
+                return self.read(workflow)
+            row, plan, revision, stages = self._context(workflow)
             if (
                 revision != command.expected_revision
                 or revision >= MAX_REVISIONS
@@ -281,7 +281,7 @@ class Replanning:
             if count + len(added) > MAX_STAGE_IDENTITIES:
                 raise ValueError("Historical stage budget exceeded")
             ids = {name: workflow_job_id(plan.id, name) for name in new}
-            if any(self.jobs.get(ids[name]) for name in added):
+            if any(self.jobs.get(str(ids[name])) for name in added):
                 raise ValueError("A removed stage identity cannot be reused")
             metadata = revised.composition.assignment_metadata()
             for name in set(old) - set(new):
@@ -294,20 +294,20 @@ class Replanning:
                 deps = [ids[dep] for dep in step.depends_on]
                 if name in stages:
                     self.jobs.revise_queued(
-                        ids[name],
+                        str(ids[name]),
                         session=session,
                         prompt=step.prompt,
-                        dependencies=deps,
+                        dependencies=[str(dep) for dep in deps],
                         assignment=metadata[name],
                     )
                 else:
                     self.jobs.enqueue(
                         JobRequest(
-                            id=UUID(ids[name]),
+                            id=ids[name],
                             session=session,
                             workflow=plan.id,
                             prompt=step.prompt,
-                            depends_on=tuple(UUID(dep) for dep in deps),
+                            depends_on=tuple(deps),
                             assignment=metadata[name],
                         ),
                         commit=False,
@@ -335,4 +335,4 @@ class Replanning:
                     utcnow(),
                 ),
             )
-        return self.read(key)
+        return self.read(workflow)

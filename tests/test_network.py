@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from codex_buddy.config import Config
-from codex_buddy.network import hook_base_url, local_ports, origin_allowed
+from codex_buddy.network import LocalPorts, hook_base_url, origin_allowed
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +30,8 @@ def test_hook_and_browser_use_distinct_configured_ports(monkeypatch, ports):
     if ports:
         monkeypatch.setenv("BUDDY_API_PORT", str(ports[0]))
         monkeypatch.setenv("BUDDY_WEB_PORT", str(ports[1]))
-    api, web = local_ports()
+    ports = LocalPorts.load()
+    api, web = ports.api, ports.web
     assert api != web
     if ports:
         assert (api, web) == ports
@@ -49,10 +50,10 @@ def test_hook_and_browser_use_distinct_configured_ports(monkeypatch, ports):
 def test_port_conflicts_and_invalid_values(monkeypatch):
     monkeypatch.setenv("BUDDY_WEB_PORT", "32009")
     with pytest.raises(ValueError):
-        local_ports()
+        LocalPorts.load()
     monkeypatch.setenv("BUDDY_WEB_PORT", "65536")
     with pytest.raises(ValueError):
-        local_ports()
+        LocalPorts.load()
     monkeypatch.setenv("BUDDY_WEB_PORT", "32010")
     monkeypatch.setenv("BUDDY_APP_SERVER_URL", "ws://127.0.0.1:32009")
     monkeypatch.setenv("BUDDY_THREAD_ID", "dedicated")

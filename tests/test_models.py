@@ -6,6 +6,7 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
@@ -90,7 +91,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
     async def scenario():
         root = str(tmp_path.resolve())
         db = str(tmp_path / "models.db")
-        catalog = {"p": {"path": root, "label": "Project"}}
+        catalog = {"p": WorkspaceSpec(id="p", path=root, label="Project")}
         url = "ws://127.0.0.1:32008"
         selected = ModelSelection(model="model-a", provider="a")
         other = ModelSelection(model="model-b", provider="b")

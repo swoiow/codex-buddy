@@ -32,7 +32,7 @@ class ThreadProvisioning:
         self.providers = providers
         self.runtime_url = runtime_url
         self.reserved_threads = frozenset(reserved_threads)
-        self.workspace_ids = {item["path"]: key for key, item in (catalog or {}).items()}
+        self.workspace_ids = {item.path: key for key, item in (catalog or {}).items()}
         with self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS dynamic_workflows (

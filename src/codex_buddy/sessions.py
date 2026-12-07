@@ -102,7 +102,7 @@ class ManagedSessions:
         item = self.catalog.get(row["workspace_id"])
         if (
             not item
-            or item["path"] != row["root"]
+            or item.path != row["root"]
             or not self.runtime_url
             or self.runtime_url != row["runtime_url"]
             or (allowed_roots is not None and row["root"] not in allowed_roots)

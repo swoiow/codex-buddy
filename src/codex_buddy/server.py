@@ -2,17 +2,17 @@
 
 import uvicorn
 
-from .network import local_ports
+from .network import LocalPorts
 
 
 def main():
     """Start Buddy on a fixed loopback port, without fallback or port scanning."""
-    api, _ = local_ports()
+    ports = LocalPorts.load()
     uvicorn.run(
         "codex_buddy.app:create_app",
         factory=True,
         host="127.0.0.1",
-        port=api,
+        port=ports.api,
         workers=1,
         lifespan="on",
     )

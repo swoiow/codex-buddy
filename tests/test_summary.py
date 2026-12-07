@@ -1,9 +1,10 @@
 import asyncio
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
+from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -66,14 +67,14 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
         a, b = submit_team(jobs, cfg.role_threads, WorkflowManifest.from_payload(data))
         key = data["id"]
         complete(jobs, a, "analysis-turn")
-        assert reports.read(key)["source_counts"] == {"verifying": 1, "queued": 1}
-        assert reports.read(key)["sources"][1]["unaccepted_dependencies"] == [a["id"]]
+        assert reports.read(UUID(key))["source_counts"] == {"verifying": 1, "queued": 1}
+        assert reports.read(UUID(key))["sources"][1]["unaccepted_dependencies"] == [a["id"]]
         with pytest.raises(ValueError):
-            reports.enqueue(key, cfg.thread_id)
+            reports.enqueue(UUID(key), cfg.thread_id)
         jobs.review(a["id"], "accepted", "Analysis artifact verified")
         complete(jobs, b, "audit-turn")
         with pytest.raises(ValueError):
-            reports.enqueue(key, cfg.thread_id)
+            reports.enqueue(UUID(key), cfg.thread_id)
         jobs.review(b["id"], "accepted", "Audit finding independently checked")
 
         # A bounded recent-jobs snapshot cannot establish workflow completeness.
@@ -84,15 +85,15 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
                 )
             )
         assert not any(job["workflow"] == key for job in jobs.list())
-        report = reports.read(key)
+        report = reports.read(UUID(key))
         assert report["source_total"] == 2
         assert report["source_counts"] == {"accepted": 2}
         assert [target["session"] for target in report["summary_targets"]] == [cfg.thread_id]
         for invalid in ("analysis", "audit", "unowned"):
             with pytest.raises(ValueError):
-                reports.enqueue(key, invalid)
-        summary = reports.enqueue(key, cfg.thread_id)
-        assert reports.enqueue(key, cfg.thread_id)["id"] == summary["id"]
+                reports.enqueue(UUID(key), invalid)
+        summary = reports.enqueue(UUID(key), cfg.thread_id)
+        assert reports.enqueue(UUID(key), cfg.thread_id)["id"] == summary["id"]
         assert len(submit_team(jobs, cfg.role_threads, WorkflowManifest.from_payload(data))) == 2
         assert len(jobs.workflow_jobs(key)) == 3
         assert {item["job_id"] for item in jobs.handoff(summary)} == {a["id"], b["id"]}
@@ -105,15 +106,15 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
 
     store, jobs, evidence, _, reports = context(cfg)
     try:
-        report = reports.read(key)
+        report = reports.read(UUID(key))
         assert report["summary"]["job"]["id"] == summary["id"]
         assert not report["can_summarize"]
         complete(jobs, summary, "summary-turn")
-        report = reports.read(key)
+        report = reports.read(UUID(key))
         assert report["source_state"] == "accepted"
         assert report["summary"]["job"]["state"] == "verifying"
         jobs.review(summary["id"], "failed", "Synthesis omitted an audit objection")
-        report = reports.read(key)
+        report = reports.read(UUID(key))
         assert report["source_counts"] == {"accepted": 2}
         assert report["summary"]["job"]["state"] == "failed"
         assert not report["can_summarize"]
@@ -147,17 +148,17 @@ def test_failed_source_and_capture_policy():
 
         asyncio.run(evidence.project(Runtime(), "analysis-turn"))
         jobs.review(a["id"], "failed", "Artifact invalid")
-        report = reports.read(data["id"])
+        report = reports.read(UUID(data["id"]))
         assert report["source_state"] == "blocked"
         assert report["sources"][1]["unaccepted_dependencies"] == [a["id"]]
         assert report["sources"][0]["runtime"]["text"] is None
         enabled = WorkflowReports(
             jobs, evidence, provision, replace(reports.cfg, capture_text=True)
         )
-        assert enabled.read(data["id"])["sources"][0]["runtime"]["text"] == "Captured analysis"
+        assert enabled.read(UUID(data["id"]))["sources"][0]["runtime"]["text"] == "Captured analysis"
         assert jobs.claim(b["session"], "app-server") is None
         with pytest.raises(ValueError):
-            reports.enqueue(data["id"], reports.cfg.thread_id)
+            reports.enqueue(UUID(data["id"]), reports.cfg.thread_id)
     finally:
         store.close()
 
@@ -169,15 +170,15 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
         two.mkdir()
         root = str(one.resolve())
         catalog = {
-            "one": {"path": root, "label": "One"},
-            "two": {"path": str(two.resolve()), "label": "Two"},
+            "one": WorkspaceSpec(id="one", path=root, label="One"),
+            "two": WorkspaceSpec(id="two", path=str(two.resolve()), label="Two"),
         }
         cfg = config()
         store, jobs, _, provision, reports = context(cfg, catalog)
         try:
             data = manifest()
             provision.enqueue(WorkflowManifest.from_payload(data), root)
-            assert not reports.read(data["id"])["can_summarize"]
+            assert not reports.read(UUID(data["id"]))["can_summarize"]
             calls = []
 
             async def create(path, selection):
@@ -191,7 +192,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             jobs.review(a["id"], "accepted", "Analysis checked")
             complete(jobs, b, "turn-b")
             jobs.review(b["id"], "accepted", "Audit checked")
-            assert not reports.read(data["id"])["can_summarize"]
+            assert not reports.read(UUID(data["id"]))["can_summarize"]
             for workspace in ("one", "two"):
                 provision.enqueue_session(
                     SessionCreateRequest.from_payload(
@@ -199,7 +200,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
                     )
                 )
                 await provision.advance({root, str(two.resolve())}, create)
-            targets = reports.read(data["id"])["summary_targets"]
+            targets = reports.read(UUID(data["id"]))["summary_targets"]
             assert len(targets) == 1
             selected = targets[0]["session"]
             records = provision.sessions.list()
@@ -207,12 +208,12 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             other = next(item for item in records if item["workspace_id"] == "two")
             assert selected == same["thread_id"]
             with pytest.raises(ValueError):
-                reports.enqueue(data["id"], other["thread_id"])
+                reports.enqueue(UUID(data["id"]), other["thread_id"])
             provision.sessions.transition(same["id"], SessionAction.PAUSE)
             with pytest.raises(ValueError):
-                reports.enqueue(data["id"], selected)
+                reports.enqueue(UUID(data["id"]), selected)
             provision.sessions.transition(same["id"], SessionAction.RESUME)
-            summary = reports.enqueue(data["id"], selected)
+            summary = reports.enqueue(UUID(data["id"]), selected)
             with pytest.raises(ValueError):
                 provision.sessions.transition(same["id"], SessionAction.RETIRE)
             assert jobs.claim(selected, "app-server")["id"] == summary["id"]
@@ -226,7 +227,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
 def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, policy):
     async def scenario():
         root = str(tmp_path.resolve())
-        catalog = {"one": {"path": root, "label": "One"}}
+        catalog = {"one": WorkspaceSpec(id="one", path=root, label="One")}
         store, jobs, _, provision, reports = context(config(), catalog)
         try:
             data = {
@@ -284,9 +285,9 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
                 )
             )
             await provision.advance({root}, create, create_native=create)
-            report = reports.read(data["id"])
+            report = reports.read(UUID(data["id"]))
             assert report["source_state"] == "partial"
-            summary = reports.enqueue(data["id"], created[-1])
+            summary = reports.enqueue(UUID(data["id"]), created[-1])
             expected = {b["id"]} | ({d["id"]} if policy == "continue_independent" else set())
             assert {item["job_id"] for item in jobs.handoff(summary)} == expected
             assert a["id"] in summary["prompt"] and c["id"] in summary["prompt"]

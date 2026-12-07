@@ -1,5 +1,6 @@
 """Durable dispatch ledger. All writes are single-owner SQLite transactions."""
 
+from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,30 +11,10 @@ from uuid import UUID
 from cells import json
 
 from .composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy, FailurePolicy
+from .roles import DEFAULT_ROLE_PROMPTS
 from .store import encode
 
 
-ROLES = {
-    "architect": (
-        "Define contracts, boundaries, dependencies and acceptance criteria; do not implement."
-    ),
-    "analyst": (
-        "Evaluate evidence, alternatives, information value and uncertainty; "
-        "distinguish facts from inference."
-    ),
-    "backend": (
-        "Implement the accepted backend contract; report reproducible tests and limitations."
-    ),
-    "frontend": (
-        "Implement the accepted interaction and API contract; "
-        "verify responsive behavior and accessibility."
-    ),
-    "auditor": (
-        "Independently review against the accepted contract; do not modify implementation; "
-        "report evidence and P0/P1 findings."
-    ),
-    "operator": "Execute the explicitly authorized task and report evidence.",
-}
 ACTIVE = ("dispatching", "running", "verifying", "uncertain")
 
 
@@ -78,7 +59,7 @@ class JobRequest:
         """Establish creation invariants before ledger access."""
         if not 0 < len(self.session) <= 256:
             raise ValueError("Invalid job target")
-        if self.role not in ROLES or not 0 < len(self.prompt.strip()) <= MAX_PROMPT:
+        if self.role not in DEFAULT_ROLE_PROMPTS or not 0 < len(self.prompt.strip()) <= MAX_PROMPT:
             raise ValueError("Invalid role or prompt")
         if len(self.depends_on) > 32 or len(set(self.depends_on)) != len(self.depends_on):
             raise ValueError("Invalid dependencies")
@@ -622,13 +603,13 @@ class Jobs:
         return self.get(key)
 
 
-def render_prompt(job, handoff=()):
+def render_prompt(job, handoff=(), *, role_prompts: Mapping[str, str] = DEFAULT_ROLE_PROMPTS):
     """Compose the authorized role prompt and predecessor results as data."""
     if job.get("kind") == "planner":
         return job["prompt"]
     context = encode(list(handoff))
     # A composed agent's authored role is not the legacy transport routing role.
-    role_context = "" if job.get("assignment") else f" | role: {job['role']}\n{ROLES[job['role']]}"
+    role_context = "" if job.get("assignment") else f" | role: {job['role']}\n{role_prompts[job['role']]}"
     return (
         f"Codex Buddy step {job['id']}{role_context}\n\n"
         f"{job['prompt']}\n\n"

@@ -55,7 +55,7 @@ def test_atomic_rollback():
     existing = jobs.enqueue(
         JobRequest.from_payload(
             {
-                "id": workflow_job_id(manifest.id, "second"),
+                "id": str(workflow_job_id(manifest.id, "second")),
                 "session": "unrelated",
                 "prompt": "Unrelated task",
             }
@@ -64,5 +64,5 @@ def test_atomic_rollback():
     with pytest.raises(ValueError):
         submit_team(jobs, (("backend", "b"),), manifest)
     assert [job["id"] for job in jobs.list()] == [existing["id"]]
-    assert jobs.get(workflow_job_id(manifest.id, "first")) is None
+    assert jobs.get(str(workflow_job_id(manifest.id, "first"))) is None
     store.close()

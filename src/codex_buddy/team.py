@@ -12,7 +12,8 @@ from .composition import (
     SuperTeam,
     dependency_order,
 )
-from .jobs import ROLES, JobRequest, Jobs
+from .jobs import JobRequest, Jobs
+from .roles import DEFAULT_ROLE_PROMPTS
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -31,7 +32,7 @@ class WorkflowStep:
             not isinstance(self.id, str)
             or not 0 < len(self.id) <= 80
             or not isinstance(self.role, str)
-            or self.role not in ROLES
+            or self.role not in DEFAULT_ROLE_PROMPTS
             or not isinstance(self.prompt, str)
             or not 0 < len(self.prompt.strip()) <= MAX_PROMPT
         ):
@@ -128,9 +129,9 @@ def compile_team(team: SuperTeam) -> WorkflowManifest:
     )
 
 
-def workflow_job_id(workflow_id: UUID, assignment_id: str) -> str:
+def workflow_job_id(workflow_id: UUID, assignment_id: str) -> UUID:
     """Use deterministic identity for idempotent job submission and revisions."""
-    return str(uuid5(workflow_id, assignment_id))
+    return uuid5(workflow_id, assignment_id)
 
 
 def submit_team(
@@ -172,7 +173,7 @@ def submit_team(
             if agent in previous and previous[agent] not in step.depends_on:
                 raise ValueError("Agent assignments must be acceptance-ordered")
             previous[agent] = key
-    ids = {step.id: UUID(workflow_job_id(manifest.id, step.id)) for step in steps}
+    ids = {step.id: workflow_job_id(manifest.id, step.id) for step in steps}
     entries = tuple(
         JobRequest(
             id=ids[step.id],

@@ -26,12 +26,12 @@ FIELDS = ("session_id", "turn_id", "agent_id", "agent_type", "tool_name", "model
 TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
 
 
-def project_hook(raw, capture_text=False, event_id=None):
+def project_hook(raw: object, capture_text: bool = False, event_id: UUID | None = None) -> dict[str, object]:
     """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")
     event = {
-        "id": str(UUID(event_id)) if event_id else str(uuid7()),
+        "id": str(event_id if event_id is not None else uuid7()),
         "source": "hook",
         "kind": raw["hook_event_name"],
         "at": datetime.now(UTC).isoformat(),
@@ -46,8 +46,9 @@ def project_hook(raw, capture_text=False, event_id=None):
         for key in TEXT_FIELDS:
             if isinstance(raw.get(key), str):
                 event[key] = raw[key][:16000]
-    if raw.get("stop_hook_active") is True:
-        event["stop_hook_active"] = True
+    match raw.get("stop_hook_active"):
+        case True | False as active:
+            event["stop_hook_active"] = active
     return event
 
 
@@ -58,4 +59,4 @@ def validate_hook(event, capture_text=False):
     raw = {**event, "hook_event_name": event.get("kind")}
     if not isinstance(event.get("id"), str):
         raise ValueError("missing event id")
-    return project_hook(raw, capture_text, event["id"])
+    return project_hook(raw, capture_text, UUID(event["id"]))

@@ -1,6 +1,6 @@
 import asyncio
 from copy import deepcopy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -183,7 +183,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             evidence = TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url)
             planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
-            assert planning.read(data["id"]) == result
+            assert planning.read(UUID(data["id"])) == result
             assert planning.list()[0]["id"] == data["id"]
             assert not provision.list()
         finally:

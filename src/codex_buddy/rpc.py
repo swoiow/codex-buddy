@@ -461,6 +461,7 @@ async def run_connection(
                                     "text": render_prompt(
                                         job,
                                         jobs.handoff(job, evidence, capture_text=cfg.capture_text),
+                                        role_prompts=cfg.role_prompts,
                                     ),
                                 }
                             ],

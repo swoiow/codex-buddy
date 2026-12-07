@@ -68,9 +68,9 @@ class WorkflowReports:
             result.append({"session": thread, "label": session["name"]})
         return result
 
-    def read(self, workflow_id):
+    def read(self, workflow_id: UUID):
         """Read an exact workflow, including preparation and separate synthesis state."""
-        workflow = str(UUID(workflow_id))
+        workflow = str(workflow_id)
         rows = self.jobs.workflow_jobs(workflow)
         preparation = self.provisioning.get(workflow)
         if not rows and preparation is None:
@@ -134,7 +134,7 @@ class WorkflowReports:
             "can_summarize": bool(targets),
         }
 
-    def enqueue(self, workflow_id, session):
+    def enqueue(self, workflow_id: UUID, session: str):
         """Append one manual-review synthesis of successful settled sources."""
         if not isinstance(session, str):
             raise ValueError("Invalid summary target")
@@ -148,7 +148,6 @@ class WorkflowReports:
             return old
         if session not in {target["session"] for target in report["summary_targets"]}:
             raise ValueError("Summary not authorized")
-        workflow = report["workflow_id"]
         sources = [item["job"] for item in report["sources"]]
         missing = [
             {"job_id": item["id"], "state": item["state"]}
@@ -163,8 +162,8 @@ class WorkflowReports:
             )
         return self.jobs.enqueue(
             JobRequest(
-                id=uuid5(UUID(workflow), "codex-buddy:summary"),
-                workflow=UUID(workflow),
+                id=uuid5(workflow_id, "codex-buddy:summary"),
+                workflow=workflow_id,
                 session=session,
                 prompt=prompt,
                 depends_on=tuple(

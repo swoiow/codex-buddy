@@ -153,7 +153,7 @@ class Planning:
         if old:
             if PlanningRequest.from_payload(json.loads(old["request"])) != request:
                 raise ValueError("Planner request identity conflict")
-            return self.read(key)
+            return self.read(request.id)
         target = next(
             (
                 item
@@ -203,11 +203,11 @@ class Planning:
             self.db.execute(
                 "INSERT INTO planning_requests VALUES(?,?,?)", (key, encode(payload), utcnow())
             )
-        return self.read(key)
+        return self.read(request.id)
 
-    def read(self, key):
+    def read(self, request_id: UUID):
         """Read the exact planner result; invalid or missing evidence fails closed."""
-        key = str(UUID(key))
+        key = str(request_id)
         row = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
         if row is None:
             return None

@@ -49,3 +49,7 @@ request_timeout = 15
 # tool = "YOUR_VERIFIED_READ_TOOL"
 # token_env = "BUDDY_PLAN_X_READ_TOKEN"
 # Define facts.codatlas and facts.gad_mem independently if available.
+
+# Override packaged legacy routing prompts. Composed teams retain their own role instructions.
+# [roles]
+# auditor = "Review against the agreed contract; report evidence and limitations."

@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
@@ -15,7 +16,7 @@ def setup(path, root, url="ws://127.0.0.1:32008"):
     store = Store(path)
     jobs = Jobs(store)
     TurnEvidence(store)
-    catalog = {"project": {"path": root, "label": "Project"}}
+    catalog = {"project": WorkspaceSpec(id="project", path=root, label="Project")}
     return store, jobs, ThreadProvisioning(store, jobs, ("static",), catalog, url)
 
 

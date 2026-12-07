@@ -5,6 +5,7 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from cells import json
 
+from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -20,7 +21,7 @@ def context(path, root):
     store = Store(path)
     jobs = Jobs(store)
     evidence = TurnEvidence(store)
-    catalog = {"learning": {"path": root, "label": "Learning"}}
+    catalog = {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")}
     provision = ThreadProvisioning(store, jobs, catalog=catalog)
     return store, jobs, evidence, provision, Replanning(provision)
 
@@ -110,7 +111,7 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             jobs.review(first["id"], "accepted", "Verified speaking exercise.")
             immutable = jobs.get(first["id"])
             assert jobs.claim(review["session"], "app-server") is None
-            state = replanning.read(key)
+            state = replanning.read(UUID(key))
             assert state["can_revise"]
             revised = deepcopy(original["assignments"][:2])
             revised[1]["task"] = "Review the weak points in the verified exercise."
@@ -138,9 +139,9 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             assert followup["session"] == first["session"]
             assert set(json.loads(followup["dependencies"])) == {first["id"], review["id"]}
             assert jobs.claim(review["session"], "app-server") is None
-            assert replanning.history(key, 1)["plan"] == original
-            assert replanning.history(key, 2)["evidence"][0]["job_id"] == first["id"]
-            assert replanning.history(key, 2)["evidence"][0]["evidence"] == immutable["evidence"]
+            assert replanning.history(UUID(key), 1)["plan"] == original
+            assert replanning.history(UUID(key), 2)["evidence"][0]["job_id"] == first["id"]
+            assert replanning.history(UUID(key), 2)["evidence"][0]["evidence"] == immutable["evidence"]
             assert len(jobs.workflow_jobs(key)) == 3
             assert provision.get(key)["plan_revision"] == 2
             assert provision.get(key)["held"]
@@ -153,7 +154,7 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
 
         store, jobs, evidence, provision, replanning = context(path, root)
         try:
-            state = replanning.read(key)
+            state = replanning.read(UUID(key))
             assert state["held"] and state["revision"] == 2
             assert jobs.claim(review["session"], "app-server") is None
             assert jobs.get(first["id"]) == immutable

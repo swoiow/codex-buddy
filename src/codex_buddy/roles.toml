@@ -1,0 +1,7 @@
+[roles]
+architect = "Define contracts, boundaries, dependencies and acceptance criteria; do not implement."
+analyst = "Evaluate evidence, alternatives, information value and uncertainty; distinguish facts from inference."
+backend = "Implement the accepted backend contract; report reproducible tests and limitations."
+frontend = "Implement the accepted interaction and API contract; verify responsive behavior and accessibility."
+auditor = "Independently review against the accepted contract; do not modify implementation; report evidence and P0/P1 findings."
+operator = "Execute the explicitly authorized task and report evidence."
