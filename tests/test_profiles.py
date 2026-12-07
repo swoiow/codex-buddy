@@ -78,7 +78,10 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
     try:
         library = Profiles(store)
         assert library.get(UUID(original["id"])).content.to_payload() == edit["content"]
-        assert library.get(UUID(original["id"]), first.revision).content.to_payload() == original["content"]
+        assert (
+            library.get(UUID(original["id"]), first.revision).content.to_payload()
+            == original["content"]
+        )
     finally:
         store.close()
 

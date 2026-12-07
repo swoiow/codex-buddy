@@ -46,8 +46,10 @@ class PlanningRequest:
         identity(self.workspace_id)
         object.__setattr__(self, "objective", bounded_text(self.objective, 8000))
         if (
-            type(self.max_agents) is not int or not 1 <= self.max_agents <= MAX_AGENTS
-            or type(self.max_stages) is not int or not 1 <= self.max_stages <= MAX_ASSIGNMENTS
+            type(self.max_agents) is not int
+            or not 1 <= self.max_agents <= MAX_AGENTS
+            or type(self.max_stages) is not int
+            or not 1 <= self.max_stages <= MAX_ASSIGNMENTS
         ):
             raise ValueError("Invalid planning budget")
         if len(self.profiles) > 2 or len({ref.id for ref in self.profiles}) != len(self.profiles):
@@ -58,13 +60,21 @@ class PlanningRequest:
         """Decode the planner command once at HTTP or storage ingress."""
         match data:
             case {
-                "id": str(key), "session": str(session), "workspace_id": str(workspace),
-                "objective": str(objective), "max_agents": agents, "max_stages": stages,
+                "id": str(key),
+                "session": str(session),
+                "workspace_id": str(workspace),
+                "objective": str(objective),
+                "max_agents": agents,
+                "max_stages": stages,
                 "profiles": list(refs),
             } if len(data) == 7 and len(refs) <= 2:
                 return cls(
-                    id=UUID(key), session=session, workspace_id=workspace, objective=objective,
-                    max_agents=agents, max_stages=stages,
+                    id=UUID(key),
+                    session=session,
+                    workspace_id=workspace,
+                    objective=objective,
+                    max_agents=agents,
+                    max_stages=stages,
                     profiles=tuple(ProfileReference.from_payload(ref) for ref in refs),
                 )
             case _:
@@ -89,8 +99,12 @@ def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
         raise ValueError("Invalid proposal size")
     data = json.loads(text)
     match data:
-        case {"rationale": str(rationale), "roles": roles, "agents": agents,
-              "assignments": assignments} if len(data) == 4:
+        case {
+            "rationale": str(rationale),
+            "roles": roles,
+            "agents": agents,
+            "assignments": assignments,
+        } if len(data) == 4:
             composition = TeamComposition.from_payload(
                 {"roles": roles, "agents": agents, "assignments": assignments},
                 max_agents=request.max_agents,
@@ -130,7 +144,11 @@ class Planning:
                 raise ValueError("Planner request identity conflict")
             return self.read(key)
         target = next(
-            (item for item in self.sessions.list(connections) if item["thread_id"] == request.session),
+            (
+                item
+                for item in self.sessions.list(connections)
+                if item["thread_id"] == request.session
+            ),
             None,
         )
         if (

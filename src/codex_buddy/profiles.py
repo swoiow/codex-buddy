@@ -73,7 +73,10 @@ class ProfileSaveRequest:
     def __post_init__(self) -> None:
         """Enforce the asset discriminant, name, context and revision budget."""
         object.__setattr__(self, "name", bounded_text(self.name, 100))
-        if type(self.expected_revision) is not int or not 0 <= self.expected_revision <= MAX_REVISIONS:
+        if (
+            type(self.expected_revision) is not int
+            or not 0 <= self.expected_revision <= MAX_REVISIONS
+        ):
             raise ValueError("Invalid expected revision")
         match self.kind, self.content:
             case ProfileKind.ROLE, RoleContent():
@@ -92,13 +95,19 @@ class ProfileSaveRequest:
         """Decode exact external fields before invoking the service."""
         match data:
             case {
-                "id": str(key), "kind": str(kind), "name": str(name),
-                "content": content, "expected_revision": expected,
+                "id": str(key),
+                "kind": str(kind),
+                "name": str(name),
+                "content": content,
+                "expected_revision": expected,
             } if len(data) == 5:
                 variant = ProfileKind(kind)
                 return cls(
-                    id=UUID(key), kind=variant, name=name,
-                    content=_decode_content(variant, content), expected_revision=expected,
+                    id=UUID(key),
+                    kind=variant,
+                    name=name,
+                    content=_decode_content(variant, content),
+                    expected_revision=expected,
                 )
             case _:
                 raise ValueError("Invalid profile request")
@@ -118,8 +127,12 @@ class ProfileRevision:
     def to_dict(self) -> dict[str, object]:
         """Declare the public projection for Cells UniversalSerializer."""
         return {
-            "id": self.id, "revision": self.revision, "kind": self.kind,
-            "name": self.name, "content": self.content.to_payload(), "updated": self.updated,
+            "id": self.id,
+            "revision": self.revision,
+            "kind": self.kind,
+            "name": self.name,
+            "content": self.content.to_payload(),
+            "updated": self.updated,
         }
 
 
@@ -169,8 +182,12 @@ class Profiles:
             return None
         kind = ProfileKind(row["kind"])
         return ProfileRevision(
-            id=UUID(row["id"]), revision=row["revision"], kind=kind, name=row["name"],
-            content=_decode_content(kind, json.loads(row["content"])), updated=row["updated"],
+            id=UUID(row["id"]),
+            revision=row["revision"],
+            kind=kind,
+            name=row["name"],
+            content=_decode_content(kind, json.loads(row["content"])),
+            updated=row["updated"],
         )
 
     def save(self, request: ProfileSaveRequest) -> ProfileRevision:
@@ -200,12 +217,22 @@ class Profiles:
             if expected >= MAX_REVISIONS:
                 raise ValueError("Profile revision capacity exceeded")
             revision = ProfileRevision(
-                id=request.id, revision=expected + 1, kind=request.kind, name=request.name,
-                content=request.content, updated=utcnow(),
+                id=request.id,
+                revision=expected + 1,
+                kind=request.kind,
+                name=request.name,
+                content=request.content,
+                updated=utcnow(),
             )
             self.db.execute(
                 "INSERT INTO profile_revisions VALUES(?,?,?,?,?,?)",
-                (key, revision.revision, revision.kind.value, revision.name,
-                 encode(revision.content.to_payload()), revision.updated),
+                (
+                    key,
+                    revision.revision,
+                    revision.kind.value,
+                    revision.name,
+                    encode(revision.content.to_payload()),
+                    revision.updated,
+                ),
             )
             return revision
