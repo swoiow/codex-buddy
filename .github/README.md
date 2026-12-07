@@ -1,31 +1,147 @@
-# Verification workflows
+# GitHub Actions
 
-CI follows Bee-ASGI's source, strict unit, browser verification, wheel and required
-gate pattern, but uses GitHub-hosted runners because Codex Buddy is public.
-Main/tag pushes, PRs and manual dispatch validate without private secrets.
-The public unit job deliberately excludes the real Bee smoke test, and does
-not claim full installed-package dependency verification. The wheel job only
-builds and validates distribution metadata. The web job builds the frontend
-and exercises Chromium against controlled HTTP/WS fixtures; live runtime
-acceptance remains separate. Ruff policy is the supplied
-configuration with known-first-party changed to codex_buddy; py313 is the
-lint target, Python 3.14 is the runtime requirement.
+## Workflows
 
-Ruff maintenance follows Bee-ASGI: dispatch manually with a target branch,
-or push a ruff-* tag (encode '/' as '__'). Safe lint fixes and formatting are
-committed and pushed to the target branch without force; remaining lint
-violations fail the job. Ordinary CI remains read-only. A push made with the
-workflow's GITHUB_TOKEN does not start another push CI automatically; dispatch
-CI on the resulting branch to verify the new HEAD.
+| Workflow | Capability | Trigger |
+| --- | --- | --- |
+| [Ruff](https://github.com/swoiow/codex-buddy/actions/workflows/ruff.yml) | Automatic lint fixes, formatting and commits | Manual / `ruff-*` tag |
+| [CI](https://github.com/swoiow/codex-buddy/actions/workflows/ci.yml) | Build, lint and testing | Push to `main`, `v*` tags, PR / Manual |
+| [Bee Integration](https://github.com/swoiow/codex-buddy/actions/workflows/bee-integration.yml) | Automated integration testing with Bee-ASGI | Manual on `main` |
 
-Bee integration is a separate main-only manual workflow. Configure the
-protected GitHub environment bee-integration with a read-only, authorized
-package index secret BEE_PIP_INDEX_URL that serves the real Bee-ASGI wheel
-and required dependencies. Restrict environment deployment to main and use
-required reviewers where supported. Never publish private source, credentials,
-or integration artifacts to the public repository. Do not use a private
-self-hosted runner for untrusted public pull requests.
+## Automation for AI Agents
 
-Public CI passing is not equivalent to a stable v0.5.0 release. The real
-Bee integration and [live acceptance procedures](../tests/README.md) remain
-separate acceptance requirements. Record actual results and commit/run references in Plan-X.
+GitHub Actions workflows are shared execution capabilities available to both human developers and AI agents.
+
+AI agents with authorized GitHub access may directly invoke these workflows as part of their development tasks:
+
+- **Ruff:** Automatically fix and format source code.
+- **CI:** Execute the continuous integration pipeline.
+- **Bee Integration:** Execute integration tests against the actual Bee-ASGI runtime.
+
+Prefer existing workflows over reproducing their execution logic or provisioning additional execution environments.
+
+Workflows can be invoked through GitHub Actions, GitHub CLI, GitHub API, or compatible MCP tools.
+
+AI agents should inspect workflow results, retrieve any generated commits, and address remaining actionable failures before continuing development.
+
+## Ruff — Automatic Code Maintenance
+
+[Ruff workflow](https://github.com/swoiow/codex-buddy/actions/workflows/ruff.yml)
+
+Human developers and AI agents may invoke this workflow to apply safe lint fixes and format Python source code directly on a target branch.
+
+No local Ruff installation is required.
+
+### GitHub Actions
+
+1. Open the Ruff workflow.
+2. Select **Run workflow**.
+3. Specify the target branch in the `branch` input.
+4. Run the workflow.
+
+### GitHub CLI
+
+Format the main branch:
+
+```bash
+gh workflow run ruff.yml --ref main -f branch=main
+```
+
+Format a development branch:
+
+```bash
+gh workflow run ruff.yml --ref main -f branch=feat/example
+```
+
+### Git Tags
+
+Push a `ruff-<branch>` tag:
+
+```bash
+git tag ruff-main
+git push origin ruff-main
+```
+
+Encode `/` as `__` for branch names containing slashes:
+
+```bash
+git tag ruff-feat__example
+git push origin ruff-feat__example
+```
+
+### Behavior
+
+- Apply safe lint fixes.
+- Format Python source code.
+- Commit and push changes to the target branch when necessary.
+- Report remaining lint violations requiring manual or agent intervention.
+
+The workflow does not force-push changes. Branch protection rules remain applicable.
+
+## CI — Continuous Integration
+
+[CI workflow](https://github.com/swoiow/codex-buddy/actions/workflows/ci.yml)
+
+CI runs automatically on pull requests, pushes to `main`, and `v*` tags.
+
+Human developers and AI agents may also invoke CI on demand:
+
+```bash
+gh workflow run ci.yml --ref main
+```
+
+To run CI against a development branch containing the workflow definition:
+
+```bash
+gh workflow run ci.yml --ref feat/example
+```
+
+Commits generated by the Ruff workflow using `GITHUB_TOKEN` do not automatically trigger another push-based CI run. Invoke CI explicitly when required.
+
+CI does not modify source code or publish packages.
+
+## Bee Integration — Automated Integration Testing
+
+[Bee Integration workflow](https://github.com/swoiow/codex-buddy/actions/workflows/bee-integration.yml)
+
+Human developers and AI agents may directly invoke this workflow to execute integration tests against the actual Bee-ASGI runtime.
+
+```bash
+gh workflow run bee-integration.yml --ref main
+```
+
+No local Bee-ASGI installation is required.
+
+The workflow uses the protected `bee-integration` environment and requires an authorized package index configured through `BEE_PIP_INDEX_URL`.
+
+Execution is restricted to `main` and remains subject to environment authorization policies. Private package credentials and integration resources must remain isolated from public pull requests.
+
+## Workflow Results
+
+Inspect workflow runs using GitHub Actions or GitHub CLI:
+
+```bash
+gh run list --workflow ruff.yml
+gh run list --workflow ci.yml
+gh run list --workflow bee-integration.yml
+```
+
+Inspect a specific run:
+
+```bash
+gh run view <run-id>
+```
+
+Retrieve failure logs:
+
+```bash
+gh run view <run-id> --log-failed
+```
+
+## References
+
+- [GitHub Actions](https://github.com/swoiow/codex-buddy/actions)
+- [Workflow definitions](workflows/)
+- [Local and runtime testing](../tests/README.md)
+
+Workflow definitions are the authoritative source for execution parameters, dependencies, triggers and permissions.
