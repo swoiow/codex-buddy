@@ -492,13 +492,9 @@ def test_independent_application_lifespans_keep_credentials_and_events_isolated(
                         }
                         left_auth = {"Authorization": "Bearer " + "a" * 32}
                         right_auth = {"Authorization": "Bearer " + "c" * 32}
-                        rejected = await right.post(
-                            "/api/v1/hooks", json=event, headers=left_auth
-                        )
+                        rejected = await right.post("/api/v1/hooks", json=event, headers=left_auth)
                         assert rejected.status_code == 401
-                        accepted = await left.post(
-                            "/api/v1/hooks", json=event, headers=left_auth
-                        )
+                        accepted = await left.post("/api/v1/hooks", json=event, headers=left_auth)
                         assert accepted.status_code == 200
                         assert accepted.json()["seq"] == index + 1
                         if index == 1:
