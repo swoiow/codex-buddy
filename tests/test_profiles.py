@@ -4,12 +4,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.composition import SuperTeam
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.profiles import ProfileConflict, ProfileSaveRequest, Profiles
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store
+from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
+from codex_buddy.services.profiles import Profiles
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 
 
@@ -51,8 +52,8 @@ def request(kind, content):
 def test_revision_compare_and_swap_is_durable(tmp_path):
     db = str(tmp_path / "profiles.db")
     original = request("role", {"name": "Coach", "base_prompt": "Use examples."})
-    store = Store(db)
-    other = Store(db)
+    store = Database(db)
+    other = Database(db)
     try:
         library = Profiles(store)
         concurrent = Profiles(other)
@@ -75,7 +76,7 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
         other.close()
         store.close()
 
-    store = Store(db)
+    store = Database(db)
     try:
         library = Profiles(store)
         assert project(library.get(UUID(original["id"])).content) == edit["content"]
@@ -89,7 +90,7 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
 
 def test_profile_edits_do_not_change_authorized_plan(tmp_path):
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -151,7 +152,7 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
     ],
 )
 def test_invalid_profile_does_not_persist_or_allocate(change):
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
         jobs = Jobs(store)
         TurnEvidence(store)
@@ -169,7 +170,7 @@ def test_invalid_profile_does_not_persist_or_allocate(change):
 
 
 def test_profile_command_detaches_input_and_serializes_typed_revision():
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
         data = request("role", {"name": "Coach", "base_prompt": "Use examples."})
         command = ProfileSaveRequest.from_payload(data)

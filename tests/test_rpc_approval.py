@@ -2,9 +2,11 @@ import asyncio
 
 from cells import json
 
-from codex_buddy.approval import ApprovalBroker, ApprovalDecision, ApprovalMethod
-from codex_buddy.rpc import Rpc
-from codex_buddy.store import Store, encode
+from codex_buddy.services.approval import ApprovalBroker
+from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod
+from codex_buddy.runtime.rpc import Rpc
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode
 
 
 class Socket:
@@ -27,7 +29,7 @@ class Socket:
 
 def test_reader_continues_while_human_decides():
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         broker = ApprovalBroker(store)
         socket = Socket()
         rpc = Rpc(socket, store, None, False, write_enabled=True, approval_broker=broker)
@@ -64,7 +66,7 @@ def test_reader_continues_while_human_decides():
 
 def test_malformed_or_foreign_approval_never_enters_broker():
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         broker = ApprovalBroker(store)
         socket = Socket()
         rpc = Rpc(socket, store, None, False, write_enabled=True, approval_broker=broker)

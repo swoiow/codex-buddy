@@ -5,23 +5,24 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
-from codex_buddy import rpc
-from codex_buddy.binding import ExecutionMode
+from codex_buddy.runtime import rpc
+from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.config import Config
-from codex_buddy.errors import RuntimeTransportError
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.rpc import (
+from codex_buddy.domain.errors import RuntimeTransportError
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.runtime.rpc import (
     RpcConnection,
     ThreadRuntime,
     create_workspace_thread,
     supervise_connection,
 )
-from codex_buddy.store import Store, encode
-from codex_buddy.team import WorkflowManifest
-from codex_buddy.turns import ThreadConnections
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.runtime.turns import ThreadConnections
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 class Context:
@@ -119,7 +120,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                 thread_id=thread_id,
                 enable_write=True,
             )
-            store = Store(str(tmp_path / "runtime.db"))
+            store = Database(str(tmp_path / "runtime.db"))
             jobs = Jobs(store)
             evidence = TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
@@ -159,7 +160,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
             finally:
                 store.close()
 
-            store = Store(str(tmp_path / "runtime.db"))
+            store = Database(str(tmp_path / "runtime.db"))
             try:
                 jobs = Jobs(store)
                 TurnEvidence(store)
@@ -190,7 +191,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
         async def create(workspace, selection):
             return "thread-original"
 
-        store = Store(database)
+        store = Database(database)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -206,7 +207,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
         finally:
             store.close()
 
-        store = Store(database)
+        store = Database(database)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -238,7 +239,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
 def test_supervisor_does_not_retry_programming_errors(monkeypatch, failure):
     async def scenario():
         ctx = Context()
-        store = Store(":memory:")
+        store = Database(":memory:")
         cfg = Config(":memory:", "h" * 32, "r" * 32, ())
         calls = []
 
@@ -251,7 +252,7 @@ def test_supervisor_does_not_retry_programming_errors(monkeypatch, failure):
             with pytest.raises(failure):
                 await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
             assert len(calls) == 1
-            assert not store.read()
+            assert not store.events.read()
         finally:
             store.close()
 
@@ -261,7 +262,7 @@ def test_supervisor_does_not_retry_programming_errors(monkeypatch, failure):
 def test_supervisor_retries_classified_transport_loss(monkeypatch):
     async def scenario():
         ctx = Context()
-        store = Store(":memory:")
+        store = Database(":memory:")
         cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned-thread")
         calls = []
 
@@ -275,8 +276,8 @@ def test_supervisor_retries_classified_transport_loss(monkeypatch):
         try:
             await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
             assert len(calls) == 2
-            assert len(store.read()) == 1
-            assert store.read()[0]["kind"] == "connection/retry"
+            assert len(store.events.read()) == 1
+            assert store.events.read()[0]["kind"] == "connection/retry"
         finally:
             store.close()
 

@@ -2,12 +2,13 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.store import Store
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.storage.database import Database
 
 
 def test_explicit_runtime_policy_advances_only_matching_success():
-    store = Store(":memory:")
+    store = Database(":memory:")
     jobs = Jobs(store)
     a = jobs.enqueue(
         JobRequest.from_payload(
@@ -35,7 +36,7 @@ def test_explicit_runtime_policy_advances_only_matching_success():
 
 
 def test_audit_cannot_use_runtime_only():
-    store = Store(":memory:")
+    store = Database(":memory:")
     jobs = Jobs(store)
     with pytest.raises(ValueError):
         jobs.enqueue(

@@ -2,13 +2,15 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.store import Store
-from codex_buddy.team import WorkflowManifest, submit_team, workflow_job_id
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.storage.database import Database
+from codex_buddy.domain.team import WorkflowManifest, workflow_job_id
+from codex_buddy.services.team import submit_team
 
 
 def test_independent_threads_and_join():
-    store = Store(":memory:")
+    store = Database(":memory:")
     jobs = Jobs(store)
     bindings = (("architect", "a"), ("backend", "b"), ("frontend", "f"), ("auditor", "q"))
     workflow = {
@@ -41,7 +43,7 @@ def test_independent_threads_and_join():
 
 
 def test_atomic_rollback():
-    store = Store(":memory:")
+    store = Database(":memory:")
     jobs = Jobs(store)
     manifest = WorkflowManifest.from_payload(
         {

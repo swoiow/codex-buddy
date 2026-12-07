@@ -1,7 +1,7 @@
 import pytest
 
-from codex_buddy.events import project_hook, validate_hook
-from codex_buddy.store import Store
+from codex_buddy.domain.events import project_hook, validate_hook
+from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 
 
@@ -17,11 +17,11 @@ def test_projection_and_replay():
     )
     assert "last_assistant_message" not in project(event)
     assert "transcript_path" not in project(event)
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
-        assert store.append(event).seq == store.append(event).seq
-        assert len(store.read()) == 1
-        assert store.read(1) == []
+        assert store.events.append(event).seq == store.events.append(event).seq
+        assert len(store.events.read()) == 1
+        assert store.events.read(1) == []
     finally:
         store.close()
 
@@ -40,18 +40,18 @@ def test_persisted_event_identity_and_capture_survive_restart(tmp_path):
         {"hook_event_name": "Stop", "session_id": "owned", "stop_hook_active": False}
     )
     path = str(tmp_path / "events.db")
-    store = Store(path)
+    store = Database(path)
     try:
-        committed = store.append(event)
+        committed = store.events.append(event)
     finally:
         store.close()
-    store = Store(path)
+    store = Database(path)
     try:
-        restored = store.read_records()[0]
+        restored = store.events.read_records()[0]
         assert restored == committed
         assert restored.event == event
         assert restored.event.stop_hook_active is False
-        assert not store.read_records(restored.seq)
-        assert store.append(event) == restored
+        assert not store.events.read_records(restored.seq)
+        assert store.events.append(event) == restored
     finally:
         store.close()

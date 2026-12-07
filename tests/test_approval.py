@@ -2,14 +2,15 @@ import asyncio
 
 import pytest
 
-from codex_buddy.approval import ApprovalBroker, ApprovalDecision, ApprovalMethod, ApprovalRequest
-from codex_buddy.store import Store
+from codex_buddy.services.approval import ApprovalBroker
+from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
+from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 
 
 def test_manual_approval_and_digest():
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         broker = ApprovalBroker(store)
         try:
             item = broker.register(
@@ -46,7 +47,7 @@ def test_manual_approval_and_digest():
 
 def test_permission_timeout_and_disconnect():
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         broker = ApprovalBroker(store, timeout=0)
         try:
             item = broker.register(
@@ -154,7 +155,7 @@ def test_invalid_request_identity_rejected_at_ingress(params):
 
 def test_unsupported_accept_never_resolves_the_pending_request():
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         broker = ApprovalBroker(store)
         try:
             request = ApprovalRequest.from_payload(

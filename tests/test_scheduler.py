@@ -4,11 +4,11 @@ from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
 
-from codex_buddy import scheduler
+from codex_buddy.services import scheduler
 from codex_buddy.config import Config
-from codex_buddy.jobs import Jobs
-from codex_buddy.scheduler import prepare, tick
-from codex_buddy.store import Store
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.scheduler import prepare, tick
+from codex_buddy.storage.database import Database
 
 
 def test_same_minute_is_idempotent(monkeypatch):
@@ -32,7 +32,7 @@ def test_same_minute_is_idempotent(monkeypatch):
             },
         ),
     )
-    s = Store(":memory:")
+    s = Database(":memory:")
     jobs = Jobs(s)
     schedules = prepare(cfg)
     now = datetime(2026, 1, 1, 2, 0, tzinfo=UTC)

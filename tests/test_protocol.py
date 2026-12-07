@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from codex_buddy.protocol import ThreadSnapshot, require_request, verify_readonly_thread
-from codex_buddy.rpc import Rpc
+from codex_buddy.runtime.protocol import ThreadSnapshot, require_request, verify_readonly_thread
+from codex_buddy.runtime.rpc import Rpc
 
 
 def test_request_policy():

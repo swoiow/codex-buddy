@@ -3,10 +3,11 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.errors import EvidenceUnavailable
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.store import Store
+from codex_buddy.domain.errors import EvidenceUnavailable
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.storage.database import Database
 
 
 def job(**kw):
@@ -14,7 +15,7 @@ def job(**kw):
 
 
 def test_gate_and_early_completion():
-    store = Store(":memory:")
+    store = Database(":memory:")
     j = Jobs(store)
     a = j.enqueue(JobRequest.from_payload(job(role="backend")))
     b = j.enqueue(JobRequest.from_payload(job(role="auditor", depends_on=[a["id"]])))
@@ -30,7 +31,7 @@ def test_gate_and_early_completion():
 
 
 def test_uncertain_restart_blocks():
-    s = Store(":memory:")
+    s = Database(":memory:")
     j = Jobs(s)
     a = j.enqueue(JobRequest.from_payload(job()))
     j.claim("s", "app-server")
@@ -42,7 +43,7 @@ def test_uncertain_restart_blocks():
 
 
 def test_hook_single_predecessor():
-    s = Store(":memory:")
+    s = Database(":memory:")
     j = Jobs(s)
     a = j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
     j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
@@ -55,7 +56,7 @@ def test_hook_single_predecessor():
 
 
 def test_idempotency_and_role():
-    s = Store(":memory:")
+    s = Database(":memory:")
     j = Jobs(s)
     data = job()
     first = j.enqueue(JobRequest.from_payload(data))
@@ -70,7 +71,7 @@ def test_idempotency_and_role():
 
 @pytest.mark.parametrize("available", [True, False])
 def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
         jobs = Jobs(store)
         evidence = TurnEvidence(store)

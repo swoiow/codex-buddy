@@ -5,15 +5,16 @@ from uuid import uuid4
 import pytest
 from cells import json
 
-from codex_buddy.composition import CompletionPolicy, ModelChoice, SuperTeam, TeamComposition
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs, render_prompt
-from codex_buddy.models import ModelSelection
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store
-from codex_buddy.team import compile_team
+from codex_buddy.domain.composition import CompletionPolicy, ModelChoice, SuperTeam, TeamComposition
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.jobs import JobRequest, render_prompt
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.domain.models import ModelSelection
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
+from codex_buddy.domain.team import compile_team
 from codex_buddy.wire import project
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def plan():
@@ -60,7 +61,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
         db = str(tmp_path / "plans.db")
         authored = plan()
         team = SuperTeam.from_payload(authored)
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -79,7 +80,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -191,7 +192,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             allocations.append(selection)
             return f"thread-{len(allocations)}"
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -203,7 +204,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -247,7 +248,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -284,7 +285,7 @@ def test_revoked_provider_blocks_preparation_before_allocation(tmp_path):
         authored = multi_stage_plan()
         team = SuperTeam.from_payload(authored)
         root = str(tmp_path.resolve())
-        store = Store(str(tmp_path / "revoked.db"))
+        store = Database(str(tmp_path / "revoked.db"))
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -293,7 +294,7 @@ def test_revoked_provider_blocks_preparation_before_allocation(tmp_path):
         finally:
             store.close()
 
-        store = Store(str(tmp_path / "revoked.db"))
+        store = Database(str(tmp_path / "revoked.db"))
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -366,7 +367,7 @@ def test_selection_modes_and_completion_policy_have_one_authority():
     metadata = team.composition.assignment_metadata()["practice"]
     assert metadata.completion_policy is CompletionPolicy.RUNTIME_COMPLETED
 
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
         jobs = Jobs(store)
         with pytest.raises(ValueError):

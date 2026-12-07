@@ -5,20 +5,22 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from cells import json
 
-from codex_buddy.composition import SuperTeam
+from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.config import Config
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.replanning import Replanning, RevisionControl, RevisionRequest
-from codex_buddy.store import Store
-from codex_buddy.summary import WorkflowReports
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.services.replanning import Replanning
+from codex_buddy.domain.revision import RevisionControl, RevisionRequest
+from codex_buddy.storage.database import Database
+from codex_buddy.services.summary import WorkflowReports
 from codex_buddy.wire import project
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def context(path, root):
-    store = Store(path)
+    store = Database(path)
     jobs = Jobs(store)
     evidence = TurnEvidence(store)
     catalog = {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")}

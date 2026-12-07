@@ -3,8 +3,8 @@ import hashlib
 import pytest
 from mcp.types import CallToolResult, ImageContent, TextContent
 
-from codex_buddy.facts import normalize, prepare_providers
-from codex_buddy.store import encode
+from codex_buddy.runtime.facts import normalize, prepare_providers
+from codex_buddy.wire import encode
 
 
 def test_fact_policy_and_digest():

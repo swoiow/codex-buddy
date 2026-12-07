@@ -3,19 +3,19 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.errors import RuntimeTransportError
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store
-from codex_buddy.team import WorkflowManifest
+from codex_buddy.domain.errors import RuntimeTransportError
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
+from codex_buddy.domain.team import WorkflowManifest
 
 
 def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
     root = str(tmp_path.resolve())
 
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -72,7 +72,7 @@ def test_ambiguous_creation_is_not_replayed(tmp_path):
     root = str(tmp_path.resolve())
 
     async def scenario():
-        store = Store(":memory:")
+        store = Database(":memory:")
         try:
             jobs = Jobs(store)
             TurnEvidence(store)

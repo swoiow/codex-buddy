@@ -5,18 +5,19 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.composition import Assignment, RoleContent
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.planning import PlanningRequest
-from codex_buddy.profiles import ProfileKind, ProfileReference, ProfileSaveRequest
-from codex_buddy.replanning import RevisionRequest
-from codex_buddy.sessions import SessionCreateRequest
-from codex_buddy.store import Store
+from codex_buddy.domain.composition import Assignment, RoleContent
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.domain.planning import PlanningRequest
+from codex_buddy.domain.profiles import ProfileKind, ProfileReference, ProfileSaveRequest
+from codex_buddy.domain.revision import RevisionRequest
+from codex_buddy.domain.sessions import SessionCreateRequest
+from codex_buddy.storage.database import Database
 
 
 def test_job_identity_is_established_before_ledger_write():
     key, workflow = uuid4(), uuid4()
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
         jobs = Jobs(store)
         for fields in (

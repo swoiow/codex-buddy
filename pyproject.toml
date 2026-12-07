@@ -13,8 +13,8 @@ test = ["pytest>=8", "httpx>=0.28,<0.29"]
 
 [project.scripts]
 buddy-server = "codex_buddy.server:main"
-buddy-hook = "codex_buddy.hook:main"
-buddy-stop = "codex_buddy.stop:main"
+buddy-hook = "codex_buddy.hooks.reporter:main"
+buddy-stop = "codex_buddy.hooks.stop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/codex_buddy"]

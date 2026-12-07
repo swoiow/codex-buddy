@@ -4,14 +4,14 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.capabilities import capabilities
+from codex_buddy.services.capabilities import capabilities
 from codex_buddy.config import Config
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store
-from codex_buddy.team import WorkflowManifest
-from codex_buddy.workspaces import WorkspaceSpec, select_workspace
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.domain.workspaces import WorkspaceSpec, select_workspace
 
 
 def config(tmp_path):
@@ -67,7 +67,7 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
     async def run():
         cfg = config(tmp_path).validated()
         catalog = cfg.workspace_catalog
-        store = Store(":memory:")
+        store = Database(":memory:")
         try:
             jobs = Jobs(store)
             TurnEvidence(store)

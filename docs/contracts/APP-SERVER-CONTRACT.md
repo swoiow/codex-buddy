@@ -3,7 +3,7 @@
 Buddy uses a single RPC receive loop per owned thread. A dedicated thread
 must not have an independent competing writer. Method availability in
 Codex is not authorization in Buddy. The current allowlist is defined in
-[`protocol.py`](../../src/codex_buddy/protocol.py); there is no generic
+[`protocol.py`](../../src/codex_buddy/runtime/protocol.py); there is no generic
 RPC forwarding endpoint.
 
 | Method | Purpose |

@@ -3,18 +3,20 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
-from codex_buddy.sessions import SessionAction, SessionCreateRequest
-from codex_buddy.store import Store
-from codex_buddy.team import WorkflowManifest
-from codex_buddy.turns import LiveThread
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.domain.workflows import MAX_PENDING_THREADS
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
+from codex_buddy.storage.database import Database
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.domain.turns import LiveThread
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def setup(path, root, url="ws://127.0.0.1:32008"):
-    store = Store(path)
+    store = Database(path)
     jobs = Jobs(store)
     TurnEvidence(store)
     catalog = {"project": WorkspaceSpec(id="project", path=root, label="Project")}

@@ -11,11 +11,12 @@ from uuid import UUID
 from beeapi import AsyncApp, HTTPError, Request, Resources, ServiceContext, TaskStatus, WebSocket
 from cells import json
 
-from .approval import ApprovalBroker, ApprovalDecision
-from .capabilities import capabilities
-from .composition import SuperTeam
-from .config import Config
-from .errors import (
+from codex_buddy.services.approval import ApprovalBroker
+from codex_buddy.domain.approval import ApprovalDecision
+from codex_buddy.services.capabilities import capabilities
+from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.config import Config
+from codex_buddy.domain.errors import (
     DomainError,
     FactRejected,
     FactResultError,
@@ -26,26 +27,35 @@ from .errors import (
     RuntimeRejected,
     RuntimeTransportError,
 )
-from .events import validate_hook
-from .evidence import TurnEvidence
-from .facts import prepare_providers, retrieve
-from .jobs import JobRequest, JobState, JobTransport, Jobs
-from .model_catalog import ModelCatalog, ModelEntry
-from .models import ModelSelection
-from .network import origin_allowed
-from .planning import Planning, PlanningRequest
-from .profiles import ProfileConflict, ProfileSaveRequest, Profiles
-from .provisioning import ThreadProvisioning, provision_teams
-from .replanning import Replanning, RevisionControl, RevisionRequest
-from .rpc import discover_models, supervise
-from .scheduler import prepare, schedule_service
-from .sessions import SessionAction, SessionCreateRequest
-from .stop_control import StopSignal, decide_continuation
-from .store import Store, encode, project
-from .summary import WorkflowReports
-from .team import WorkflowManifest, submit_team
-from .turns import ThreadConnections, TurnCommand, control_turn
-from .workspaces import select_workspace
+from codex_buddy.domain.events import validate_hook
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.runtime.facts import prepare_providers, retrieve
+from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
+from codex_buddy.domain.models import ModelSelection
+from codex_buddy.network import origin_allowed
+from codex_buddy.services.planning import Planning
+from codex_buddy.domain.planning import PlanningRequest
+from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
+from codex_buddy.services.profiles import Profiles
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.runtime.provisioning import provision_teams
+from codex_buddy.services.replanning import Replanning
+from codex_buddy.domain.revision import RevisionControl, RevisionRequest
+from codex_buddy.runtime.rpc import discover_models, supervise
+from codex_buddy.services.scheduler import prepare, schedule_service
+from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
+from codex_buddy.domain.stop import StopSignal
+from codex_buddy.services.stop import decide_continuation
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode, project
+from codex_buddy.services.summary import WorkflowReports
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.services.team import submit_team
+from codex_buddy.runtime.turns import ThreadConnections, control_turn
+from codex_buddy.domain.turns import TurnCommand
+from codex_buddy.domain.workspaces import select_workspace
 
 
 def matches(actual: object, expected: str) -> bool:
@@ -80,7 +90,7 @@ class BuddyController:
         self.fact_slots = asyncio.Semaphore(2)
         self.model_catalog = ModelCatalog(cfg.model_providers, self.discover_provider_models)
         self.connections = ThreadConnections()
-        self.store: Store
+        self.store: Database
         self.jobs: Jobs
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
@@ -93,9 +103,9 @@ class BuddyController:
         return await discover_models(self.cfg, provider)
 
     @asynccontextmanager
-    async def events_resource(self, resources: Resources) -> AsyncIterator[Store]:
+    async def events_resource(self, resources: Resources) -> AsyncIterator[Database]:
         """Create and release the single ledger and its dependent services."""
-        self.store = Store(self.cfg.database)
+        self.store = Database(self.cfg.database)
         try:
             self.jobs = Jobs(self.store)
             self.profiles = Profiles(self.store)
@@ -132,7 +142,7 @@ class BuddyController:
             event = validate_hook(await request.json(), self.cfg.capture_text)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid event") from None
-        return {"seq": self.store.append(event).seq}
+        return {"seq": self.store.events.append(event).seq}
 
     def operator(self, request: Request) -> None:
         """Require enabled write mode and the operator credential."""
@@ -613,7 +623,7 @@ class BuddyController:
         # Read committed rows directly, so replay and live delivery share one cursor.
         # Bounded batches and send timeout isolate slow clients.
         while True:
-            batch = self.store.read(after)
+            batch = self.store.events.read(after)
             await asyncio.wait_for(ws.send_text(encode({"events": batch})), 5)
             if batch:
                 after = batch[-1]["seq"]

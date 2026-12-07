@@ -4,11 +4,13 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.roles import DEFAULT_ROLE_PROMPTS
-from codex_buddy.stop import continue_once
-from codex_buddy.stop_control import StopDisposition, StopReply, StopSignal, decide_continuation
-from codex_buddy.store import Store
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
+from codex_buddy.hooks.stop import continue_once
+from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
+from codex_buddy.services.stop import decide_continuation
+from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 
 
@@ -41,7 +43,7 @@ def test_opt_in_and_native_recursion_guard():
 
 
 def test_stop_claim_is_durable_and_never_replayed():
-    store = Store(":memory:")
+    store = Database(":memory:")
     try:
         jobs = Jobs(store)
         job = jobs.enqueue(
@@ -78,7 +80,7 @@ def test_stop_claim_is_durable_and_never_replayed():
 def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
     database = str(tmp_path / "stop.sqlite")
     signal = StopSignal.from_native(native_stop())
-    store = Store(database)
+    store = Database(database)
     try:
         jobs = Jobs(store)
         first, second = (
@@ -106,7 +108,7 @@ def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
     finally:
         store.close()
 
-    store = Store(database)
+    store = Database(database)
     try:
         jobs = Jobs(store)
         jobs.review(first["id"], "accepted", "Operator reconciled the native turn")

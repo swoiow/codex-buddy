@@ -4,14 +4,18 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.planning import Planning, PlanningRequest, parse_proposal
-from codex_buddy.profiles import ProfileSaveRequest, Profiles
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.sessions import SessionCreateRequest
-from codex_buddy.store import Store, encode, project
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.planning import Planning
+from codex_buddy.domain.planning import PlanningRequest, parse_proposal
+from codex_buddy.domain.profiles import ProfileSaveRequest
+from codex_buddy.services.profiles import Profiles
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.domain.sessions import SessionCreateRequest
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode, project
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def proposal():
@@ -88,7 +92,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
         catalog = {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")}
         url = "ws://127.0.0.1:32008"
         database = str(tmp_path / "planner.db")
-        store = Store(database)
+        store = Database(database)
         try:
             jobs = Jobs(store)
             evidence = TurnEvidence(store)
@@ -178,7 +182,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
         finally:
             store.close()
 
-        store = Store(database)
+        store = Database(database)
         try:
             jobs = Jobs(store)
             evidence = TurnEvidence(store)
@@ -204,7 +208,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
 def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, text, expected):
     async def scenario():
         root = str(tmp_path.resolve())
-        store = Store(":memory:")
+        store = Database(":memory:")
         try:
             jobs = Jobs(store)
             evidence = TurnEvidence(store)

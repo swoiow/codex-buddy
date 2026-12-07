@@ -6,18 +6,19 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
-from codex_buddy.binding import ExecutionMode
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import JobRequest, Jobs
-from codex_buddy.model_catalog import ModelCatalog, ModelEntry, read_models
-from codex_buddy.models import ModelSelection, verify_selection
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
-from codex_buddy.sessions import SessionCreateRequest
-from codex_buddy.store import Store
-from codex_buddy.team import WorkflowManifest
+from codex_buddy.domain.binding import ExecutionMode
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry, read_models
+from codex_buddy.domain.models import ModelSelection, verify_selection
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.runtime.rpc import create_workspace_thread, discover_models, run_connection
+from codex_buddy.domain.sessions import SessionCreateRequest
+from codex_buddy.storage.database import Database
+from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.wire import encode, project
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def test_provider_catalog_isolation_expiration_and_no_partial_publish():
@@ -106,7 +107,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
             calls.append((path, selection))
             return f"thread-{len(calls)}"
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -124,7 +125,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -140,7 +141,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -202,7 +203,7 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             mismatch[0] = True
             with pytest.raises(ValueError):
                 await create_workspace_thread(cfg, selection)
-            store = Store(":memory:")
+            store = Database(":memory:")
             try:
                 jobs = Jobs(store)
                 job = jobs.enqueue(

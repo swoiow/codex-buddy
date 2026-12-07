@@ -18,6 +18,11 @@ state their parameter and return contracts and carry domain objects through
 callers, not merely annotate an unstructured dictionary. Mandatory dependencies
 use normal module imports; optional adapters must have an actual product need.
 
+Place business contracts in `domain/`, repositories and connection ownership
+in `storage/`, application orchestration in `services/`, native runtime
+adapters in `runtime/`, and hook entry points in `hooks/`. Keep the root
+package for application assembly, configuration and shared utilities.
+Domain modules must not import persistence, services or native runtime adapters.
 Persistence repositories own SQL and row restoration. Services own business
 decisions and use explicit transaction scopes spanning repositories when necessary.
 Do not pass a database connection or raw SQL rows between domain services.

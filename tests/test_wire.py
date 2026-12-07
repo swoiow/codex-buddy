@@ -5,8 +5,8 @@ from uuid import uuid4
 import pytest
 from cells import json
 
-from codex_buddy.composition import Role, RoleContent
-from codex_buddy.models import ModelSelection
+from codex_buddy.domain.composition import Role, RoleContent
+from codex_buddy.domain.models import ModelSelection
 from codex_buddy.wire import construct_record, encode, project
 
 

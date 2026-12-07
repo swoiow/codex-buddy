@@ -12,9 +12,9 @@ pytest.importorskip("beeapi")
 httpx = pytest.importorskip("httpx")
 from codex_buddy.app import create_app
 from codex_buddy.config import Config
-from codex_buddy.jobs import Jobs
-from codex_buddy.store import encode
-from codex_buddy.workspaces import WorkspaceSpec
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.wire import encode
+from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def test_read_only_http():
