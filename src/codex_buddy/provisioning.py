@@ -5,14 +5,14 @@ from dataclasses import replace
 
 from cells import json
 
-from .binding import BindingOwner, ModelSelection, RuntimeBinding
-from .composition import allocation_map, allocation_selections, assignment_metadata, compile_plan
+from .binding import BindingOwner, RuntimeBinding
+from .composition import SuperTeam
 from .jobs import utcnow
-from .models import validate_selection
+from .models import ModelSelection, validate_selection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions
 from .store import encode
-from .team import submit_team, validate_workflow
+from .team import WorkflowManifest, compile_team, submit_team, validate_workflow
 from .workspaces import canonical_root
 
 
@@ -91,14 +91,19 @@ class ThreadProvisioning:
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
             raise ValueError("Static and provisioned thread ownership overlap")
 
-    def effective_plan(self, workflow, original):
-        """Return latest authorized plan and revision, leaving original intent immutable."""
+    def load_effective_team(
+        self, workflow: str, original: SuperTeam | None
+    ) -> tuple[SuperTeam | None, int]:
+        """Restore the latest authorized domain snapshot without mutating history."""
         row = self.db.execute(
             "SELECT revision,plan FROM plan_revisions WHERE workflow=? "
             "ORDER BY revision DESC LIMIT 1",
             (workflow,),
         ).fetchone()
-        return (json.loads(row["plan"]), row["revision"]) if row else (original, 1)
+        return (
+            (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"])
+            if row else (original, 1)
+        )
 
     def held(self, workflow):
         """Report the durable claim gate for a workflow."""
@@ -118,9 +123,10 @@ class ThreadProvisioning:
         runtime_url = result.pop("runtime_url")
         result["runtime_available"] = runtime_url == self.runtime_url
         result["selection"] = json.loads(result["selection"])
-        original = json.loads(result.pop("plan")) if row["plan"] else None
-        plan, revision = self.effective_plan(workflow, original)
-        if plan and plan["version"] == 2:
+        snapshot = result.pop("plan")
+        original = SuperTeam.from_payload(json.loads(snapshot)) if snapshot else None
+        team, revision = self.load_effective_team(workflow, original)
+        if team is not None:
             result.update(plan_revision=revision, held=self.held(workflow))
         result["threads"] = [
             dict(item)
@@ -135,18 +141,17 @@ class ThreadProvisioning:
                 thread["recovery_error"] = (
                     "runtime_unverified" if runtime_url is None else "runtime_changed"
                 )
-        if plan and plan["version"] == 2:
-            metadata = assignment_metadata(plan)
-            mapping = allocation_map(plan)
-            agents = {agent["id"]: agent for agent in plan["agents"]}
+        if team is not None:
+            composition = team.composition
+            shared = ModelSelection.from_payload(result["selection"])
             for thread in result["threads"]:
                 owner = thread["step"]
-                stages = [key for key, value in mapping.items() if value == owner]
+                selected = composition.agent(owner).resolve_selection(shared)
                 thread.update(
                     agent_id=owner,
-                    role_name=metadata[stages[0]]["role_name"],
-                    assignments=stages,
-                    selection=agents[owner].get("selection", result["selection"]),
+                    role_name=composition.role_for(owner).name,
+                    assignments=[item.id for item in composition.assignments_for(owner)],
+                    selection=selected.as_dict() if selected else {},
                 )
         return result
 
@@ -244,25 +249,35 @@ class ThreadProvisioning:
             raise ValueError("Invalid or duplicate provisioned thread")
         return thread_id
 
-    def enqueue(self, data, workspace, selection=None, *, plan=None):
-        """Validate and persist an immutable workflow before creating any thread."""
-        max_steps = 32 if plan and plan["version"] == 2 else MAX_DYNAMIC_STEPS
-        workflow, steps = validate_workflow(data, max_steps=max_steps)
-        if plan is not None:
-            plan, compiled = compile_plan(plan, providers=self.providers)
-            if compiled != {"id": workflow, "steps": steps}:
-                raise ValueError("Plan and manifest mismatch")
-        owners = (
-            list(dict.fromkeys(allocation_map(plan).values()))
-            if plan
-            else [step["id"] for step in steps]
+    def enqueue_plan(self, team: SuperTeam, workspace: str, selection=None):
+        """Persist a validated team and its execution projection together."""
+        return self._enqueue_prepared(compile_team(team), workspace, selection, team=team)
+
+    def enqueue(self, data, workspace, selection=None):
+        """Persist an explicit legacy workflow with independent per-step threads."""
+        workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
+        return self._enqueue_prepared(
+            {"id": workflow, "steps": steps}, workspace, selection, team=None
         )
-        manifest = encode({"id": workflow, "steps": steps})
-        selected = encode(
-            validate_selection(selection if selection is not None else {}, self.providers)
-        )
-        allocation_selections(plan, json.loads(selected), self.providers)
-        snapshot = encode(plan) if plan is not None else None
+
+    def _enqueue_prepared(
+        self, data: WorkflowManifest, workspace: str, selection, *, team: SuperTeam | None
+    ):
+        """Own allocation capacity and the immutable authorization transaction."""
+        workflow = data["id"]
+        shared = ModelSelection.from_payload(selection if selection is not None else {})
+        if shared is not None:
+            shared.authorize(self.providers)
+        if team is not None:
+            if self.workspace_ids and self.workspace_ids.get(workspace) != team.workspace_id:
+                raise ValueError("Plan workspace binding changed")
+            team.composition.allocation_selections(shared, providers=self.providers)
+            owners = list(dict.fromkeys(team.composition.allocation_map().values()))
+        else:
+            owners = [step["id"] for step in data["steps"]]
+        manifest = encode(data)
+        selected = encode(shared.as_dict() if shared else {})
+        snapshot = encode(team.to_payload()) if team is not None else None
         with self.db:
             existing = self.db.execute(
                 "SELECT manifest,workspace,selection,plan,runtime_url "
@@ -296,7 +311,7 @@ class ThreadProvisioning:
                     now,
                     selected,
                     snapshot,
-                    "native" if plan is not None else "read-only",
+                    "native" if team is not None else "read-only",
                     self.runtime_url,
                 ),
             )
@@ -331,10 +346,14 @@ class ThreadProvisioning:
             return
         workflow = row["id"]
         workspace = row["workspace"]
-        plan = json.loads(row["plan"]) if row["plan"] else None
         try:
+            team = SuperTeam.from_payload(json.loads(row["plan"])) if row["plan"] else None
             selection = validate_selection(json.loads(row["selection"]), self.providers)
-            bindings = allocation_selections(plan, selection, self.providers)
+            shared = ModelSelection.from_payload(selection)
+            bindings = (
+                team.composition.allocation_selections(shared, providers=self.providers)
+                if team is not None else {}
+            )
             allowed = (
                 row["runtime_url"] == self.runtime_url
                 and workspace in allowed_roots
@@ -358,7 +377,8 @@ class ThreadProvisioning:
         }
         manifest = json.loads(row["manifest"])
         mapping = (
-            allocation_map(plan) if plan else {item["id"]: item["id"] for item in manifest["steps"]}
+            team.composition.allocation_map() if team is not None
+            else {item["id"]: item["id"] for item in manifest["steps"]}
         )
         step = next((owner for owner in mapping.values() if owner in queued), None)
         if step is not None:
@@ -371,7 +391,10 @@ class ThreadProvisioning:
                 allocator = create_native if row["execution_mode"] == "native" else create
                 if allocator is None:
                     raise ValueError("Native allocation is not configured")
-                thread_id = await self.allocate(workspace, allocator, bindings.get(step, selection))
+                selected = bindings.get(step, shared)
+                thread_id = await self.allocate(
+                    workspace, allocator, selected.as_dict() if selected else {}
+                )
                 with self.db:
                     self.db.execute(
                         "UPDATE thread_provisions SET state='ready',thread_id=? "
@@ -402,7 +425,7 @@ class ThreadProvisioning:
         try:
             with self.db:
                 self.jobs.authorize_failure_policy(
-                    workflow, plan.get("failure_policy") if plan else None
+                    workflow, team.failure_policy.value if team and team.failure_policy else None
                 )
                 submit_team(
                     self.jobs,
@@ -410,7 +433,7 @@ class ThreadProvisioning:
                     manifest,
                     step_threads={key: assignments[owner] for key, owner in mapping.items()},
                     commit=False,
-                    assignments=(assignment_metadata(plan) if plan else None),
+                    assignments=(team.composition.assignment_metadata() if team else None),
                 )
                 self.db.execute(
                     "UPDATE dynamic_workflows SET state='submitted',updated=? WHERE id=?",
@@ -446,20 +469,16 @@ class ThreadProvisioning:
         ).fetchone()
         if row is None or row["runtime_url"] != self.runtime_url or row["recovery_error"]:
             raise ValueError("Runtime binding unavailable")
-        selection = json.loads(row["selection"])
-        plan = json.loads(row["plan"]) if row["plan"] else None
+        selection = ModelSelection.from_payload(json.loads(row["selection"]))
         owner_id, owner_kind = row["step"], "legacy_stage"
-        if plan:
-            if self.workspace_ids.get(row["workspace"]) != plan["workspace_id"]:
+        if row["plan"]:
+            team = SuperTeam.from_payload(json.loads(row["plan"]))
+            if self.workspace_ids.get(row["workspace"]) != team.workspace_id:
                 raise ValueError("Plan workspace binding changed")
-            if plan["version"] == 1:
-                owner_id = next(
-                    stage["agent_id"] for stage in plan["assignments"] if stage["id"] == owner_id
-                )
             owner_kind = "agent"
-            agent = next(item for item in plan["agents"] if item["id"] == owner_id)
-            selection = agent.get("selection", selection)
-        selected = validate_selection(selection, self.providers)
+            selection = team.composition.agent(owner_id).resolve_selection(selection)
+        if selection is not None:
+            selection.authorize(self.providers)
         return RuntimeBinding(
             BindingOwner(owner_kind, owner_id, row["id"]),
             thread,
@@ -467,7 +486,7 @@ class ThreadProvisioning:
             self.workspace_ids.get(row["workspace"]),
             row["workspace"],
             row["execution_mode"],
-            ModelSelection(**selected) if selected else None,
+            selection,
         )
 
     def selection_for_thread(self, thread):

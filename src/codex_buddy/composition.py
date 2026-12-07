@@ -33,6 +33,8 @@ type AgentSelection = ModelSelection | Literal["inherit"] | None
 
 
 class AssignmentMetadata(TypedDict):
+    """Stable execution projection of a domain assignment."""
+
     assignment_id: str
     agent_id: str
     role_id: str

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from cells import json
 
-from .composition import bounded_text, compile_plan, indexed
+from .composition import TeamComposition, bounded_text, normalize_role_content
 from .jobs import utcnow
 from .store import encode
 
@@ -23,27 +23,12 @@ def normalize_content(kind, content):
     if not isinstance(content, dict):
         raise ValueError("Invalid profile content")
     if kind == "role":
-        if set(content) != {"name", "base_prompt"}:
-            raise ValueError("Invalid role profile")
-        result = {
-            "name": bounded_text(content["name"], 100),
-            "base_prompt": bounded_text(content["base_prompt"], 8000),
-        }
+        result = normalize_role_content(content)
     elif kind == "team":
-        if set(content) != {"roles", "agents", "assignments"}:
-            raise ValueError("Invalid team profile")
         # @AI: Assets cannot bind a workspace, runtime, credentials or an execution ID.
-        indexed(content["agents"], {"id", "role_id"}, 8)
-        plan, _ = compile_plan(
-            {
-                "id": str(UUID(int=0)),
-                "version": 2,
-                "workspace_id": "template",
-                "objective": "Validate reusable team structure",
-                **content,
-            }
-        )
-        result = {key: plan[key] for key in ("roles", "agents", "assignments")}
+        composition = TeamComposition.from_payload(content, allow_selection=False)
+        composition.validate_context_budget("")
+        result = composition.to_payload()
     else:
         raise ValueError("Invalid profile kind")
     if len(encode(result).encode("utf-8")) > MAX_CONTENT_BYTES:

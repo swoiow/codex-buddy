@@ -4,7 +4,7 @@ from uuid import UUID
 
 from cells import json
 
-from .composition import bounded_text, compile_plan, identity
+from .composition import TeamComposition, bounded_text, identity
 from .jobs import utcnow
 from .store import encode
 
@@ -37,30 +37,15 @@ def parse_proposal(text, request):
     }:
         raise ValueError("Invalid proposal shape")
     rationale = bounded_text(data["rationale"], 2000)
-    if (
-        not isinstance(data["agents"], list)
-        or len(data["agents"]) > request["max_agents"]
-        or not isinstance(data["assignments"], list)
-        or len(data["assignments"]) > request["max_stages"]
-    ):
-        raise ValueError("Proposal exceeds requested budget")
-    if any(
-        not isinstance(agent, dict) or set(agent) != {"id", "role_id"} for agent in data["agents"]
-    ):
-        raise ValueError("Proposal cannot select execution settings")
-    plan, _ = compile_plan(
-        {
-            "id": request["id"],
-            "version": 2,
-            "workspace_id": request["workspace_id"],
-            "objective": request["objective"],
-            **{key: data[key] for key in ("roles", "agents", "assignments")},
-        }
+    composition = TeamComposition.from_payload(
+        {key: data[key] for key in ("roles", "agents", "assignments")},
+        max_agents=request["max_agents"],
+        max_stages=request["max_stages"],
+        allow_selection=False,
     )
-    return {
-        "rationale": rationale,
-        **{key: plan[key] for key in ("roles", "agents", "assignments")},
-    }
+    composition.validate_context_budget(request["objective"])
+    return {"rationale": rationale, **composition.to_payload()}
+
 
 
 class Planning:

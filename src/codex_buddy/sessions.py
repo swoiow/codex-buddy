@@ -5,9 +5,9 @@ from uuid import UUID
 
 from cells import json
 
-from .binding import BindingOwner, ModelSelection, RuntimeBinding
+from .binding import BindingOwner, RuntimeBinding
 from .jobs import utcnow
-from .models import validate_selection
+from .models import ModelSelection, validate_selection
 from .store import encode
 from .workspaces import canonical_root, select_workspace
 

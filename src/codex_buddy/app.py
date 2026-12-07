@@ -10,7 +10,7 @@ from cells import json
 
 from .approval import ApprovalBroker
 from .capabilities import capabilities
-from .composition import compile_plan
+from .composition import SuperTeam
 from .config import Config
 from .events import validate_hook
 from .evidence import TurnEvidence
@@ -419,11 +419,11 @@ def create_app(config=None):
             data = await request.json()
             workspace = select_workspace(catalog, data)
             selection = model_catalog.authorize(data.pop("selection", {}))
-            plan, manifest = compile_plan(data, providers=cfg.model_providers)
-            for agent in plan["agents"]:
-                if "selection" in agent:
-                    model_catalog.authorize(agent["selection"])
-            return provisioning.enqueue(manifest, workspace, selection, plan=plan)
+            team = SuperTeam.from_payload(data)
+            for agent in team.composition.agents:
+                if agent.selection != "inherit":
+                    model_catalog.authorize(agent.selection.as_dict() if agent.selection else {})
+            return provisioning.enqueue_plan(team, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
 
