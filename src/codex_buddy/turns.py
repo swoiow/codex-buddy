@@ -9,6 +9,8 @@ from .wire import project
 
 
 class TurnAction(StrEnum):
+    """Supported native turn controls."""
+
     STEER = "steer"
     INTERRUPT = "interrupt"
 
@@ -23,6 +25,7 @@ class TurnCommand:
     text: str | None = None
 
     def __post_init__(self) -> None:
+        """Enforce valid control authority before any native request."""
         if (
             not isinstance(self.thread_id, str)
             or not isinstance(self.turn_id, str)
@@ -57,7 +60,9 @@ class TurnConnection(Protocol):
     busy: bool
     active_turn: str | None
 
-    async def request(self, method: str, params: dict[str, object]) -> object: ...
+    async def request(self, method: str, params: dict[str, object]) -> object:
+        """Send a native request and return its correlated result."""
+        ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -73,6 +78,7 @@ class ThreadConnections:
     """Track live connection owners without creating a second dispatch engine."""
 
     def __init__(self) -> None:
+        """Initialize the single registry of owned live connections."""
         self._connections: dict[str, TurnConnection] = {}
 
     def attach(self, thread_id: str, rpc: TurnConnection) -> None:

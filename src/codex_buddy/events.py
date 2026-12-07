@@ -30,6 +30,8 @@ TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
 
 
 class EventSource(StrEnum):
+    """Origin of an observed event."""
+
     HOOK = "hook"
     APP_SERVER = "app-server"
 
