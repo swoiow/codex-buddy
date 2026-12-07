@@ -1,6 +1,7 @@
 """Native history pagination and evidence projection."""
 
 from hashlib import sha256
+
 from codex_buddy.domain.errors import EvidenceUnavailable
 from codex_buddy.domain.evidence import HistoryClient, HistoryProjection
 from codex_buddy.wire import project

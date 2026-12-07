@@ -4,6 +4,7 @@ from sqlite3 import Row
 from uuid import UUID
 
 from cells import json
+
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.composition import SuperTeam

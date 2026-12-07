@@ -7,11 +7,11 @@ import pytest
 
 from codex_buddy.domain.composition import Assignment, RoleContent
 from codex_buddy.domain.jobs import JobRequest
-from codex_buddy.services.jobs import Jobs
 from codex_buddy.domain.planning import PlanningRequest
 from codex_buddy.domain.profiles import ProfileKind, ProfileReference, ProfileSaveRequest
 from codex_buddy.domain.revision import RevisionRequest
 from codex_buddy.domain.sessions import SessionCreateRequest
+from codex_buddy.services.jobs import Jobs
 from codex_buddy.storage.database import Database
 
 

@@ -1,6 +1,5 @@
 """Workflow submission through the job ledger."""
 
-
 from codex_buddy.domain.composition import AssignmentMetadata
 from codex_buddy.domain.errors import WorkflowError
 from codex_buddy.domain.jobs import JobRequest

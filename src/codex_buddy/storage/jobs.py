@@ -4,6 +4,7 @@ from sqlite3 import Connection, Row
 from uuid import UUID
 
 from cells import json
+
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import AssignmentMetadata, CompletionPolicy, FailurePolicy
 from codex_buddy.domain.errors import JobConflict

@@ -5,9 +5,9 @@ from uuid import UUID, uuid4
 import pytest
 
 from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
-from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
 from codex_buddy.services.profiles import Profiles
 from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.storage.database import Database

@@ -10,6 +10,7 @@ from cells import json
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from codex_buddy.clock import utcnow
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.errors import (
@@ -20,11 +21,9 @@ from codex_buddy.domain.errors import (
     RuntimeTransportError,
 )
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.services.evidence import project_completed_turns
 from codex_buddy.domain.jobs import JobState, JobTransport, render_prompt
-from codex_buddy.clock import utcnow
-from codex_buddy.runtime.model_catalog import ModelEntry, read_models
 from codex_buddy.domain.models import ModelSelection, runtime_params, verify_selection
+from codex_buddy.runtime.model_catalog import ModelEntry, read_models
 from codex_buddy.runtime.protocol import (
     RpcResponse,
     RpcServerRequest,
@@ -34,6 +33,7 @@ from codex_buddy.runtime.protocol import (
     verify_native_thread,
     verify_readonly_thread,
 )
+from codex_buddy.services.evidence import project_completed_turns
 from codex_buddy.wire import encode, project
 
 

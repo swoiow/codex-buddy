@@ -15,10 +15,9 @@ from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult
 
-from codex_buddy.domain.errors import FactRejected, FactResultError, FactTransportError, InputError
 from codex_buddy.clock import utcnow
-from codex_buddy.wire import encode
-from codex_buddy.wire import construct_record
+from codex_buddy.domain.errors import FactRejected, FactResultError, FactTransportError, InputError
+from codex_buddy.wire import construct_record, encode
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

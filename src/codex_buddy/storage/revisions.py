@@ -4,10 +4,10 @@ from sqlite3 import Row
 from uuid import UUID
 
 from cells import json
+
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import SuperTeam
-from codex_buddy.domain.revision import RevisionRequest
-from codex_buddy.domain.revision import RevisionEvidence, RevisionRecord
+from codex_buddy.domain.revision import RevisionEvidence, RevisionRecord, RevisionRequest
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 

@@ -5,6 +5,7 @@ from typing import Self
 from uuid import UUID
 
 from cells import json
+
 from codex_buddy.domain.composition import (
     MAX_AGENTS,
     MAX_ASSIGNMENTS,

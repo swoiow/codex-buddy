@@ -1,6 +1,7 @@
 """Durable one-shot continuation authorization."""
 
 from collections.abc import Mapping
+
 from codex_buddy.domain.jobs import JobTransport, render_prompt
 from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
 from codex_buddy.services.jobs import Jobs

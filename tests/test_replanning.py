@@ -5,18 +5,18 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from cells import json
 
-from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.config import Config
-from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.domain.revision import RevisionControl, RevisionRequest
+from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.services.replanning import Replanning
-from codex_buddy.domain.revision import RevisionControl, RevisionRequest
-from codex_buddy.storage.database import Database
 from codex_buddy.services.summary import WorkflowReports
+from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
-from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def context(path, root):

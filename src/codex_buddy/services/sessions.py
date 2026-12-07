@@ -2,8 +2,8 @@
 
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from uuid import UUID
+
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
-from codex_buddy.domain.composition import identity
 from codex_buddy.domain.errors import (
     RuntimeProtocolError,
     RuntimeRejected,

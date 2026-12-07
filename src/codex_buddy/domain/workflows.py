@@ -3,6 +3,7 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
+
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.models import ModelSelection

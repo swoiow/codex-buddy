@@ -1,7 +1,8 @@
 """Planning job orchestration."""
 
 from uuid import UUID
-from codex_buddy.domain.composition import CompletionPolicy, identity
+
+from codex_buddy.domain.composition import CompletionPolicy
 from codex_buddy.domain.errors import PlanningConflict
 from codex_buddy.domain.jobs import JobKind, JobRequest
 from codex_buddy.domain.planning import INSTRUCTIONS, PlanningRequest, parse_proposal

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid5
+
 from codex_buddy.domain.composition import MAX_ASSIGNMENTS, MAX_PROMPT, SuperTeam, dependency_order
 from codex_buddy.domain.errors import WorkflowError
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS

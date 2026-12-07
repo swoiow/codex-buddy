@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from uuid import UUID
+
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import AssignmentMetadata, FailurePolicy
 from codex_buddy.domain.errors import JobConflict

@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 
 from codex_buddy.domain.errors import EvidenceUnavailable
-from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.storage.database import Database
 

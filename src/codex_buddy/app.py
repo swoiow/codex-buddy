@@ -11,11 +11,9 @@ from uuid import UUID
 from beeapi import AsyncApp, HTTPError, Request, Resources, ServiceContext, TaskStatus, WebSocket
 from cells import json
 
-from codex_buddy.services.approval import ApprovalBroker
-from codex_buddy.domain.approval import ApprovalDecision
-from codex_buddy.services.capabilities import capabilities
-from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.config import Config
+from codex_buddy.domain.approval import ApprovalDecision
+from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.errors import (
     DomainError,
     FactRejected,
@@ -28,34 +26,36 @@ from codex_buddy.domain.errors import (
     RuntimeTransportError,
 )
 from codex_buddy.domain.events import validate_hook
-from codex_buddy.services.evidence import TurnEvidence
-from codex_buddy.runtime.facts import prepare_providers, retrieve
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
-from codex_buddy.services.jobs import Jobs
-from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
 from codex_buddy.domain.models import ModelSelection
-from codex_buddy.network import origin_allowed
-from codex_buddy.services.planning import Planning
 from codex_buddy.domain.planning import PlanningRequest
 from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
-from codex_buddy.services.profiles import Profiles
-from codex_buddy.services.provisioning import ThreadProvisioning
-from codex_buddy.runtime.provisioning import provision_teams
-from codex_buddy.services.replanning import Replanning
 from codex_buddy.domain.revision import RevisionControl, RevisionRequest
-from codex_buddy.runtime.rpc import discover_models, supervise
-from codex_buddy.services.scheduler import prepare, schedule_service
 from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.domain.stop import StopSignal
-from codex_buddy.services.stop import decide_continuation
-from codex_buddy.storage.database import Database
-from codex_buddy.wire import encode, project
-from codex_buddy.services.summary import WorkflowReports
 from codex_buddy.domain.team import WorkflowManifest
-from codex_buddy.services.team import submit_team
-from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.domain.turns import TurnCommand
 from codex_buddy.domain.workspaces import select_workspace
+from codex_buddy.network import origin_allowed
+from codex_buddy.runtime.facts import prepare_providers, retrieve
+from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
+from codex_buddy.runtime.provisioning import provision_teams
+from codex_buddy.runtime.rpc import discover_models, supervise
+from codex_buddy.runtime.turns import ThreadConnections, control_turn
+from codex_buddy.services.approval import ApprovalBroker
+from codex_buddy.services.capabilities import capabilities
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.planning import Planning
+from codex_buddy.services.profiles import Profiles
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.services.replanning import Replanning
+from codex_buddy.services.scheduler import prepare, schedule_service
+from codex_buddy.services.stop import decide_continuation
+from codex_buddy.services.summary import WorkflowReports
+from codex_buddy.services.team import submit_team
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode, project
 
 
 def matches(actual: object, expected: str) -> bool:

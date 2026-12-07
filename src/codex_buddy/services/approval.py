@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from uuid import uuid7
 
 from cells import json
+
 from codex_buddy.domain.approval import (
     ApprovalAuditRecord,
     ApprovalAuditState,

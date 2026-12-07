@@ -1,9 +1,8 @@
 """SQLite reusable session persistence."""
 
-
 from cells import json
+
 from codex_buddy.clock import utcnow
-from codex_buddy.domain.composition import identity
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import SessionCreateRequest, SessionRecord
 from codex_buddy.storage.database import Database

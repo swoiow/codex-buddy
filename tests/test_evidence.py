@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.runtime.history import read_turn_evidence
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.storage.database import Database
 
 

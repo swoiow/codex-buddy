@@ -1,6 +1,5 @@
 """SQLite turn evidence persistence."""
 
-
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.evidence import EvidenceRecord, HistoryProjection
 from codex_buddy.storage.database import Database

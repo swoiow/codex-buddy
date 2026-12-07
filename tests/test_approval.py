@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
+from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 

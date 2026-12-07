@@ -3,16 +3,15 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
-from codex_buddy.domain.composition import CompletionPolicy, FailurePolicy
 from codex_buddy.config import Config
+from codex_buddy.domain.composition import CompletionPolicy, FailurePolicy
 from codex_buddy.domain.errors import SummaryConflict
 from codex_buddy.domain.evidence import EvidenceRecord
-from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
-from codex_buddy.wire import encode
-from codex_buddy.wire import project
+from codex_buddy.wire import encode, project
 
 
 TERMINAL_FAILURE = frozenset({JobState.FAILED, JobState.CANCELLED})

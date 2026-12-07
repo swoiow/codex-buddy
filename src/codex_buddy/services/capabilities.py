@@ -3,8 +3,8 @@
 from collections.abc import Mapping
 
 from codex_buddy.config import Config
-from codex_buddy.runtime.facts import FactProvider
 from codex_buddy.domain.workspaces import WorkspaceCatalog, public_workspaces
+from codex_buddy.runtime.facts import FactProvider
 
 
 def capabilities(

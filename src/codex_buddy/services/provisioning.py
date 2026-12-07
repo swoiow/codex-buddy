@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 from functools import partial
+
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.errors import (

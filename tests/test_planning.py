@@ -4,18 +4,18 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.domain.jobs import JobRequest
-from codex_buddy.services.jobs import Jobs
-from codex_buddy.services.planning import Planning
 from codex_buddy.domain.planning import PlanningRequest, parse_proposal
 from codex_buddy.domain.profiles import ProfileSaveRequest
+from codex_buddy.domain.sessions import SessionCreateRequest
+from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
 from codex_buddy.services.provisioning import ThreadProvisioning
-from codex_buddy.domain.sessions import SessionCreateRequest
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode, project
-from codex_buddy.domain.workspaces import WorkspaceSpec
 
 
 def proposal():

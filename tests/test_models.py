@@ -7,18 +7,18 @@ from cells import json
 from websockets.asyncio.server import serve
 
 from codex_buddy.domain.binding import ExecutionMode
-from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.domain.jobs import JobRequest
-from codex_buddy.services.jobs import Jobs
-from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry, read_models
 from codex_buddy.domain.models import ModelSelection, verify_selection
-from codex_buddy.services.provisioning import ThreadProvisioning
-from codex_buddy.runtime.rpc import create_workspace_thread, discover_models, run_connection
 from codex_buddy.domain.sessions import SessionCreateRequest
-from codex_buddy.storage.database import Database
 from codex_buddy.domain.team import WorkflowManifest
-from codex_buddy.wire import encode, project
 from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry, read_models
+from codex_buddy.runtime.rpc import create_workspace_thread, discover_models, run_connection
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode, project
 
 
 def test_provider_catalog_isolation_expiration_and_no_partial_publish():

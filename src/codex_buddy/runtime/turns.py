@@ -1,6 +1,7 @@
 """Owned thread connection registry and controls."""
 
 from typing import Protocol
+
 from codex_buddy.domain.errors import TurnConflict
 from codex_buddy.domain.turns import LiveThread, TurnAction, TurnCommand
 from codex_buddy.wire import project

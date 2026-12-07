@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Self
 from uuid import UUID
+
 from codex_buddy.domain.composition import bounded_text, identity
 from codex_buddy.domain.models import ModelSelection
 

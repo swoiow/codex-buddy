@@ -3,10 +3,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from codex_buddy.domain.jobs import JobRequest
-from codex_buddy.services.jobs import Jobs
-from codex_buddy.storage.database import Database
 from codex_buddy.domain.team import WorkflowManifest, workflow_job_id
+from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.team import submit_team
+from codex_buddy.storage.database import Database
 
 
 def test_independent_threads_and_join():

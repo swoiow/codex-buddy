@@ -8,8 +8,8 @@ from urllib.error import URLError
 from cells import json
 
 from codex_buddy.domain.events import Event, project_hook
-from codex_buddy.hooks.reporter import request
 from codex_buddy.domain.stop import StopReply, StopSignal
+from codex_buddy.hooks.reporter import request
 from codex_buddy.wire import encode
 
 

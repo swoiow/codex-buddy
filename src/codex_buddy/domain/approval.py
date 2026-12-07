@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
 from typing import Self
+
 from codex_buddy.domain.errors import ApprovalError
 from codex_buddy.wire import construct_record, encode
 

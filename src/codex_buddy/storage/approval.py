@@ -1,6 +1,5 @@
 """SQLite metadata-only approval audit."""
 
-
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.approval import (
     ApprovalAuditRecord,

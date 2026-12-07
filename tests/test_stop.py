@@ -5,10 +5,10 @@ from uuid import uuid4
 import pytest
 
 from codex_buddy.domain.jobs import JobRequest
-from codex_buddy.services.jobs import Jobs
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
-from codex_buddy.hooks.stop import continue_once
 from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
+from codex_buddy.hooks.stop import continue_once
+from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.stop import decide_continuation
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import project

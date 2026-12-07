@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol, Self
 from uuid import UUID
-from codex_buddy.domain.composition import AssignmentMetadata, CompletionPolicy, MAX_PROMPT
+
+from codex_buddy.domain.composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.evidence import EvidenceRecord
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS

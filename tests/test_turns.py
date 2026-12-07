@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.domain.turns import TurnAction, TurnCommand
+from codex_buddy.runtime.turns import ThreadConnections, control_turn
 
 
 def test_control_requires_current_turn():

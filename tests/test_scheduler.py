@@ -4,8 +4,8 @@ from zoneinfo import ZoneInfoNotFoundError
 
 import pytest
 
-from codex_buddy.services import scheduler
 from codex_buddy.config import Config
+from codex_buddy.services import scheduler
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.scheduler import prepare, tick
 from codex_buddy.storage.database import Database

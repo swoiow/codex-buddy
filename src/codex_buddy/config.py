@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 from cells.cli import get_env
 
 from codex_buddy.domain.models import validate_providers
-from codex_buddy.network import LocalPorts, default_origins
 from codex_buddy.domain.roles import load_role_prompts
 from codex_buddy.domain.workspaces import (
     WorkspaceCatalog,
@@ -17,6 +16,7 @@ from codex_buddy.domain.workspaces import (
     build_workspace_catalog,
     decode_workspace_specs,
 )
+from codex_buddy.network import LocalPorts, default_origins
 
 
 @dataclass(frozen=True)

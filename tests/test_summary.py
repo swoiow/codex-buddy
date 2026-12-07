@@ -4,18 +4,18 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.config import Config
-from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.jobs import JobRequest, JobState
+from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
-from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
-from codex_buddy.storage.database import Database
 from codex_buddy.services.summary import WorkflowReports
-from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.services.team import submit_team
-from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.storage.database import Database
 
 
 def config(database=":memory:"):

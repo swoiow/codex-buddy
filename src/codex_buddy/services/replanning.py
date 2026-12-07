@@ -7,15 +7,18 @@ from uuid import UUID
 from codex_buddy.domain.composition import CompletionPolicy, SuperTeam
 from codex_buddy.domain.errors import RevisionConflict
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState
-from codex_buddy.domain.workflows import MAX_PENDING_THREADS, WorkflowRecord
-from codex_buddy.services.provisioning import ThreadProvisioning
-from codex_buddy.domain.revision import MAX_REVISIONS, RevisionAction
-from codex_buddy.domain.revision import RevisionControl
-from codex_buddy.domain.revision import RevisionRequest
-from codex_buddy.domain.revision import RevisionEvidence
-from codex_buddy.wire import encode, project
+from codex_buddy.domain.revision import (
+    MAX_REVISIONS,
+    RevisionAction,
+    RevisionControl,
+    RevisionEvidence,
+    RevisionRequest,
+)
 from codex_buddy.domain.team import compile_team, workflow_job_id
+from codex_buddy.domain.workflows import MAX_PENDING_THREADS, WorkflowRecord
 from codex_buddy.domain.workspaces import canonical_root
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.wire import encode, project
 
 
 MAX_STAGE_IDENTITIES = 128

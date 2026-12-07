@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from uuid import UUID
 
 from cells import json
+
 from codex_buddy.domain.profiles import (
     ProfileHeader,
     ProfileKind,

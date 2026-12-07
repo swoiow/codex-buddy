@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Self
+
 from codex_buddy.domain.errors import TurnConflict
 
 
