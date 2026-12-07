@@ -7,6 +7,7 @@ const approval: ApprovalRequest = {
   id: 'fixture-approval', method: 'item/commandExecution/requestApproval',
   thread_id: 'primary-thread', turn_id: 'fixture-turn', digest: 'a'.repeat(64),
   params: { command: 'echo fixture', cwd: '/fixture' }, expires_in: 90,
+  allowed_decisions: ['accept','decline'], accept_error: null,
 }
 function jobFrom(body: NewJob): Job {
   return { ...body, state: 'queued', turn: null, evidence: null, workflow: null,
@@ -19,7 +20,8 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     requests: [] as string[], submissions: [] as NewJob[], teams: [] as WorkflowManifest[],
     reviews: [] as { id:string; decision:string; evidence:string }[],
     approvals: [approval], decisions: [] as object[],
-    failNextSubmission: false,
+    failNextSubmission: false, hookEnabled: true, activeTurn: null as string|null,
+    controls: [] as object[], rejectControl: false, rejectApproval: false, authorized: true, offline: false, captureText: true,
     staticThreads: true,
     compositionEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
     revision: null as RevisionState|null, revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
@@ -30,15 +32,15 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
     sessions: [] as ManagedSession[], creations: [] as object[], lifecycle: [] as string[],
   }
-  await page.route('**/health', route => route.fulfill({json:{status:'ok',mode:model.mode,managed_threads:['primary-thread']}}))
+  await page.route('**/health', route => model.offline ? route.abort('failed') : route.fulfill({json:{status:'ok',mode:model.mode,managed_threads:['primary-thread']}}))
   await page.route('**/api/v1/**', async route => {
     const request=route.request()
     const path=new URL(request.url()).pathname.slice('/api/v1/'.length)
     model.requests.push(request.method()+' '+path)
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
-    if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
+    if(!model.authorized||request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:model.hookEnabled,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -63,10 +65,10 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     }
     if(path==='threads'&&!model.staticThreads)return route.fulfill({json:{threads:[],configured_threads:[],default_thread:null,role_threads:{},capture_text:true,approvals_enabled:true}})
     if(path==='threads')return route.fulfill({json:{
-      threads:[{thread_id:'primary-thread',busy:false,active_turn:null}],
+      threads:[{thread_id:'primary-thread',busy:Boolean(model.activeTurn),active_turn:model.activeTurn}],
       configured_threads:['primary-thread','architect-thread','analyst-thread','backend-thread','frontend-thread','auditor-thread'],
       default_thread:'primary-thread',role_threads:{architect:'architect-thread',analyst:'analyst-thread',backend:'backend-thread',frontend:'frontend-thread',auditor:'auditor-thread'},
-      capture_text:true,approvals_enabled:true,
+      capture_text:model.captureText,approvals_enabled:true,
     }})
     if(path==='jobs'&&body){
       model.submissions.push(body)
@@ -83,7 +85,9 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path==='facts')return route.fulfill({json:{providers:[]}})
     if(path==='approvals')return route.fulfill({json:{pending:model.approvals,history:[]}})
     if(path==='approvals/decide'){
-      model.decisions.push(body);model.approvals=[]
+      model.decisions.push(body)
+      if(model.rejectApproval)return route.fulfill({status:409,json:{}})
+      model.approvals=[]
       return route.fulfill({json:{status:'decision_recorded'}})
     }
     if(path==='profiles'&&body){
@@ -173,6 +177,11 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
       const counts:Record<string,number>={}
       for(const job of sources)counts[job.state]=(counts[job.state]??0)+1
       return route.fulfill({json:{workflow_id:workflow,source_state:partial?'partial':accepted?(sources.some(job=>job.completion_policy==='runtime_completed')?'completed':'accepted'):'verifying',source_counts:counts,source_total:sources.length,failure_policy:model.reportPolicy,preparation:model.workflows.find(item=>item.id===workflow)??null,sources:sources.map(entry),summary:summary?entry(summary):null,summary_targets:canSummarize?[{session:'primary-thread',label:'Independent summary'}]:[],can_summarize:canSummarize}})
+    }
+    if(path==='turns/control'){
+      model.controls.push(body)
+      if(model.rejectControl||body.thread_id!=='primary-thread'||body.turn_id!==model.activeTurn)return route.fulfill({status:409,json:{}})
+      return route.fulfill({json:{status:'acknowledged'}})
     }
     if(path==='turns/evidence')return route.fulfill({json:{
       thread_id:body.thread_id,turn_id:body.turn_id,turn_status:'completed',state:'complete',
@@ -809,4 +818,139 @@ test('recovery blockage remains visible and prevents a new task on the original 
   expect(model.creations).toHaveLength(0)
   expect(stage.turn).toBeNull()
   expect(stage.state).toBe('queued')
+})
+
+test('active turn controls preserve exact identity and never mark runtime complete',async({page})=>{
+  const model=await fixture(page)
+  const job=jobFrom({id:'running-fixture',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Controlled turn'})
+  job.state='running';job.turn='turn-a';model.jobs.push(job);model.activeTurn='turn-a'
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+job.id).click()
+  await page.getByTestId('open-turn-control').click()
+  await expect(page.getByTestId('steer-turn')).toBeDisabled()
+  await page.getByTestId('steering-input').fill('Check the evidence')
+  await page.getByTestId('steer-turn').click()
+  await expect.poll(()=>model.controls.length).toBe(1)
+  expect(model.controls[0]).toEqual({thread_id:'primary-thread',turn_id:'turn-a',action:'steer',text:'Check the evidence'})
+  await expect(page.getByTestId('steering-input')).toHaveValue('')
+  expect(job.state).toBe('running')
+  model.rejectControl=true
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('interrupt-turn').click()
+  await expect(page.getByTestId('operator-error')).toBeVisible()
+  expect(model.controls[1]).toEqual({thread_id:'primary-thread',turn_id:'turn-a',action:'interrupt'})
+  expect(job.state).toBe('running')
+  await page.getByTestId('steering-input').fill('Stale input')
+  job.turn='turn-b';model.activeTurn='turn-b';model.rejectControl=false
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('steering-input')).toHaveValue('')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('interrupt-turn').click()
+  await expect.poll(()=>model.controls.length).toBe(3)
+  expect(model.controls[2]).toEqual({thread_id:'primary-thread',turn_id:'turn-b',action:'interrupt'})
+  expect(job.state).toBe('running')
+  model.activeTurn=null
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('open-turn-control')).toHaveCount(0)
+})
+
+test('decline-only and expired approvals never send unauthorized acceptance',async({page})=>{
+  const model=await fixture(page)
+  model.approvals=[{...approval,allowed_decisions:['decline'],accept_error:'Unsupported permission'}]
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-approvals').click()
+  const row=page.getByTestId('approval-'+approval.id)
+  await expect(row.getByTestId('approval-restriction')).toBeVisible()
+  await expect(row.getByTestId('approve-once')).toBeDisabled()
+  expect(model.decisions).toHaveLength(0)
+  model.rejectApproval=true
+  await row.getByTestId('decline-approval').click()
+  await expect(page.getByTestId('operator-error')).toBeVisible()
+  expect(model.decisions[0]).toEqual({id:approval.id,digest:approval.digest,decision:'decline'})
+  model.rejectApproval=false
+  await row.getByTestId('decline-approval').click()
+  await expect(row).toHaveCount(0)
+  expect(model.decisions).toHaveLength(2)
+})
+
+test('queued cancellation and uncertain failure require independent evidence',async({page})=>{
+  const model=await fixture(page)
+  const queued=jobFrom({id:'cancel-fixture',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Cancel before dispatch'})
+  const uncertain=jobFrom({id:'fail-fixture',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Reconcile failure'})
+  uncertain.state='uncertain';model.jobs.push(queued,uncertain)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+queued.id).click()
+  await page.getByTestId('open-review').click()
+  await expect(page.getByTestId('review-cancel')).toBeDisabled()
+  await page.getByTestId('review-evidence').fill('Cancelled before dispatch')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('review-cancel').click()
+  await expect.poll(()=>queued.state).toBe('cancelled')
+  expect(model.reviews[0]).toEqual({id:queued.id,decision:'cancelled',evidence:'Cancelled before dispatch'})
+  await page.getByTestId('task-row-'+uncertain.id).click()
+  await page.getByTestId('open-review').click()
+  await expect(page.getByTestId('review-fail')).toBeDisabled()
+  await page.getByTestId('review-evidence').fill('Verified runtime did not deliver')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('review-fail').click()
+  await expect.poll(()=>uncertain.state).toBe('failed')
+  expect(model.reviews[1]).toEqual({id:uncertain.id,decision:'failed',evidence:'Verified runtime did not deliver'})
+  expect(model.submissions).toHaveLength(0)
+})
+
+test('CLI continuation uses exact observed turn and respects advertised capability',async({page})=>{
+  const model=await fixture(page)
+  model.hookEnabled=false
+  const base={source:'hook',kind:'UserPromptSubmit',at:now}
+  await page.routeWebSocket('**/ws/v1/events',socket=>{
+    socket.onMessage(()=>socket.send(JSON.stringify({events:[
+      {...base,seq:1,session_id:'cli-session',turn_id:'cli-turn'},
+      {...base,seq:2,session_id:'primary-thread',turn_id:'managed-turn'},
+    ]})))
+  })
+  await page.goto('/')
+  await unlock(page)
+  await expect(page.getByTestId('mode-hook')).toBeDisabled()
+  await page.getByTestId('connections').click()
+  await page.getByTestId('observer-token').fill('fixture-read')
+  await page.getByTestId('connect-observer').click()
+  await page.getByTestId('nav-observer').click()
+  await expect(page.getByTestId('event-1')).toBeVisible()
+  model.hookEnabled=true
+  await page.getByTestId('nav-tasks').click()
+  await page.getByTestId('task-refresh').click()
+  await page.getByTestId('mode-hook').click()
+  await expect(page.getByTestId('hook-target').locator('option')).toHaveCount(2)
+  await page.getByTestId('hook-target').selectOption('1')
+  await page.getByTestId('task-instruction').fill('Continue the observed turn')
+  await page.getByTestId('queue-task').click()
+  await expect.poll(()=>model.submissions.length).toBe(1)
+  expect(model.submissions[0]).toMatchObject({session:'cli-session',transport:'hook',after_turn:'cli-turn'})
+  model.hookEnabled=false
+  await page.getByTestId('task-refresh').click()
+  await expect(page.getByTestId('mode-hook')).toBeDisabled()
+  await expect(page.getByTestId('queue-task')).toBeDisabled()
+  expect(model.submissions).toHaveLength(1)
+})
+
+test('ambiguous delivery reconciliation clears only the UI warning without replay',async({page})=>{
+  const model=await fixture(page)
+  model.failNextSubmission=true
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-instruction').fill('Inspect before new work')
+  await page.getByTestId('queue-task').click()
+  await expect(page.getByTestId('delivery-uncertain')).toBeVisible()
+  await expect(page.getByTestId('queue-task')).toBeDisabled()
+  page.once('dialog',dialog=>dialog.dismiss())
+  await page.getByTestId('reconcile-delivery').click()
+  await expect(page.getByTestId('delivery-uncertain')).toBeVisible()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('reconcile-delivery').click()
+  await expect(page.getByTestId('delivery-uncertain')).toHaveCount(0)
+  expect(model.submissions).toHaveLength(1)
+  await expect(page.getByTestId('task-row-'+model.jobs[0].id)).toBeVisible()
 })

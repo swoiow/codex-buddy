@@ -164,6 +164,9 @@ def test_unsupported_accept_never_resolves_the_pending_request():
                 "t",
             )
             item = broker.register(request)
+            pending = broker.list_pending()[0]
+            assert pending["allowed_decisions"] == ["decline"]
+            assert pending["accept_error"] == request.accept_error
             with pytest.raises(ValueError):
                 broker.decide(item.id, request.digest, ApprovalDecision.ACCEPT)
             assert not item.future.done()

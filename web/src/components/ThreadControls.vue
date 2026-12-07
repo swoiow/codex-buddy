@@ -9,7 +9,7 @@ const text=ref('')
 const threads=computed(()=>(operator.snapshot?.threads??[]).filter(thread=>!operator.sessions.some(item=>item.thread_id===thread.thread_id&&!item.available)))
 const target=computed(()=>threads.value.find(thread=>thread.thread_id===selected.value))
 watch(threads,items=>{if(!items.some(thread=>thread.thread_id===selected.value)){selected.value=items[0]?.thread_id??'';text.value=''}},{immediate:true})
-watch(selected,()=>text.value='')
+watch([selected,()=>target.value?.active_turn],()=>text.value='')
 async function control(action:'steer'|'interrupt'){
   const thread=target.value
   if(!thread?.active_turn||!thread.busy||!operator.canMutate)return

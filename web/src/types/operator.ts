@@ -11,6 +11,8 @@ export interface ApprovalRequest {
   digest: string
   params: Record<string, unknown>
   expires_in: number
+  allowed_decisions: ('accept' | 'decline')[]
+  accept_error: string | null
 }
 export interface ApprovalRecord {
   id: string

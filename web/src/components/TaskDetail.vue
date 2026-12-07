@@ -48,6 +48,7 @@ async function loadEvidence(attempt=0){
   }finally{if(reading===controller)reading=undefined}
 }
 watch(()=>props.job.id,()=>{review.value='';steering.value='';tab.value='Result'})
+watch(()=>target.value?.active_turn,()=>{steering.value=''})
 watch([()=>props.job.id,()=>props.job.turn,()=>props.job.state,()=>operator.status,()=>operator.snapshot?.capture_text],()=>void loadEvidence(),{immediate:true})
 onUnmounted(cancelRead)
 async function decide(decision:'accepted'|'failed'|'cancelled'){
@@ -93,8 +94,8 @@ async function control(action:'steer'|'interrupt'){
       <form v-if="['verifying','uncertain','queued'].includes(job.state)" class="grid gap-3" @submit.prevent>
         <label class="field">Independent review evidence<textarea data-testid="review-evidence" v-model="review" rows="4" maxlength="4000" placeholder="Test results, artifact references, independent findings…" :disabled="!canReview"></textarea></label>
         <div class="flex flex-wrap gap-2">
-          <template v-if="job.state!=='queued'"><button type="button" class="btn btn-primary" :disabled="!canReview||!review.trim()" data-testid="review-accept" @click="decide('accepted')">Accept with evidence</button><button type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('failed')">Mark failed</button></template>
-          <button v-else type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('cancelled')">Cancel queued task</button>
+          <template v-if="job.state!=='queued'"><button type="button" class="btn btn-primary" :disabled="!canReview||!review.trim()" data-testid="review-accept" @click="decide('accepted')">Accept with evidence</button><button data-testid="review-fail" type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('failed')">Mark failed</button></template>
+          <button v-else data-testid="review-cancel" type="button" class="btn btn-danger" :disabled="!canReview||!review.trim()" @click="decide('cancelled')">Cancel queued task</button>
         </div>
       </form>
     </div>
@@ -103,7 +104,7 @@ async function control(action:'steer'|'interrupt'){
       <dl class="grid gap-3 text-xs"><div><dt class="text-muted">Task ID</dt><dd class="mono">{{job.id}}</dd></div><div><dt class="text-muted">Session / thread</dt><dd class="mono">{{job.session}}</dd></div><div><dt class="text-muted">Turn</dt><dd class="mono">{{job.turn||'Not bound'}}</dd></div><div><dt class="text-muted">Eligible from</dt><dd>{{formatTime(job.due)}}</dd></div><div><dt class="text-muted">Completion policy</dt><dd>{{job.completion_policy}}</dd></div></dl>
       <div v-if="deps.length"><h4 class="section-title mb-2">Predecessors</h4><div v-for="dep in deps" :key="dep.id" class="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs"><span>{{dep.job?titleOf(dep.job):shortId(dep.id)+' · not in snapshot'}}</span><StatusPill :state="dep.job?displayJobState(dep.job):'unknown'"/></div></div>
     </div>
-    <details v-if="target && job.turn" class="mt-5 border-t border-line pt-3"><summary class="cursor-pointer font-medium">Control active turn</summary><label class="field mt-3">Steering input<textarea v-model="steering" rows="3" maxlength="16000"></textarea></label><div class="mt-2 flex flex-wrap gap-2"><button class="btn" :disabled="!operator.canMutate||!steering.trim()" @click="control('steer')">Steer</button><button class="btn btn-danger" :disabled="!operator.canMutate" @click="control('interrupt')">Interrupt</button></div></details>
+    <details v-if="target && job.turn" class="mt-5 border-t border-line pt-3"><summary data-testid="open-turn-control" class="cursor-pointer font-medium">Control active turn</summary><label class="field mt-3">Steering input<textarea data-testid="steering-input" v-model="steering" rows="3" maxlength="16000"></textarea></label><div class="mt-2 flex flex-wrap gap-2"><button data-testid="steer-turn" class="btn" :disabled="!operator.canMutate||!steering.trim()" @click="control('steer')">Steer</button><button data-testid="interrupt-turn" class="btn btn-danger" :disabled="!operator.canMutate" @click="control('interrupt')">Interrupt</button></div></details>
     <button v-if="tab!=='Evidence'&&['verifying','uncertain','queued'].includes(job.state)" class="btn mt-4" data-testid="open-review" @click="tab='Evidence'">{{job.state==='queued'?'Review / cancel':'Open independent review'}}</button>
   </div>
 </template>

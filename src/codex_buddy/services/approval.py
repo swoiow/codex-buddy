@@ -58,7 +58,7 @@ class ApprovalBroker:
         self.pending[item.id] = item
         return item
 
-    def list_pending(self):
+    def list_pending(self) -> list[dict[str, object]]:
         """Project exact pending payloads for authenticated operator review."""
         now = asyncio.get_running_loop().time()
         return [
@@ -70,6 +70,12 @@ class ApprovalBroker:
                 "digest": item.request.digest,
                 "params": json.loads(item.request.payload),
                 "expires_in": max(0, int(item.expires - now)),
+                "allowed_decisions": (
+                    [ApprovalDecision.DECLINE.value]
+                    if item.request.accept_error is not None
+                    else [ApprovalDecision.ACCEPT.value, ApprovalDecision.DECLINE.value]
+                ),
+                "accept_error": item.request.accept_error,
             }
             for item in self.pending.values()
             if not item.future.done() and item.expires > now
