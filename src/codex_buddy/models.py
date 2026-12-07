@@ -57,10 +57,6 @@ class ModelSelection:
         if self.provider is not None and self.provider not in providers:
             raise ValueError("Provider is not authorized")
 
-    def as_dict(self) -> dict[str, str | None]:
-        """Return the wire representation."""
-        return {"model": self.model, "provider": self.provider}
-
     def runtime_params(self) -> dict[str, str]:
         """Map explicit selection to Codex fields."""
         params = {"model": self.model}

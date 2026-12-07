@@ -254,7 +254,7 @@ class Jobs:
         policy = request.effective_completion_policy
         kind = request.kind.value
         metadata = (
-            encode(request.assignment.to_payload()) if request.assignment is not None else None
+            encode(request.assignment) if request.assignment is not None else None
         )
         due = request.due.isoformat() if request.due is not None else utcnow()
         old = self.get(key)
@@ -489,7 +489,7 @@ class Jobs:
                 session,
                 prompt,
                 encode(dependencies),
-                encode(assignment.to_payload()),
+                encode(assignment),
                 assignment.completion_policy.value,
                 key,
             ),

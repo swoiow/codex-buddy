@@ -47,7 +47,7 @@ class RevisionControl:
     def from_payload(cls, data: object) -> Self:
         """Decode the exact control command."""
         match data:
-            case {"action": str(action), "expected_revision": expected} if len(data) == 2:
+            case {"action": str(action), "expected_revision": expected, **unexpected} if not unexpected:
                 return cls(action=RevisionAction(action), expected_revision=expected)
             case _:
                 raise ValueError("Invalid revision control")
@@ -86,7 +86,8 @@ class RevisionRequest:
                 "boundary": str(boundary),
                 "reason": str(reason),
                 "assignments": list(items),
-            } if len(data) == 5 and 1 <= len(items) <= MAX_ASSIGNMENTS:
+                **unexpected,
+            } if not unexpected and 1 <= len(items) <= MAX_ASSIGNMENTS:
                 return cls(
                     id=UUID(key),
                     expected_revision=expected,
@@ -96,17 +97,6 @@ class RevisionRequest:
                 )
             case _:
                 raise ValueError("Invalid revision request")
-
-    def to_dict(self) -> dict[str, object]:
-        """Retain the authored assignment wire representation at persistence."""
-        return {
-            "id": self.id,
-            "expected_revision": self.expected_revision,
-            "boundary": self.boundary,
-            "reason": self.reason,
-            "assignments": [assignment.to_payload() for assignment in self.assignments],
-        }
-
 
 class Replanning:
     """Revise only never-dispatched stages on already allocated agent threads."""
@@ -172,7 +162,7 @@ class Replanning:
         except ValueError:
             authorized = False
         return {
-            "plan": plan.to_payload(),
+            "plan": project(plan),
             "revision": revision,
             "held": held,
             "boundary": self._boundary(stages),
@@ -337,7 +327,7 @@ class Replanning:
                     revision + 1,
                     request_id,
                     encode(request),
-                    encode(revised.to_payload()),
+                    encode(revised),
                     encode(evidence),
                     utcnow(),
                 ),

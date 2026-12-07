@@ -74,7 +74,8 @@ class PlanningRequest:
                 "max_agents": agents,
                 "max_stages": stages,
                 "profiles": list(refs),
-            } if len(data) == 7 and len(refs) <= 2:
+                **unexpected,
+            } if not unexpected and len(refs) <= 2:
                 return cls(
                     id=UUID(key),
                     session=session,
@@ -97,7 +98,7 @@ class PlanningProposal:
 
     def to_dict(self) -> dict[str, object]:
         """Expose the existing flat proposal wire shape."""
-        return {"rationale": self.rationale, **self.composition.to_payload()}
+        return {"rationale": self.rationale, **project(self.composition)}
 
 
 def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
@@ -111,7 +112,8 @@ def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
             "roles": roles,
             "agents": agents,
             "assignments": assignments,
-        } if len(data) == 4:
+            **unexpected,
+        } if not unexpected:
             composition = TeamComposition.from_payload(
                 {"roles": roles, "agents": agents, "assignments": assignments},
                 max_agents=request.max_agents,

@@ -11,7 +11,7 @@ from .jobs import utcnow
 from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions, SessionCreateRequest
-from .store import encode
+from .wire import encode, project
 from .team import WorkflowManifest, compile_team, submit_team
 from .workspaces import canonical_root
 
@@ -152,7 +152,7 @@ class ThreadProvisioning:
                     agent_id=owner,
                     role_name=composition.role_for(owner).name,
                     assignments=[item.id for item in composition.assignments_for(owner)],
-                    selection=selected.as_dict() if selected else {},
+                    selection=project(selected) if selected is not None else {},
                 )
         return result
 
@@ -271,10 +271,10 @@ class ThreadProvisioning:
             if shared is not None:
                 shared.authorize(self.providers)
             owners = [step.id for step in manifest.steps]
-        payload = manifest.to_payload()
+        payload = project(manifest)
         serialized_manifest = encode(payload)
-        selected = encode(shared.as_dict() if shared else {})
-        snapshot = encode(team.to_payload()) if team is not None else None
+        selected = encode(project(shared) if shared is not None else {})
+        snapshot = encode(team) if team is not None else None
         with self.db:
             existing = self.db.execute(
                 "SELECT manifest,workspace,selection,plan,runtime_url "
@@ -291,8 +291,8 @@ class ThreadProvisioning:
                 ) != (
                     payload,
                     workspace,
-                    shared.as_dict() if shared else {},
-                    team.to_payload() if team is not None else None,
+                    project(shared) if shared is not None else {},
+                    project(team) if team is not None else None,
                     self.runtime_url,
                 ):
                     raise ValueError("Dynamic workflow idempotency conflict")

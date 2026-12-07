@@ -8,6 +8,7 @@ from typing import Self
 from uuid import UUID
 
 from .models import ModelSelection
+from .wire import construct_record
 
 
 MAX_AGENTS = 8
@@ -49,17 +50,6 @@ class AssignmentMetadata:
     role_name: str
     stage: str
     completion_policy: CompletionPolicy
-
-    def to_payload(self) -> dict[str, str]:
-        """Serialize the execution evidence reference at the ledger boundary."""
-        return {
-            "assignment_id": self.assignment_id,
-            "agent_id": self.agent_id,
-            "role_id": self.role_id,
-            "role_name": self.role_name,
-            "stage": self.stage,
-            "completion_policy": self.completion_policy.value,
-        }
 
 
 def identity(value: object) -> str:
@@ -105,15 +95,6 @@ class RoleContent:
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "base_prompt", prompt)
 
-    @classmethod
-    def from_payload(cls, data: object) -> Self:
-        """Decode the role asset at its input boundary."""
-        return cls(**_record(data, {"name", "base_prompt"}))
-
-    def to_payload(self) -> dict[str, str]:
-        """Return the role asset wire shape."""
-        return {"name": self.name, "base_prompt": self.base_prompt}
-
 
 def dependency_order(graph: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
     """Validate a DAG and return deterministic predecessor-first order."""
@@ -153,15 +134,6 @@ class Role:
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "base_prompt", base_prompt)
 
-    @classmethod
-    def from_payload(cls, data: object) -> Self:
-        """Read a role declaration."""
-        return cls(**_record(data, {"id", "name", "base_prompt"}))
-
-    def to_payload(self) -> dict[str, object]:
-        """Serialize the domain declaration."""
-        return {"id": self.id, "name": self.name, "base_prompt": self.base_prompt}
-
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Agent:
@@ -195,12 +167,12 @@ class Agent:
             return None
         return self.selection
 
-    def to_payload(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """Keep inheritance distinct from explicit native defaults."""
         item = {"id": self.id, "role_id": self.role_id}
         if self.selection is not ModelChoice.INHERIT:
             selected = self.resolve_selection(None)
-            item["selection"] = selected.as_dict() if selected is not None else {}
+            item["selection"] = selected if selected is not None else {}
         return item
 
 
@@ -267,17 +239,17 @@ class Assignment:
             return self
         return replace(self, depends_on=(*self.depends_on, assignment_id))
 
-    def to_payload(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """Return a detached assignment snapshot."""
         return {
             "id": self.id,
             "agent_id": self.agent_id,
             "stage": self.stage,
             "task": self.task,
-            "acceptance": list(self.acceptance),
-            "depends_on": list(self.depends_on),
+            "acceptance": self.acceptance,
+            "depends_on": self.depends_on,
             **(
-                {"completion_policy": self.completion_policy.value}
+                {"completion_policy": self.completion_policy}
                 if self.completion_policy is not None
                 else {}
             ),
@@ -355,7 +327,7 @@ class TeamComposition:
         """Parse reusable structure with optional tighter planning budgets."""
         item = _record(data, {"roles", "agents", "assignments"})
         return cls(
-            roles=_parse_records(item["roles"], max_agents, Role.from_payload),
+            roles=_parse_records(item["roles"], max_agents, lambda value: construct_record(Role, value)),
             agents=_parse_records(
                 item["agents"],
                 max_agents,
@@ -363,14 +335,6 @@ class TeamComposition:
             ),
             assignments=_parse_records(item["assignments"], max_stages, Assignment.from_payload),
         )
-
-    def to_payload(self) -> dict[str, object]:
-        """Serialize detached declarations, not runtime state."""
-        return {
-            "roles": [role.to_payload() for role in self.roles],
-            "agents": [agent.to_payload() for agent in self.agents],
-            "assignments": [item.to_payload() for item in self.assignments],
-        }
 
     def agent(self, agent_id: str) -> Agent:
         """Resolve a member or reject an unknown identity."""
@@ -481,17 +445,19 @@ class SuperTeam:
             failure_policy=policy,
         )
 
-    def to_payload(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """Serialize a canonical detached authorization snapshot."""
         data = {
-            "id": str(self.id),
+            "id": self.id,
             "version": 2,
             "workspace_id": self.workspace_id,
             "objective": self.objective,
-            **self.composition.to_payload(),
+            "roles": self.composition.roles,
+            "agents": self.composition.agents,
+            "assignments": self.composition.assignments,
         }
         if self.failure_policy is not None:
-            data["failure_policy"] = self.failure_policy.value
+            data["failure_policy"] = self.failure_policy
         return data
 
     def context_for(self, assignment_id: str) -> AgentContext:

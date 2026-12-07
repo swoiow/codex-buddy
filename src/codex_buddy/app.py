@@ -164,7 +164,7 @@ def create_app(config=None):
                 None,
             )
             match data:
-                case {"action": str(action)} if len(data) == 1:
+                case {"action": str(action), **unexpected} if not unexpected:
                     return provisioning.sessions.transition(key, SessionAction(action), live)
                 case _:
                     raise ValueError("Invalid lifecycle action")
@@ -222,7 +222,7 @@ def create_app(config=None):
         try:
             data = await request.json()
             match data:
-                case {"id": str(approval_id), "digest": str(digest), "decision": str(decision)}:
+                case {"id": str(approval_id), "digest": str(digest), "decision": str(decision), **unexpected} if not unexpected:
                     approvals.decide(approval_id, digest, ApprovalDecision(decision))
                 case _:
                     raise ValueError("Invalid approval decision payload")

@@ -66,16 +66,16 @@ class WorkflowStep:
             due=datetime.fromisoformat(data["due"]) if "due" in data else None,
         )
 
-    def to_payload(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """Serialize only execution fields, not domain or runtime ownership."""
         data = {
             "id": self.id,
             "role": self.role,
             "prompt": self.prompt,
-            "depends_on": list(self.depends_on),
+            "depends_on": self.depends_on,
         }
         if self.due is not None:
-            data["due"] = self.due.isoformat()
+            data["due"] = self.due
         return data
 
 
@@ -110,10 +110,6 @@ class WorkflowManifest:
         if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
             raise ValueError("Invalid team size")
         return cls(id=UUID(data["id"]), steps=tuple(WorkflowStep.from_payload(s) for s in steps))
-
-    def to_payload(self) -> dict[str, object]:
-        """Project the canonical manifest at the persistence boundary."""
-        return {"id": str(self.id), "steps": [step.to_payload() for step in self.steps]}
 
 
 def compile_team(team: SuperTeam) -> WorkflowManifest:

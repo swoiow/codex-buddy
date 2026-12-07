@@ -237,7 +237,7 @@ class ManagedSessions:
         """Persist an idempotent creation request before any RPC side effect."""
         if request.selection is not None:
             request.selection.authorize(self.providers)
-        selected = encode(request.selection.as_dict() if request.selection is not None else {})
+        selected = encode(request.selection if request.selection is not None else {})
         key, name, workspace = str(request.id), request.name, request.workspace_id
         if workspace not in self.catalog:
             raise ValueError("Select an explicit workspace_id")

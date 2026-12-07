@@ -9,7 +9,7 @@ from cells import json
 
 from .composition import ModelChoice, RoleContent, TeamComposition, bounded_text
 from .jobs import utcnow
-from .store import encode
+from .wire import construct_record, encode
 
 
 MAX_PROFILES = 128
@@ -34,7 +34,7 @@ type ProfileContent = RoleContent | TeamComposition
 def _decode_content(kind: ProfileKind, data: object) -> ProfileContent:
     """Restore only the declared asset variant, never an executable team."""
     if kind is ProfileKind.ROLE:
-        return RoleContent.from_payload(data)
+        return construct_record(RoleContent, data)
     return TeamComposition.from_payload(data, allow_selection=False)
 
 
@@ -54,7 +54,7 @@ class ProfileReference:
     def from_payload(cls, data: object) -> Self:
         """Decode a profile reference at the request boundary."""
         match data:
-            case {"id": str(key), "revision": revision} if len(data) == 2:
+            case {"id": str(key), "revision": revision, **unexpected} if not unexpected:
                 return cls(id=UUID(key), revision=revision)
             case _:
                 raise ValueError("Invalid profile reference")
@@ -87,7 +87,7 @@ class ProfileSaveRequest:
                 team.validate_context_budget("")
             case _:
                 raise ValueError("Profile kind and content disagree")
-        if len(encode(self.content.to_payload()).encode("utf-8")) > MAX_CONTENT_BYTES:
+        if len(encode(self.content).encode("utf-8")) > MAX_CONTENT_BYTES:
             raise ValueError("Profile exceeds byte budget")
 
     @classmethod
@@ -100,7 +100,8 @@ class ProfileSaveRequest:
                 "name": str(name),
                 "content": content,
                 "expected_revision": expected,
-            } if len(data) == 5:
+                **unexpected,
+            } if not unexpected:
                 variant = ProfileKind(kind)
                 return cls(
                     id=UUID(key),
@@ -123,18 +124,6 @@ class ProfileRevision:
     name: str
     content: ProfileContent
     updated: str
-
-    def to_dict(self) -> dict[str, object]:
-        """Declare the public projection for Cells UniversalSerializer."""
-        return {
-            "id": self.id,
-            "revision": self.revision,
-            "kind": self.kind,
-            "name": self.name,
-            "content": self.content.to_payload(),
-            "updated": self.updated,
-        }
-
 
 class Profiles:
     """Store explicitly saved assets; never enqueue or allocate runtime work."""
@@ -231,7 +220,7 @@ class Profiles:
                     revision.revision,
                     revision.kind.value,
                     revision.name,
-                    encode(revision.content.to_payload()),
+                    encode(revision.content),
                     revision.updated,
                 ),
             )
