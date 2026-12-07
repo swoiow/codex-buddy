@@ -13,6 +13,7 @@ from cells import json
 
 from .composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy, FailurePolicy
 from .errors import JobConflict
+from .evidence_types import EvidenceRecord
 from .roles import DEFAULT_ROLE_PROMPTS
 from .store import Store, encode
 from .wire import project
@@ -98,9 +99,9 @@ class JobRecord:
 class EvidenceReader(Protocol):
     """Read the persisted projection for one exact native turn."""
 
-    def get(
+    def read(
         self, thread_id: str, turn_id: str, *, capture_text: bool = False
-    ) -> dict[str, object] | None:
+    ) -> EvidenceRecord | None:
         """Return captured evidence for the exact thread and turn, when available."""
         ...
 
@@ -764,16 +765,16 @@ class Jobs:
             if evidence is not None and predecessor.turn:
                 thread = predecessor.session
                 turn = predecessor.turn
-                projection = evidence.get(thread, turn, capture_text=capture_text)
+                projection = evidence.read(thread, turn, capture_text=capture_text)
                 if projection is not None:
-                    text = projection["text"]
+                    text = projection.text
                     runtime = HandoffResult(
-                        state=projection["state"],
-                        turn_status=projection["turn_status"],
-                        selection=projection["selection"],
+                        state=projection.state,
+                        turn_status=projection.turn_status,
+                        selection=projection.selection,
                         text=text[:limit] if text is not None else None,
-                        digest=projection["digest"],
-                        truncated=bool(projection["truncated"] or (text and len(text) > limit)),
+                        digest=projection.digest,
+                        truncated=bool(projection.truncated or (text and len(text) > limit)),
                     )
             result.append(
                 HandoffRecord(
@@ -855,8 +856,8 @@ class Jobs:
                 if evidence is not None and any(
                     item is not None
                     and item.turn
-                    and (projection := evidence.get(item.session, item.turn))
-                    and projection["state"] == "queued"
+                    and (projection := evidence.read(item.session, item.turn))
+                    and projection.state == "queued"
                     for item in predecessors
                 ):
                     continue
