@@ -323,16 +323,28 @@ class TeamComposition:
     ) -> Self:
         """Parse reusable structure with optional tighter planning budgets."""
         def decode(*, roles: object, agents: object, assignments: object) -> Self:
-            return cls(
-                roles=_parse_records(roles, max_agents, lambda value: construct_record(Role, value)),
-                agents=_parse_records(
-                    agents, max_agents,
-                    lambda value: Agent.from_payload(value, allow_selection=allow_selection),
-                ),
-                assignments=_parse_records(assignments, max_stages, Assignment.from_payload),
+            return cls.decode(
+                roles=roles, agents=agents, assignments=assignments,
+                max_agents=max_agents, max_stages=max_stages, allow_selection=allow_selection,
             )
 
         return construct_record(decode, data)
+
+    @classmethod
+    def decode(
+        cls, *, roles: object, agents: object, assignments: object,
+        max_agents: int = MAX_AGENTS, max_stages: int = MAX_ASSIGNMENTS,
+        allow_selection: bool = True,
+    ) -> Self:
+        """Decode the three declared collections without rebuilding a raw record."""
+        return cls(
+            roles=_parse_records(roles, max_agents, lambda value: construct_record(Role, value)),
+            agents=_parse_records(
+                agents, max_agents,
+                lambda value: Agent.from_payload(value, allow_selection=allow_selection),
+            ),
+            assignments=_parse_records(assignments, max_stages, Assignment.from_payload),
+        )
 
     def agent(self, agent_id: str) -> Agent:
         """Resolve a member or reject an unknown identity."""
@@ -436,8 +448,8 @@ class SuperTeam:
             policy = None if failure_policy is missing else FailurePolicy(failure_policy)
             return cls(
                 id=UUID(id), workspace_id=workspace_id, objective=objective,
-                composition=TeamComposition.from_payload(
-                    {"roles": roles, "agents": agents, "assignments": assignments}
+                composition=TeamComposition.decode(
+                    roles=roles, agents=agents, assignments=assignments
                 ),
                 failure_policy=policy,
             )

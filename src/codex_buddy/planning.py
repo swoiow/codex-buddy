@@ -114,8 +114,8 @@ def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
             "assignments": assignments,
             **unexpected,
         } if not unexpected:
-            composition = TeamComposition.from_payload(
-                {"roles": roles, "agents": agents, "assignments": assignments},
+            composition = TeamComposition.decode(
+                roles=roles, agents=agents, assignments=assignments,
                 max_agents=request.max_agents,
                 max_stages=request.max_stages,
                 allow_selection=False,
