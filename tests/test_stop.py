@@ -33,7 +33,7 @@ def test_opt_in_and_native_recursion_guard():
     assert not calls
     reply = continue_once(native_stop(), enabled=True, send=send)
     assert project(reply)["decision"] == "block"
-    assert calls[0][0]["stop_hook_active"] is False
+    assert calls[0][0].stop_hook_active is False
     assert calls[0][1] == "/api/v1/stop"
     with pytest.raises(ValueError):
         continue_once(native_stop(0), enabled=True, send=send)

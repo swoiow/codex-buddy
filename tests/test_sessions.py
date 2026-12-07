@@ -74,7 +74,7 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                 jobs.review(job["id"], "accepted", "verified")
             with pytest.raises(ValueError):
                 provision.sessions.transition(
-                    UUID(data["id"]), SessionAction.PAUSE, LiveThread(thread_id=thread, busy=True, active_turn="external")
+                    UUID(data["id"]), SessionAction.PAUSE, LiveThread(thread_id="owned-thread", busy=True, active_turn="external")
                 )
             assert (
                 provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)["state"]

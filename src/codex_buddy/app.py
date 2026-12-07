@@ -132,7 +132,7 @@ class BuddyController:
             event = validate_hook(await request.json(), self.cfg.capture_text)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid event") from None
-        return {"seq": self.store.append(event)["seq"]}
+        return {"seq": self.store.append(event).seq}
 
     def operator(self, request: Request) -> None:
         """Require enabled write mode and the operator credential."""

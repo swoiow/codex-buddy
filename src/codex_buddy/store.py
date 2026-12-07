@@ -7,14 +7,29 @@ from pathlib import Path
 
 from cells import json
 
+from dataclasses import dataclass
+
+from .events import Event
 from .wire import encode
 from .wire import project as project
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StoredEvent:
+    """Committed cursor and its restored observation."""
+
+    seq: int
+    event: Event
+
+    def to_dict(self) -> dict[str, object]:
+        """Retain the existing flat replay projection."""
+        return {"seq": self.seq, **self.event.to_dict()}
 
 
 class Store:
     """Persist events in SQLite with a committed replay cursor."""
 
-    def __init__(self, path):
+    def __init__(self, path: str) -> None:
         """Open the SQLite connection and initialize the event schema."""
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -35,27 +50,31 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
             yield
 
-    def close(self):
+    def close(self) -> None:
         """Release the owned SQLite connection."""
         self.db.close()
 
-    def append(self, event):
+    def append(self, event: Event) -> StoredEvent:
         """Commit an event idempotently and return its assigned sequence."""
         body = encode(event)
         with self.db:
             self.db.execute(
                 "INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?)",
-                (event["id"], event["session_id"], body),
+                (str(event.id), event.session_id, body),
             )
             row = self.db.execute(
-                "SELECT seq,body FROM events WHERE id=?", (event["id"],)
+                "SELECT seq,body FROM events WHERE id=?", (str(event.id),)
             ).fetchone()
-        return {"seq": row["seq"], **json.loads(row["body"])}
+        return StoredEvent(seq=row["seq"], event=Event.from_record(json.loads(row["body"])))
 
-    def read(self, after=0, limit=200):
+    def read_records(self, after: int = 0, limit: int = 200) -> tuple[StoredEvent, ...]:
         """Read a bounded ordered page after a committed cursor."""
         rows = self.db.execute(
             "SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT ?",
             (after, min(max(limit, 1), 500)),
         )
-        return [{"seq": r["seq"], **json.loads(r["body"])} for r in rows]
+        return tuple(StoredEvent(seq=r["seq"], event=Event.from_record(json.loads(r["body"]))) for r in rows)
+
+    def read(self, after: int = 0, limit: int = 200) -> list[dict[str, object]]:
+        """Project committed observations at the replay boundary."""
+        return project(self.read_records(after, limit))

@@ -7,7 +7,7 @@ from urllib.error import URLError
 
 from cells import json
 
-from .events import project_hook
+from .events import Event, project_hook
 from .hook import request
 from .stop_control import StopReply, StopSignal
 from .wire import encode
@@ -17,7 +17,7 @@ def continue_once(
     raw: object,
     *,
     enabled: bool,
-    send: Callable[[dict[str, object], str], object] = request,
+    send: Callable[[Event, str], object] = request,
 ) -> StopReply:
     """Send an explicitly enabled first Stop signal, and decode the single response."""
     if not enabled:

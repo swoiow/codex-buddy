@@ -1,6 +1,9 @@
 """Strict event projection; no tool arguments, environment or transcript paths."""
 
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Self
 from uuid import UUID, uuid7
 
 
@@ -26,15 +29,67 @@ FIELDS = ("session_id", "turn_id", "agent_id", "agent_type", "tool_name", "model
 TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
 
 
+class EventSource(StrEnum):
+    HOOK = "hook"
+    APP_SERVER = "app-server"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Event:
+    """Bounded observation; absent fields remain absent on the wire."""
+
+    id: UUID
+    source: EventSource
+    kind: str
+    session_id: str
+    at: str
+    turn_id: str | None = None
+    agent_id: str | None = None
+    agent_type: str | None = None
+    tool_name: str | None = None
+    model: str | None = None
+    prompt: str | None = None
+    last_assistant_message: str | None = None
+    delta: str | None = None
+    stop_hook_active: bool | None = None
+    status: str | None = None
+    item_id: str | None = None
+    item_type: str | None = None
+
+    def __post_init__(self) -> None:
+        """Ensure an observation has a valid identity and nonempty kind/session."""
+        if type(self.id) is not UUID or not isinstance(self.source, EventSource):
+            raise ValueError("Invalid event identity")
+        if (
+            not isinstance(self.kind, str) or not self.kind
+            or not isinstance(self.session_id, str) or not self.session_id
+        ):
+            raise ValueError("Invalid event kind or session")
+
+    def to_dict(self) -> dict[str, object]:
+        """Preserve the existing sparse flat envelope."""
+        return {
+            field.name: value for field in fields(self)
+            if (value := getattr(self, field.name)) is not None
+        }
+
+    @classmethod
+    def from_record(cls, data: object) -> Self:
+        """Restore persisted metadata without regenerating the timestamp or identity."""
+        if not isinstance(data, dict):
+            raise ValueError("Invalid persisted event")
+        return cls(**(data | {"id": UUID(data["id"]), "source": EventSource(data["source"])}))
+
+
 def project_hook(
     raw: object, capture_text: bool = False, event_id: UUID | None = None
-) -> dict[str, object]:
+) -> Event:
     """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")
     event = {
-        "id": str(event_id if event_id is not None else uuid7()),
-        "source": "hook",
+        "id": event_id if event_id is not None else uuid7(),
+        "source": EventSource.HOOK,
         "kind": raw["hook_event_name"],
         "at": datetime.now(UTC).isoformat(),
     }
@@ -51,10 +106,10 @@ def project_hook(
     match raw.get("stop_hook_active"):
         case True | False as active:
             event["stop_hook_active"] = active
-    return event
+    return Event(**event)
 
 
-def validate_hook(event, capture_text=False):
+def validate_hook(event: object, capture_text: bool = False) -> Event:
     """Validate an incoming hook envelope and reapply capture policy."""
     if not isinstance(event, dict) or event.get("source") != "hook":
         raise ValueError("invalid hook envelope")

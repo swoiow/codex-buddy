@@ -17,6 +17,7 @@ from .errors import (
     RuntimeRejected,
     RuntimeTransportError,
 )
+from .events import Event, EventSource
 from .evidence import project_completed_turns
 from .jobs import JobState, JobTransport, render_prompt, utcnow
 from .model_catalog import ModelEntry, read_models
@@ -190,8 +191,8 @@ class Rpc:
                     turn = {}
                 turn_id = p.get("turnId") or turn.get("id")
                 event = {
-                    "id": str(uuid7()),
-                    "source": "app-server",
+                    "id": uuid7(),
+                    "source": EventSource.APP_SERVER,
                     "kind": method[:128],
                     "session_id": thread,
                     "at": utcnow(),
@@ -232,7 +233,7 @@ class Rpc:
                     if self.active_turn in (None, turn_id):
                         self.busy = False
                         self.active_turn = None
-                self.store.append(event)
+                self.store.append(Event(**event))
         except WebSocketException as exc:
             raise RuntimeTransportError("Native receive failed") from exc
         finally:
@@ -583,24 +584,12 @@ async def supervise_connection(
             if on_blocked is not None:
                 on_blocked(cfg.thread_id, "history_unavailable")
             store.append(
-                {
-                    "id": str(uuid7()),
-                    "source": "app-server",
-                    "kind": "connection/recovery-blocked",
-                    "session_id": cfg.thread_id,
-                    "at": utcnow(),
-                }
+                Event(id=uuid7(), source=EventSource.APP_SERVER, kind="connection/recovery-blocked", session_id=cfg.thread_id, at=utcnow())
             )
             return
         except RuntimeTransportError:
             store.append(
-                {
-                    "id": str(uuid7()),
-                    "source": "app-server",
-                    "kind": "connection/retry",
-                    "session_id": cfg.thread_id,
-                    "at": utcnow(),
-                }
+                Event(id=uuid7(), source=EventSource.APP_SERVER, kind="connection/retry", session_id=cfg.thread_id, at=utcnow())
             )
         # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.
         await ctx.wait_or_stop(3)

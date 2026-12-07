@@ -8,7 +8,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cells import json
 
-from .events import project_hook
+from .events import Event, project_hook
 from .network import hook_base_url
 from .store import encode
 
@@ -21,7 +21,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(event, endpoint):
+def request(event: Event, endpoint: str) -> object:
     """Do not forward bearer credentials through redirects."""
     url = hook_base_url()
     target = urlsplit(url)
@@ -42,17 +42,18 @@ def request(event, endpoint):
         return json.loads(response.read(128001))
 
 
-def send(event):
+def send(event: Event) -> bool:
     """Submit an event and check the durable ingress acknowledgment."""
-    return isinstance(request(event, "/api/v1/hooks").get("seq"), int)
+    result = request(event, "/api/v1/hooks")
+    return isinstance(result, dict) and type(result.get("seq")) is int
 
 
-def report(raw):
+def report(raw: object) -> None:
     """Persist and deliver a projected event, retaining failed deliveries."""
     event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
     outbox = Path(os.getenv("BUDDY_OUTBOX", str(Path.home() / ".codex-buddy" / "outbox")))
     outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = outbox / (event["id"] + ".json")
+    path = outbox / (str(event.id) + ".json")
     # Persist before attempting delivery. Atomic rename prevents partial reads.
     tmp = path.with_suffix(".tmp")
     with tmp.open("x", encoding="utf-8") as f:
@@ -64,7 +65,7 @@ def report(raw):
         else:
             return
         for pending in sorted(outbox.glob("*.json"))[:1]:
-            if send(json.loads(pending.read_text(encoding="utf-8"))):
+            if send(Event.from_record(json.loads(pending.read_text(encoding="utf-8")))):
                 pending.unlink(missing_ok=True)
     except Exception:
         # @AI: Delivery failure must never steer Codex or print secrets.
