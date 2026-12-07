@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
@@ -66,7 +67,8 @@ class BuddyController:
         return await discover_models(self.cfg, provider)
 
     @asynccontextmanager
-    async def events_resource(self, resources: Resources):
+    async def events_resource(self, resources: Resources) -> AsyncIterator[Store]:
+        """Create and release the single ledger and its dependent services."""
         self.store = Store(self.cfg.database)
         try:
             self.jobs = Jobs(self.store)
@@ -82,6 +84,7 @@ class BuddyController:
             self.store.close()
 
     async def health(self, request: Request) -> object:
+        """Report the configured control-plane mode and owned threads."""
         return {
             "status": "ok",
             "mode": "write-enabled" if self.cfg.enable_write else "read-only",
@@ -89,6 +92,7 @@ class BuddyController:
         }
 
     async def hook(self, request: Request) -> object:
+        """Authenticate and persist a bounded native hook event."""
         if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
             raise HTTPError(401, "Unauthorized")
         try:
@@ -97,17 +101,20 @@ class BuddyController:
             raise HTTPError(400, "Invalid event") from None
         return {"seq": self.store.append(event)["seq"]}
 
-    def self.operator(self, request: Request) -> None:
+    def operator(self, request: Request) -> None:
+        """Require enabled write mode and the operator credential."""
         if not self.cfg.enable_write:
             raise HTTPError(403, "Write mode disabled")
         if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.operator_token):
             raise HTTPError(401, "Unauthorized")
 
     async def product_capabilities(self, request: Request) -> object:
+        """Return the capabilities authorized for this deployment."""
         self.operator(request)
         return capabilities(self.cfg, self.catalog, self.providers)
 
     async def models(self, request: Request) -> object:
+        """Discover models through the authorized runtime."""
         self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Model discovery is not enabled")
@@ -122,6 +129,7 @@ class BuddyController:
             raise HTTPError(502, "Model discovery failed") from None
 
     async def threads(self, request: Request) -> object:
+        """Return owned live and configured thread metadata."""
         self.operator(request)
         return {
             "threads": self.connections.list(),
@@ -133,10 +141,12 @@ class BuddyController:
         }
 
     async def managed_sessions(self, request: Request) -> object:
+        """List reusable sessions and observed live state."""
         self.operator(request)
         return {"sessions": self.provisioning.sessions.list(self.connections.list())}
 
     async def create_session(self, request: Request) -> object:
+        """Accept an authorized reusable-session creation command."""
         self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Reusable sessions are not enabled")
@@ -148,6 +158,7 @@ class BuddyController:
             raise HTTPError(400, "Invalid session or capacity exceeded") from None
 
     async def session_lifecycle(self, request: Request) -> object:
+        """Apply an explicit session lifecycle transition."""
         self.operator(request)
         try:
             data = await request.json()
@@ -168,6 +179,7 @@ class BuddyController:
             raise HTTPError(409, "Invalid or blocked session lifecycle action") from None
 
     async def turn_control(self, request: Request) -> object:
+        """Steer or interrupt the exact observed active turn."""
         self.operator(request)
         try:
             data = await request.json()
@@ -189,6 +201,7 @@ class BuddyController:
         return {"status": "acknowledged"}
 
     async def turn_evidence(self, request: Request) -> object:
+        """Return captured evidence for an authorized terminal turn."""
         self.operator(request)
         data = await request.json()
         if not isinstance(data, dict):
@@ -204,10 +217,12 @@ class BuddyController:
         return result
 
     async def approval_list(self, request: Request) -> object:
+        """Return pending approvals and durable audit metadata."""
         self.operator(request)
         return {"pending": self.approvals.list_pending(), "history": project(self.approvals.history())}
 
     async def approval_decide(self, request: Request) -> object:
+        """Record an authorized native approval decision."""
         self.operator(request)
         if not self.cfg.enable_approvals:
             raise HTTPError(403, "Manual approval mode disabled")
@@ -228,10 +243,12 @@ class BuddyController:
         return {"status": "decision_recorded"}
 
     async def list_jobs(self, request: Request) -> object:
+        """Return the bounded job ledger projection."""
         self.operator(request)
         return {"jobs": self.jobs.list()}
 
     async def enqueue(self, request: Request) -> object:
+        """Authorize and enqueue a standalone job."""
         self.operator(request)
         data = await request.json()
         try:
@@ -252,12 +269,14 @@ class BuddyController:
             raise HTTPError(400, "Invalid job or target") from None
 
     async def facts(self, request: Request) -> object:
+        """List deployment-owned fact provider identities."""
         self.operator(request)
         return {
             "providers": [{"name": name, "tool": spec["tool"]} for name, spec in self.providers.items()]
         }
 
     async def fact(self, request: Request) -> object:
+        """Retrieve a bounded result from one authorized provider."""
         self.operator(request)
         name = request.params["provider"]
         spec = self.providers.get(name)
@@ -277,10 +296,12 @@ class BuddyController:
                 ) from None
 
     async def dynamic_teams(self, request: Request) -> object:
+        """Return dynamic workflow preparation state."""
         self.operator(request)
         return {"enabled": bool(self.catalog), "workflows": self.provisioning.list()}
 
     async def dynamic_team(self, request: Request) -> object:
+        """Authorize a dynamic workflow and its runtime selection."""
         self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Dynamic teams are not enabled")
@@ -295,10 +316,12 @@ class BuddyController:
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
 
     async def list_profiles(self, request: Request) -> object:
+        """Return reusable role and team profile metadata."""
         self.operator(request)
         return {"profiles": project(self.profiles.list())}
 
     async def read_profile(self, request: Request) -> object:
+        """Return the current revision of a profile."""
         self.operator(request)
         try:
             result = self.profiles.get(UUID(request.params["profile_id"]))
@@ -309,6 +332,7 @@ class BuddyController:
         return project(result)
 
     async def read_profile_revision(self, request: Request) -> object:
+        """Return an exact immutable profile revision."""
         self.operator(request)
         try:
             revision = int(request.params["revision"])
@@ -320,6 +344,7 @@ class BuddyController:
         return project(result)
 
     async def save_profile(self, request: Request) -> object:
+        """Save an explicitly authorized profile revision."""
         self.operator(request)
         try:
             command = ProfileSaveRequest.from_payload(await request.json())
@@ -329,16 +354,19 @@ class BuddyController:
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid profile or capacity exceeded") from None
 
-    def self.planner_access(self, request: Request) -> None:
+    def planner_access(self, request: Request) -> None:
+        """Require planning capability and capture authority."""
         self.operator(request)
         if not self.catalog or not self.cfg.capture_text:
             raise HTTPError(403, "Planning requires an authorized workspace and text capture")
 
     async def list_planning(self, request: Request) -> object:
+        """Return current planning requests."""
         self.planner_access(request)
         return {"requests": self.planning.list()}
 
     async def start_planning(self, request: Request) -> object:
+        """Enqueue a bounded non-executable planning request."""
         self.planner_access(request)
         try:
             command = PlanningRequest.from_payload(await request.json())
@@ -347,6 +375,7 @@ class BuddyController:
             raise HTTPError(400, "Invalid planning request or session unavailable") from None
 
     async def read_planning(self, request: Request) -> object:
+        """Return the state of an exact planning request."""
         self.planner_access(request)
         try:
             result = self.planning.read(UUID(request.params["planning_id"]))
@@ -357,6 +386,7 @@ class BuddyController:
         return result
 
     async def read_revision(self, request: Request) -> object:
+        """Return the current effective plan revision."""
         self.operator(request)
         try:
             return Replanning(self.provisioning).read(UUID(request.params["workflow_id"]))
@@ -364,6 +394,7 @@ class BuddyController:
             raise HTTPError(409, "Revision unavailable for this workflow") from None
 
     async def read_revision_history(self, request: Request) -> object:
+        """Return an exact historical revision."""
         self.operator(request)
         try:
             result = Replanning(self.provisioning).history(
@@ -376,6 +407,7 @@ class BuddyController:
         return result
 
     async def control_revision(self, request: Request) -> object:
+        """Apply a bounded plan dispatch-control command."""
         self.operator(request)
         try:
             return Replanning(self.provisioning).control(
@@ -386,6 +418,7 @@ class BuddyController:
             raise HTTPError(409, "Revision control blocked") from None
 
     async def apply_revision(self, request: Request) -> object:
+        """Apply an authorized revision against the current boundary."""
         self.operator(request)
         try:
             return Replanning(self.provisioning).apply(
@@ -396,6 +429,7 @@ class BuddyController:
             raise HTTPError(409, "Revision blocked by stale boundary or invalid graph") from None
 
     async def submit_plan(self, request: Request) -> object:
+        """Authorize a composed plan and its model selections."""
         self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Adaptive composition is not enabled")
@@ -413,6 +447,7 @@ class BuddyController:
             raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
 
     async def read_plan(self, request: Request) -> object:
+        """Return the authorized plan snapshot."""
         self.operator(request)
         result = self.provisioning.read_plan(request.params["workflow_id"])
         if result is None:
@@ -420,6 +455,7 @@ class BuddyController:
         return result
 
     async def teams(self, request: Request) -> object:
+        """Submit a workflow using configured role threads."""
         self.operator(request)
         try:
             data = await request.json()
@@ -433,6 +469,7 @@ class BuddyController:
             raise HTTPError(400, "Invalid team workflow") from None
 
     async def workflow_report(self, request: Request) -> object:
+        """Return the current workflow report projection."""
         self.operator(request)
         reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
         try:
@@ -444,6 +481,7 @@ class BuddyController:
         return result
 
     async def queue_summary(self, request: Request) -> object:
+        """Enqueue an acceptance-gated workflow synthesis."""
         self.operator(request)
         data = await request.json()
         reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
@@ -457,6 +495,7 @@ class BuddyController:
             ) from None
 
     async def review(self, request: Request) -> object:
+        """Record an explicit operator decision and evidence."""
         self.operator(request)
         data = await request.json()
         try:
@@ -465,6 +504,7 @@ class BuddyController:
             raise HTTPError(400, "Invalid review") from None
 
     async def stop(self, request: Request) -> object:
+        """Resolve an authenticated native Stop signal."""
         if not self.cfg.enable_write:
             return {}
         if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
@@ -486,6 +526,7 @@ class BuddyController:
         )
 
     async def stream(self, ws: WebSocket) -> None:
+        """Replay committed events and stream subsequent events."""
         if not origin_allowed(ws.scope.get("headers", []), self.cfg.origins):
             await ws.close(code=1008)
             return
