@@ -6,10 +6,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .roles import load_role_prompts
 from .models import validate_providers
 from .network import LocalPorts, default_origins
-from .workspaces import WorkspaceCatalog, WorkspaceSpec, build_workspace_catalog, decode_workspace_specs
+from .roles import load_role_prompts
+from .workspaces import (
+    WorkspaceCatalog,
+    WorkspaceSpec,
+    build_workspace_catalog,
+    decode_workspace_specs,
+)
 
 
 @dataclass(frozen=True)
@@ -45,7 +50,11 @@ class Config:
 
     def __post_init__(self) -> None:
         """Build the immutable workspace authority once for this configuration."""
-        object.__setattr__(self, "workspace_catalog", build_workspace_catalog(self.workspaces, self.dynamic_workspace))
+        object.__setattr__(
+            self,
+            "workspace_catalog",
+            build_workspace_catalog(self.workspaces, self.dynamic_workspace),
+        )
 
     @classmethod
     def load(cls):

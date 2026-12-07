@@ -47,12 +47,12 @@ type WorkspaceCatalog = Mapping[str, WorkspaceSpec]
 
 def decode_workspace_specs(data: Mapping[str, object]) -> tuple[WorkspaceSpec, ...]:
     """Decode TOML workspace tables into immutable workspace declarations."""
+
     def decode(key: str, *, path: str, label: str | None = None) -> WorkspaceSpec:
         return WorkspaceSpec(id=key, path=path, label=key if label is None else label)
 
     return tuple(
-        construct_record(lambda **fields: decode(key, **fields), spec)
-        for key, spec in data.items()
+        construct_record(lambda **fields: decode(key, **fields), spec) for key, spec in data.items()
     )
 
 
@@ -108,4 +108,6 @@ class PublicWorkspace:
 
 def public_workspaces(catalog: WorkspaceCatalog) -> list[dict[str, str]]:
     """Return the browser projection of workspace identities, labels and policy."""
-    return project(tuple(PublicWorkspace(id=item.id, label=item.label) for item in catalog.values()))
+    return project(
+        tuple(PublicWorkspace(id=item.id, label=item.label) for item in catalog.values())
+    )

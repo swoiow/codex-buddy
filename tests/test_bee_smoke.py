@@ -231,7 +231,9 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 app_server_url=f"ws://127.0.0.1:{port}",
                 capture_text=True,
                 enable_approvals=True,
-                workspaces=(WorkspaceSpec(id="project", path=str(tmp_path.resolve()), label="Project"),),
+                workspaces=(
+                    WorkspaceSpec(id="project", path=str(tmp_path.resolve()), label="Project"),
+                ),
             )
             app = create_app(cfg)
             await app.start()

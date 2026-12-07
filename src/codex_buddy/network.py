@@ -51,7 +51,9 @@ def hook_base_url():
     override = os.getenv("BUDDY_URL")
     if override is not None:
         return override
-    return f"http://127.0.0.1:{API_PORT.convert(os.getenv('BUDDY_API_PORT', str(DEFAULT_API_PORT)))}"
+    return (
+        f"http://127.0.0.1:{API_PORT.convert(os.getenv('BUDDY_API_PORT', str(DEFAULT_API_PORT)))}"
+    )
 
 
 def origin_allowed(headers, allowed):

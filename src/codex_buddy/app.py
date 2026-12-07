@@ -510,11 +510,15 @@ def create_app(config=None):
             validate_hook(data, False)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
-        return project(decide_continuation(
-            signal, jobs,
-            managed=signal.session_id in cfg.managed_threads or provisioning.owns(signal.session_id),
-            role_prompts=cfg.role_prompts,
-        ))
+        return project(
+            decide_continuation(
+                signal,
+                jobs,
+                managed=signal.session_id in cfg.managed_threads
+                or provisioning.owns(signal.session_id),
+                role_prompts=cfg.role_prompts,
+            )
+        )
 
     def register_thread(index, thread):
         owned = replace(cfg, thread_id=thread)

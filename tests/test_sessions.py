@@ -3,13 +3,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
 from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store
 from codex_buddy.team import WorkflowManifest
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 def setup(path, root, url="ws://127.0.0.1:32008"):
@@ -76,7 +76,8 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                     UUID(data["id"]), SessionAction.PAUSE, {"busy": True, "active_turn": "external"}
                 )
             assert (
-                provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)["state"] == "paused"
+                provision.sessions.transition(UUID(data["id"]), SessionAction.PAUSE)["state"]
+                == "paused"
             )
             assert not provision.sessions.eligible("owned-thread")
             assert not provision.sessions.active({root})

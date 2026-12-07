@@ -56,7 +56,9 @@ def test_catalog_authority_and_projection(tmp_path):
     with pytest.raises(ValueError):
         replace(cfg, enable_write=False).validated()
     with pytest.raises(ValueError):
-        replace(cfg, workspaces=(WorkspaceSpec(id="bad", path="relative", label="Bad"),)).validated()
+        replace(
+            cfg, workspaces=(WorkspaceSpec(id="bad", path="relative", label="Bad"),)
+        ).validated()
     with pytest.raises(ValueError):
         replace(cfg, dynamic_workspace=str(tmp_path / "alpha")).validated()
 

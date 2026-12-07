@@ -5,7 +5,6 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
-from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -20,6 +19,7 @@ from codex_buddy.rpc import (
 from codex_buddy.store import Store, encode
 from codex_buddy.team import WorkflowManifest
 from codex_buddy.turns import ThreadConnections
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 class Context:

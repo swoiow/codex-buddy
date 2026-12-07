@@ -5,7 +5,6 @@ from uuid import uuid4
 import pytest
 from cells import json
 
-from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.composition import CompletionPolicy, ModelChoice, SuperTeam, TeamComposition
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs, render_prompt
@@ -14,6 +13,7 @@ from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
 from codex_buddy.team import compile_team
 from codex_buddy.wire import project
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 def plan():

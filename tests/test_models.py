@@ -6,7 +6,6 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
-from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
@@ -18,6 +17,7 @@ from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.store import Store
 from codex_buddy.team import WorkflowManifest
 from codex_buddy.wire import encode, project
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 def test_provider_catalog_isolation_expiration_and_no_partial_publish():

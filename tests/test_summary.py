@@ -4,7 +4,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -14,6 +13,7 @@ from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store
 from codex_buddy.summary import WorkflowReports
 from codex_buddy.team import WorkflowManifest, submit_team
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 def config(database=":memory:"):
@@ -155,7 +155,9 @@ def test_failed_source_and_capture_policy():
         enabled = WorkflowReports(
             jobs, evidence, provision, replace(reports.cfg, capture_text=True)
         )
-        assert enabled.read(UUID(data["id"]))["sources"][0]["runtime"]["text"] == "Captured analysis"
+        assert (
+            enabled.read(UUID(data["id"]))["sources"][0]["runtime"]["text"] == "Captured analysis"
+        )
         assert jobs.claim(b["session"], "app-server") is None
         with pytest.raises(ValueError):
             reports.enqueue(UUID(data["id"]), reports.cfg.thread_id)

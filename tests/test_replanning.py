@@ -5,7 +5,6 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from cells import json
 
-from codex_buddy.workspaces import WorkspaceSpec
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -15,6 +14,7 @@ from codex_buddy.replanning import Replanning, RevisionControl, RevisionRequest
 from codex_buddy.store import Store
 from codex_buddy.summary import WorkflowReports
 from codex_buddy.wire import project
+from codex_buddy.workspaces import WorkspaceSpec
 
 
 def context(path, root):
@@ -141,7 +141,9 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             assert jobs.claim(review["session"], "app-server") is None
             assert replanning.history(UUID(key), 1)["plan"] == original
             assert replanning.history(UUID(key), 2)["evidence"][0]["job_id"] == first["id"]
-            assert replanning.history(UUID(key), 2)["evidence"][0]["evidence"] == immutable["evidence"]
+            assert (
+                replanning.history(UUID(key), 2)["evidence"][0]["evidence"] == immutable["evidence"]
+            )
             assert len(jobs.workflow_jobs(key)) == 3
             assert provision.get(key)["plan_revision"] == 2
             assert provision.get(key)["held"]

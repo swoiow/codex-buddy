@@ -26,7 +26,9 @@ FIELDS = ("session_id", "turn_id", "agent_id", "agent_type", "tool_name", "model
 TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
 
 
-def project_hook(raw: object, capture_text: bool = False, event_id: UUID | None = None) -> dict[str, object]:
+def project_hook(
+    raw: object, capture_text: bool = False, event_id: UUID | None = None
+) -> dict[str, object]:
     """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
         raise ValueError("unsupported hook")

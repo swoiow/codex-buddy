@@ -13,7 +13,12 @@ from codex_buddy.wire import project
 
 
 def native_stop(active=False):
-    return {"hook_event_name": "Stop", "session_id": "s", "turn_id": "t", "stop_hook_active": active}
+    return {
+        "hook_event_name": "Stop",
+        "session_id": "s",
+        "turn_id": "t",
+        "stop_hook_active": active,
+    }
 
 
 def test_opt_in_and_native_recursion_guard():
@@ -39,15 +44,32 @@ def test_stop_claim_is_durable_and_never_replayed():
     store = Store(":memory:")
     try:
         jobs = Jobs(store)
-        job = jobs.enqueue(JobRequest.from_payload({
-            "id": str(uuid4()), "session": "s", "transport": "hook",
-            "after_turn": "t", "prompt": "Run one authorized step",
-        }))
+        job = jobs.enqueue(
+            JobRequest.from_payload(
+                {
+                    "id": str(uuid4()),
+                    "session": "s",
+                    "transport": "hook",
+                    "after_turn": "t",
+                    "prompt": "Run one authorized step",
+                }
+            )
+        )
         signal = StopSignal.from_native(native_stop())
-        assert project(decide_continuation(signal, jobs, managed=True, role_prompts=DEFAULT_ROLE_PROMPTS)) == {}
+        assert (
+            project(
+                decide_continuation(signal, jobs, managed=True, role_prompts=DEFAULT_ROLE_PROMPTS)
+            )
+            == {}
+        )
         reply = decide_continuation(signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS)
         assert project(reply)["decision"] == "block"
         assert jobs.get(job["id"])["state"] == "uncertain"
-        assert project(decide_continuation(signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS)) == {}
+        assert (
+            project(
+                decide_continuation(signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS)
+            )
+            == {}
+        )
     finally:
         store.close()

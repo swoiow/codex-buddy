@@ -21,8 +21,10 @@ class StopSignal:
         """Decode a Codex Stop hook; reject missing or malformed identities."""
         match data:
             case {
-                "hook_event_name": "Stop", "session_id": str(session),
-                "turn_id": str(turn), "stop_hook_active": True | False as active,
+                "hook_event_name": "Stop",
+                "session_id": str(session),
+                "turn_id": str(turn),
+                "stop_hook_active": True | False as active,
             } if 0 < len(session) <= 256 and 0 < len(turn) <= 256:
                 return cls(session_id=session, turn_id=turn, already_continued=active)
             case _:
@@ -33,8 +35,11 @@ class StopSignal:
         """Decode the authenticated Buddy hook envelope without guessing the guard."""
         match event:
             case {
-                "source": "hook", "kind": "Stop", "session_id": str(session),
-                "turn_id": str(turn), "stop_hook_active": True | False as active,
+                "source": "hook",
+                "kind": "Stop",
+                "session_id": str(session),
+                "turn_id": str(turn),
+                "stop_hook_active": True | False as active,
             } if 0 < len(session) <= 256 and 0 < len(turn) <= 256:
                 return cls(session_id=session, turn_id=turn, already_continued=active)
             case _:
