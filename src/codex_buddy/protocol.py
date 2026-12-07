@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .errors import RuntimeAuthorityError, RuntimeProtocolError
 from .workspaces import canonical_root
 
 
@@ -30,7 +31,7 @@ def require_request(method: str, *, write_enabled: bool) -> None:
         return
     if write_enabled and method in WRITE_REQUESTS:
         return
-    raise ValueError("App Server request is not enabled by Buddy policy")
+    raise RuntimeAuthorityError("App Server request is not enabled by Buddy policy")
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,13 +45,13 @@ class ThreadSnapshot:
     def from_response(cls, response: object):
         """Decode once at the untrusted App Server boundary; unknown means busy."""
         if not isinstance(response, dict):
-            raise ValueError("Invalid thread response")
+            raise RuntimeProtocolError("Invalid thread response")
         thread = response.get("thread")
         if not isinstance(thread, dict):
-            raise ValueError("Missing thread")
+            raise RuntimeProtocolError("Missing thread")
         key = thread.get("id")
         if not isinstance(key, str) or not 0 < len(key) <= 256:
-            raise ValueError("Missing or invalid thread identifier")
+            raise RuntimeProtocolError("Missing or invalid thread identifier")
         status = thread.get("status")
         busy = not isinstance(status, dict) or status.get("type") != "idle"
         return cls(id=key, busy=busy)
@@ -66,7 +67,7 @@ def verify_readonly_thread(response) -> ThreadSnapshot:
         or sandbox.get("type") != "readOnly"
         or sandbox.get("networkAccess") is not False
     ):
-        raise ValueError("App Server did not confirm read-only/no-escalation policy")
+        raise RuntimeProtocolError("App Server did not confirm read-only/no-escalation policy")
     return thread
 
 
@@ -74,9 +75,10 @@ def verify_native_thread(response, workspace) -> ThreadSnapshot:
     """Check workspace identity without substituting a Buddy permission policy."""
     thread = ThreadSnapshot.from_response(response)
     if (
-        canonical_root(response.get("cwd")) != workspace
+        not isinstance(response.get("cwd"), str)
+        or canonical_root(response["cwd"]) != workspace
         or not isinstance(response.get("sandbox"), dict)
         or response.get("approvalPolicy") is None
     ):
-        raise ValueError("App Server did not confirm the native workspace thread")
+        raise RuntimeProtocolError("App Server did not confirm the native workspace thread")
     return thread

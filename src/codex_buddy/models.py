@@ -5,6 +5,8 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Self
 
+from .errors import RuntimeProtocolError
+
 
 def validate_providers(providers):
     """Reject ambiguous or unbounded deployment provider configuration."""
@@ -72,5 +74,7 @@ def runtime_params(selection: ModelSelection | None) -> dict[str, str]:
 
 def verify_selection(response: Mapping[str, object], selection: ModelSelection | None) -> None:
     """Block explicit selection mismatch before attaching an execution connection."""
-    if any(response.get(key) != value for key, value in runtime_params(selection).items()):
-        raise ValueError("App Server did not confirm model/provider selection")
+    if not isinstance(response, Mapping) or any(
+        response.get(key) != value for key, value in runtime_params(selection).items()
+    ):
+        raise RuntimeProtocolError("App Server did not confirm model/provider selection")

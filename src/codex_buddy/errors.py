@@ -1,0 +1,33 @@
+"""Domain-specific failures; only transport loss permits automatic reconnect."""
+
+
+class BuddyError(Exception):
+    """Base for explicitly classified application failures."""
+
+
+class RuntimeTransportError(BuddyError, ConnectionError):
+    """Native transport disconnected or timed out; delivery may be uncertain."""
+
+
+class RuntimeProtocolError(BuddyError, ValueError):
+    """External response violates the known protocol or execution binding."""
+
+
+class RuntimeAuthorityError(BuddyError, ValueError):
+    """A requested native operation is not authorized by local policy."""
+
+
+class RuntimeRejected(BuddyError, RuntimeError):
+    """The native server explicitly rejected a request."""
+
+
+class RecoveryBlocked(BuddyError, RuntimeError):
+    """Native history is unavailable; retry cannot prove recovery."""
+
+
+class PlanningConflict(BuddyError, ValueError):
+    """The planner command conflicts with existing authority or state."""
+
+
+class EvidenceUnavailable(BuddyError, ValueError):
+    """The native history response cannot establish turn evidence."""

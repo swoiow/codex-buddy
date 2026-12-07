@@ -1,6 +1,7 @@
 """App Server WS transport; one reader, correlated requests, no approval bypass."""
 
 import asyncio
+import sys
 from uuid import uuid7
 
 from cells import json
@@ -9,6 +10,10 @@ from websockets.exceptions import WebSocketException
 
 from .approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from .binding import ExecutionMode
+from .errors import (
+    RecoveryBlocked, RuntimeAuthorityError, RuntimeProtocolError, RuntimeRejected,
+    RuntimeTransportError,
+)
 from .evidence import project_completed_turns
 from .jobs import JobState, JobTransport, render_prompt, utcnow
 from .model_catalog import read_models
@@ -17,7 +22,7 @@ from .protocol import ThreadSnapshot, require_request, verify_native_thread, ver
 from .wire import encode, project
 
 
-class RpcError(RuntimeError):
+class RpcError(RuntimeRejected):
     """A structured server rejection; callers must not log its raw payload."""
 
     def __init__(self, error):
@@ -63,30 +68,40 @@ class Rpc:
         """Send an allowed request and await its correlated response."""
         require_request(method, write_enabled=self.write_enabled)
         if method == "thread/items/list" and params.get("threadId") != self.thread:
-            raise ValueError("History request must target the owned thread")
+            raise RuntimeAuthorityError("History request must target the owned thread")
         self.next_id += 1
         key = self.next_id
         future = asyncio.get_running_loop().create_future()
         self.pending[key] = future
         try:
-            await self.ws.send(encode({"id": key, "method": method, "params": params}))
-            return await asyncio.wait_for(future, self.request_timeout)
+            await self.send_frame(encode({"id": key, "method": method, "params": params}))
+            try:
+                return await asyncio.wait_for(future, self.request_timeout)
+            except TimeoutError as exc:
+                raise RuntimeTransportError("Native request timed out") from exc
         finally:
             self.pending.pop(key, None)
 
+    async def send_frame(self, frame: str) -> None:
+        """Translate only WebSocket send failures at the transport boundary."""
+        try:
+            await self.ws.send(frame)
+        except (WebSocketException, OSError, TimeoutError) as exc:
+            raise RuntimeTransportError("Native send failed") from exc
+
     async def notify(self, method, params):
         """Send a protocol notification without allocating a request ID."""
-        await self.ws.send(encode({"method": method, "params": params}))
+        await self.send_frame(encode({"method": method, "params": params}))
 
     async def _server_request(self, msg):
         method, key = msg["method"], msg["id"]
         params = msg.get("params")
         if type(key) not in (str, int) or key in self.approval_tasks:
-            raise ValueError("Invalid or duplicate server request ID")
+            raise RuntimeProtocolError("Invalid or duplicate server request ID")
         try:
             approval_method = ApprovalMethod(method)
         except ValueError:
-            await self.ws.send(
+            await self.send_frame(
                 encode({"id": key, "error": {"code": -32601, "message": "Unsupported request"}})
             )
             return
@@ -105,11 +120,11 @@ class Rpc:
             item = broker.register(request)
         if item is None:
             reply = request.reply(ApprovalDecision.DECLINE)
-            await self.ws.send(encode({"id": key, "result": project(reply)}))
+            await self.send_frame(encode({"id": key, "result": project(reply)}))
             return
 
         async def send(result):
-            await asyncio.wait_for(self.ws.send(encode({"id": key, "result": result})), 5)
+            await asyncio.wait_for(self.send_frame(encode({"id": key, "result": result})), 5)
 
         async def respond():
             try:
@@ -133,9 +148,14 @@ class Rpc:
         """Route responses and thread notifications through the single reader."""
         try:
             async for frame in self.ws:
-                msg = json.loads(frame)
+                try:
+                    msg = json.loads(frame)
+                except (ValueError, UnicodeError) as exc:
+                    raise RuntimeProtocolError("Invalid RPC JSON") from exc
                 if not isinstance(msg, dict):
-                    raise ValueError("Invalid RPC envelope")
+                    raise RuntimeProtocolError("Invalid RPC envelope")
+                if "id" in msg and type(msg["id"]) not in (str, int):
+                    raise RuntimeProtocolError("Invalid RPC correlation ID")
                 method = msg.get("method")
                 if "id" in msg and method:
                     await self._server_request(msg)
@@ -207,7 +227,10 @@ class Rpc:
                         self.busy = False
                         self.active_turn = None
                 self.store.append(event)
+        except WebSocketException as exc:
+            raise RuntimeTransportError("Native receive failed") from exc
         finally:
+            failure = sys.exception()
             tasks = tuple(task for task, _ in self.approval_tasks.values())
             for task in tasks:
                 task.cancel()
@@ -216,7 +239,10 @@ class Rpc:
                 self.approval_broker.abandon(item)
             for future in self.pending.values():
                 if not future.done():
-                    future.set_exception(ConnectionError("App Server disconnected"))
+                    future.set_exception(
+                        failure if isinstance(failure, Exception)
+                        else RuntimeTransportError("App Server disconnected")
+                    )
 
 
 async def initialize_connection(rpc):
@@ -259,7 +285,10 @@ class RpcConnection:
         if self.context is not None:
             raise RuntimeError("RPC connection already owned")
         context = connect(self.cfg.app_server_url, open_timeout=5, max_size=4 * 1024 * 1024)
-        ws = await context.__aenter__()
+        try:
+            ws = await context.__aenter__()
+        except (WebSocketException, OSError, TimeoutError) as exc:
+            raise RuntimeTransportError("Native connection failed") from exc
         self.context = context
         try:
             self.rpc = Rpc(
@@ -314,10 +343,6 @@ class ThreadRuntime:
         finally:
             if self.connection is not None:
                 await self.connection.close()
-
-
-class RecoveryBlocked(RuntimeError):
-    """Native history is unavailable; retrying the same resume cannot prove recovery."""
 
 
 async def discover_models(cfg, provider):
@@ -399,10 +424,10 @@ async def run_connection(
         if initial_connection is None:
             await connection.open()
         if not connection.is_open:
-            raise ConnectionError("Prepared connection is no longer available")
+            raise RuntimeTransportError("Prepared connection is no longer available")
         rpc, reader = connection.rpc, connection.reader
         if initial_connection is not None and rpc.thread != cfg.thread_id:
-            raise ValueError("Prepared connection targets another thread")
+            raise RuntimeProtocolError("Prepared connection targets another thread")
         rpc.thread = cfg.thread_id
         if evidence is not None and cfg.capture_text:
             projector = asyncio.create_task(
@@ -436,7 +461,7 @@ async def run_connection(
             else:
                 thread = ThreadSnapshot.from_response(resumed)
             if thread.id != cfg.thread_id:
-                raise RuntimeError("unexpected thread")
+                raise RuntimeProtocolError("Unexpected native thread")
             rpc.busy = thread.busy
         if connections is not None:
             connections.attach(cfg.thread_id, rpc)
@@ -480,7 +505,11 @@ async def run_connection(
                         if selection is not None:
                             params["model"] = selection.model
                         result = await rpc.request("turn/start", params)
-                        turn_id = result["turn"]["id"]
+                        match result:
+                            case {"turn": {"id": str(turn_id)}} if turn_id:
+                                pass
+                            case _:
+                                raise RuntimeProtocolError("Invalid turn start response")
                         jobs.bind(str(job.id), turn_id)
                         bound = jobs.get_record(job.id)
                         if bound is not None and bound.state is JobState.RUNNING and rpc.busy:
@@ -555,17 +584,7 @@ async def supervise_connection(
                 }
             )
             return
-        except (
-            WebSocketException,
-            OSError,
-            RuntimeError,
-            ValueError,
-            TimeoutError,
-            ConnectionError,
-            KeyError,
-            TypeError,
-            AttributeError,
-        ):
+        except RuntimeTransportError:
             store.append(
                 {
                     "id": str(uuid7()),

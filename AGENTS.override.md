@@ -18,6 +18,15 @@ state their parameter and return contracts and carry domain objects through
 callers, not merely annotate an unstructured dictionary. Mandatory dependencies
 use normal module imports; optional adapters must have an actual product need.
 
+Persistence repositories own SQL and row restoration. Services own business
+decisions and use explicit transaction scopes spanning repositories when necessary.
+Do not pass a database connection or raw SQL rows between domain services.
+Translate external errors at the relevant adapter/decoder. Only explicitly
+classified transient transport failures may trigger reconnect; programming
+errors, rejected authority and malformed protocol responses must not become
+ordinary retry events. Cleanup may catch and re-raise failures without
+reclassifying them.
+
 ## Documentation
 
 Assign each subject one owner. The root README is the user entry;

@@ -5,8 +5,10 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy import rpc
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.config import Config
+from codex_buddy.errors import RuntimeTransportError
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.provisioning import ThreadProvisioning
@@ -226,6 +228,55 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
             with pytest.raises(ValueError):
                 provision.binding_for_thread("thread-original")
             assert not provision.get(workflow["id"])["runtime_available"]
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [AttributeError, TypeError, KeyError, RuntimeError, ValueError])
+def test_supervisor_does_not_retry_programming_errors(monkeypatch, failure):
+    async def scenario():
+        ctx = Context()
+        store = Store(":memory:")
+        cfg = Config(":memory:", "h" * 32, "r" * 32, ())
+        calls = []
+
+        async def fail(*args, **kwargs):
+            calls.append(1)
+            raise failure("fault")
+
+        monkeypatch.setattr(rpc, "run_connection", fail)
+        try:
+            with pytest.raises(failure):
+                await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
+            assert len(calls) == 1
+            assert not store.read()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_supervisor_retries_classified_transport_loss(monkeypatch):
+    async def scenario():
+        ctx = Context()
+        store = Store(":memory:")
+        cfg = Config(":memory:", "h" * 32, "r" * 32, ())
+        calls = []
+
+        async def reconnect(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeTransportError("disconnect")
+            ctx.stopping = True
+
+        monkeypatch.setattr(rpc, "run_connection", reconnect)
+        try:
+            await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
+            assert len(calls) == 2
+            assert len(store.read()) == 1
+            assert store.read()[0]["kind"] == "connection/retry"
         finally:
             store.close()
 
