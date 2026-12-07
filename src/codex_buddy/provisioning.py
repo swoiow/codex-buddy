@@ -18,6 +18,7 @@ from .errors import (
 from .jobs import Jobs, utcnow
 from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
+from .revision_store import RevisionRepository
 from .sessions import ManagedSessions, SessionCreateRequest
 from .team import WorkflowManifest, compile_team, submit_team
 from .store import Store
@@ -75,12 +76,6 @@ class WorkflowRepository:
                 CREATE TABLE IF NOT EXISTS dynamic_workflows (
                     id TEXT PRIMARY KEY, manifest TEXT NOT NULL, workspace TEXT NOT NULL,
                     state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS plan_revisions (
-                    workflow TEXT NOT NULL, revision INTEGER NOT NULL,
-                    request_id TEXT NOT NULL UNIQUE, request TEXT NOT NULL,
-                    plan TEXT NOT NULL, evidence TEXT NOT NULL, created TEXT NOT NULL,
-                    PRIMARY KEY(workflow,revision)
                 );
                 CREATE TABLE IF NOT EXISTS thread_provisions (
                     workflow TEXT NOT NULL, step TEXT NOT NULL, state TEXT NOT NULL,
@@ -155,14 +150,6 @@ class WorkflowRepository:
         return tuple(row["id"] for row in self.db.execute(
             "SELECT id FROM dynamic_workflows ORDER BY created DESC LIMIT 50"
         ))
-
-    def latest_team(self, key: str, original: SuperTeam | None) -> tuple[SuperTeam | None, int]:
-        """Restore the latest authorized revision snapshot."""
-        row = self.db.execute(
-            "SELECT revision,plan FROM plan_revisions WHERE workflow=? ORDER BY revision DESC LIMIT 1",
-            (key,),
-        ).fetchone()
-        return (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"]) if row else (original, 1)
 
     def allocations(self, key: str) -> tuple[ProvisionRecord, ...]:
         """Restore all native allocation records of one workflow."""
@@ -289,6 +276,7 @@ class ThreadProvisioning:
     ) -> None:
         """Bind shared persistence and explicit deployment authority."""
         self.repository = WorkflowRepository(store)
+        self.revisions = RevisionRepository(store)
         self.transaction = store.transaction
         self.jobs = jobs
         self.providers = providers
@@ -303,7 +291,7 @@ class ThreadProvisioning:
         self, workflow: str, original: SuperTeam | None
     ) -> tuple[SuperTeam | None, int]:
         """Restore the latest authorized domain snapshot without mutating history."""
-        return self.repository.latest_team(workflow, original)
+        return self.revisions.latest_team(workflow, original)
 
     def held(self, workflow: str) -> bool:
         """Report the durable claim gate for a workflow."""

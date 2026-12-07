@@ -578,7 +578,6 @@ class Jobs:
     def __init__(self, store: Store) -> None:
         """Bind the ledger repository and recover ambiguous dispatches."""
         self.store = store
-        self.db = store.db  # Existing revision callers remain on the shared transaction until migrated.
         self.transaction = store.transaction
         self.job_repository = JobRepository(store.db)
         self.recover()

@@ -28,9 +28,11 @@ class Store:
         self.db.commit()
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self, *, immediate: bool = False) -> Iterator[None]:
         """Own the atomic write boundary spanning repositories on this connection."""
         with self.db:
+            if immediate:
+                self.db.execute("BEGIN IMMEDIATE")
             yield
 
     def close(self):

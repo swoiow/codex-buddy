@@ -43,3 +43,7 @@ class SessionConflict(BuddyError, ValueError):
 
 class ProvisioningConflict(BuddyError, ValueError):
     """Workflow preparation conflicts with authorization, binding or capacity."""
+
+
+class RevisionConflict(BuddyError, ValueError):
+    """Plan revision conflicts with accepted history or current authorization."""
