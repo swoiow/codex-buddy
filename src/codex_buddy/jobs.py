@@ -98,7 +98,9 @@ class EvidenceReader(Protocol):
 
     def get(
         self, thread_id: str, turn_id: str, *, capture_text: bool = False
-    ) -> dict[str, object] | None: ...
+    ) -> dict[str, object] | None:
+        """Return captured evidence for the exact thread and turn, when available."""
+        ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -153,6 +155,7 @@ class JobReadRepository:
 
     @staticmethod
     def restore(row: Row) -> JobRecord:
+        """Restore persisted job fields and their domain identities."""
         assignment = None
         if row["assignment"] is not None:
             metadata = json.loads(row["assignment"])
