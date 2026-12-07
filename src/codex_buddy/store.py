@@ -6,6 +6,11 @@ from pathlib import Path
 from cells import json
 
 
+def project(value: object):
+    """Project explicit wire DTOs via Cells, including UUIDs, enums and nested tuples."""
+    return json.UniversalSerializer(fail_on_circular=True).encode(value)
+
+
 def encode(value):
     """Serialize a JSON value as text using the configured Cells adapter."""
     result = json.dumps(value)

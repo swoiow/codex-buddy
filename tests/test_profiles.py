@@ -1,15 +1,15 @@
 import asyncio
 from copy import deepcopy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
 from codex_buddy.composition import SuperTeam
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
-from codex_buddy.profiles import ProfileConflict, Profiles
+from codex_buddy.profiles import ProfileConflict, ProfileSaveRequest, Profiles
 from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store
+from codex_buddy.store import Store, project
 
 
 def team_content():
@@ -55,20 +55,20 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
     try:
         library = Profiles(store)
         concurrent = Profiles(other)
-        first = library.save(original)
-        assert library.save(original)["revision"] == first["revision"]
+        first = library.save(ProfileSaveRequest.from_payload(original))
+        assert library.save(ProfileSaveRequest.from_payload(original)).revision == first.revision
         edit = deepcopy(original)
-        edit["expected_revision"] = first["revision"]
+        edit["expected_revision"] = first.revision
         edit["content"]["base_prompt"] = "Give evidence."
-        second = library.save(edit)
-        assert second["revision"] == first["revision"] + 1
-        assert concurrent.save(edit)["revision"] == second["revision"]
+        second = library.save(ProfileSaveRequest.from_payload(edit))
+        assert second.revision == first.revision + 1
+        assert concurrent.save(ProfileSaveRequest.from_payload(edit)).revision == second.revision
         stale = deepcopy(edit)
         stale["content"]["base_prompt"] = "Overwrite without checking."
         with pytest.raises(ProfileConflict):
-            concurrent.save(stale)
+            concurrent.save(ProfileSaveRequest.from_payload(stale))
         assert len(library.list()) == 1
-        assert library.list()[0]["revision"] == second["revision"]
+        assert library.list()[0]["revision"] == second.revision
         assert "content" not in library.list()[0]
     finally:
         other.close()
@@ -77,8 +77,8 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
     store = Store(db)
     try:
         library = Profiles(store)
-        assert library.get(original["id"])["content"] == edit["content"]
-        assert library.get(original["id"], first["revision"])["content"] == original["content"]
+        assert library.get(UUID(original["id"])).content.to_payload() == edit["content"]
+        assert library.get(UUID(original["id"]), first.revision).content.to_payload() == original["content"]
     finally:
         store.close()
 
@@ -92,7 +92,7 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
             provision = ThreadProvisioning(store, jobs)
             library = Profiles(store)
             asset = request("team", team_content())
-            saved = library.save(asset)
+            saved = project(library.save(ProfileSaveRequest.from_payload(asset)))
             assert not provision.list()
             assert not jobs.list()
             assert provision.capacity_used() == 0
@@ -109,7 +109,7 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
             revision = deepcopy(asset)
             revision["expected_revision"] = saved["revision"]
             revision["content"]["roles"][0]["base_prompt"] = "Use a different method."
-            library.save(revision)
+            library.save(ProfileSaveRequest.from_payload(revision))
             assert provision.read_plan(str(team.id))["plan"] == team.to_payload()
             allocated = []
 
@@ -156,9 +156,32 @@ def test_invalid_profile_does_not_persist_or_allocate(change):
         content = team_content()
         change(content)
         with pytest.raises(ValueError):
-            library.save(request("team", content))
+            library.save(ProfileSaveRequest.from_payload(request("team", content)))
         assert not library.list()
         assert not jobs.list()
         assert provision.capacity_used() == 0
     finally:
         store.close()
+
+
+def test_profile_command_detaches_input_and_serializes_typed_revision():
+    store = Store(":memory:")
+    try:
+        data = request("role", {"name": "Coach", "base_prompt": "Use examples."})
+        command = ProfileSaveRequest.from_payload(data)
+        data["content"]["base_prompt"] = "Mutated"
+        saved = Profiles(store).save(command)
+        assert saved.id == UUID(data["id"])
+        assert saved.content.base_prompt == "Use examples."
+        assert project(saved)["content"] == {"name": "Coach", "base_prompt": "Use examples."}
+        assert Profiles(store).get(saved.id) == saved
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("expected", [True, "0", -1, 65, None])
+def test_profile_command_rejects_invalid_revision(expected):
+    data = request("role", {"name": "Coach", "base_prompt": "Use examples."})
+    data["expected_revision"] = expected
+    with pytest.raises(ValueError):
+        ProfileSaveRequest.from_payload(data)

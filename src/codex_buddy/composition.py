@@ -92,11 +92,27 @@ def _role_fields(name: object, base_prompt: object) -> tuple[str, str]:
     return bounded_text(name, 100), bounded_text(base_prompt, 8000)
 
 
-def normalize_role_content(data: object) -> dict[str, str]:
-    """Normalize reusable role instructions without creating an artificial identity."""
-    item = _record(data, {"name", "base_prompt"})
-    name, base_prompt = _role_fields(item["name"], item["base_prompt"])
-    return {"name": name, "base_prompt": base_prompt}
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RoleContent:
+    """Reusable role instructions without a task-local role identity."""
+
+    name: str
+    base_prompt: str
+
+    def __post_init__(self) -> None:
+        """Normalize the same authored fields as an assigned role."""
+        name, prompt = _role_fields(self.name, self.base_prompt)
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "base_prompt", prompt)
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Decode the role asset at its input boundary."""
+        return cls(**_record(data, {"name", "base_prompt"}))
+
+    def to_payload(self) -> dict[str, str]:
+        """Return the role asset wire shape."""
+        return {"name": self.name, "base_prompt": self.base_prompt}
 
 
 def dependency_order(graph: Mapping[str, Sequence[str]]) -> tuple[str, ...]:

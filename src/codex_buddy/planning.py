@@ -1,12 +1,15 @@
 """Explicit planning jobs and non-executable structured proposals."""
 
+from dataclasses import dataclass
+from typing import Self
 from uuid import UUID
 
 from cells import json
 
-from .composition import TeamComposition, bounded_text, identity
+from .composition import MAX_AGENTS, MAX_ASSIGNMENTS, TeamComposition, bounded_text, identity
 from .jobs import utcnow
-from .store import encode
+from .profiles import ProfileReference
+from .store import encode, project
 
 
 INSTRUCTIONS = (
@@ -24,27 +27,80 @@ INSTRUCTIONS = (
 )
 
 
-def parse_proposal(text, request):
-    """Validate only complete JSON data through the same plan compiler."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PlanningRequest:
+    """Operator-authorized planner input; does not authorize task execution."""
+
+    id: UUID
+    session: str
+    workspace_id: str
+    objective: str
+    max_agents: int
+    max_stages: int
+    profiles: tuple[ProfileReference, ...]
+
+    def __post_init__(self) -> None:
+        """Check planning budgets and the explicit asset reference set."""
+        if not self.session or len(self.session) > 256:
+            raise ValueError("Invalid planner session")
+        identity(self.workspace_id)
+        object.__setattr__(self, "objective", bounded_text(self.objective, 8000))
+        if (
+            type(self.max_agents) is not int or not 1 <= self.max_agents <= MAX_AGENTS
+            or type(self.max_stages) is not int or not 1 <= self.max_stages <= MAX_ASSIGNMENTS
+        ):
+            raise ValueError("Invalid planning budget")
+        if len(self.profiles) > 2 or len({ref.id for ref in self.profiles}) != len(self.profiles):
+            raise ValueError("Invalid or duplicate profile references")
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Decode the planner command once at HTTP or storage ingress."""
+        match data:
+            case {
+                "id": str(key), "session": str(session), "workspace_id": str(workspace),
+                "objective": str(objective), "max_agents": agents, "max_stages": stages,
+                "profiles": list(refs),
+            } if len(data) == 7 and len(refs) <= 2:
+                return cls(
+                    id=UUID(key), session=session, workspace_id=workspace, objective=objective,
+                    max_agents=agents, max_stages=stages,
+                    profiles=tuple(ProfileReference.from_payload(ref) for ref in refs),
+                )
+            case _:
+                raise ValueError("Invalid planner request")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PlanningProposal:
+    """A validated but non-executable team suggestion."""
+
+    rationale: str
+    composition: TeamComposition
+
+    def to_dict(self) -> dict[str, object]:
+        """Expose the existing flat proposal wire shape."""
+        return {"rationale": self.rationale, **self.composition.to_payload()}
+
+
+def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
+    """Decode the untrusted model result against the authorized planning budgets."""
     if not isinstance(text, str) or not 0 < len(text) <= 16000:
         raise ValueError("Invalid proposal size")
     data = json.loads(text)
-    if not isinstance(data, dict) or set(data) != {
-        "rationale",
-        "roles",
-        "agents",
-        "assignments",
-    }:
-        raise ValueError("Invalid proposal shape")
-    rationale = bounded_text(data["rationale"], 2000)
-    composition = TeamComposition.from_payload(
-        {key: data[key] for key in ("roles", "agents", "assignments")},
-        max_agents=request["max_agents"],
-        max_stages=request["max_stages"],
-        allow_selection=False,
-    )
-    composition.validate_context_budget(request["objective"])
-    return {"rationale": rationale, **composition.to_payload()}
+    match data:
+        case {"rationale": str(rationale), "roles": roles, "agents": agents,
+              "assignments": assignments} if len(data) == 4:
+            composition = TeamComposition.from_payload(
+                {"roles": roles, "agents": agents, "assignments": assignments},
+                max_agents=request.max_agents,
+                max_stages=request.max_stages,
+                allow_selection=False,
+            )
+        case _:
+            raise ValueError("Invalid proposal shape")
+    composition.validate_context_budget(request.objective)
+    return PlanningProposal(rationale=bounded_text(rationale, 2000), composition=composition)
 
 
 class Planning:
@@ -64,74 +120,29 @@ class Planning:
                 )
             """)
 
-    def enqueue(self, data, connections=()):
-        """Authorize one bounded planner turn, with exact replay and no plan allocation."""
-        if not isinstance(data, dict) or set(data) != {
-            "id",
-            "session",
-            "workspace_id",
-            "objective",
-            "max_agents",
-            "max_stages",
-            "profiles",
-        }:
-            raise ValueError("Invalid planner request")
-        key = str(UUID(data["id"]))
-        session = data["session"]
-        workspace = identity(data["workspace_id"])
-        objective = bounded_text(data["objective"], 8000)
-        agents, stages = data["max_agents"], data["max_stages"]
-        if (
-            not isinstance(session, str)
-            or type(agents) is not int
-            or type(stages) is not int
-            or not 1 <= agents <= 8
-            or not 1 <= stages <= 32
-        ):
-            raise ValueError("Invalid planner target or budget")
-        refs = data["profiles"]
-        if not isinstance(refs, list) or len(refs) > 2:
-            raise ValueError("Select up to two explicit profile revisions")
-        references = []
-        for ref in refs:
-            if (
-                not isinstance(ref, dict)
-                or set(ref) != {"id", "revision"}
-                or type(ref["revision"]) is not int
-                or ref["revision"] < 1
-            ):
-                raise ValueError("Invalid profile reference")
-            references.append({"id": str(UUID(ref["id"])), "revision": ref["revision"]})
-        if len({ref["id"] for ref in references}) != len(references):
-            raise ValueError("Duplicate profile reference")
-        request = {
-            "id": key,
-            "session": session,
-            "workspace_id": workspace,
-            "objective": objective,
-            "max_agents": agents,
-            "max_stages": stages,
-            "profiles": references,
-        }
+    def enqueue(self, request: PlanningRequest, connections=()):
+        """Authorize one bounded planner turn without allocating an execution plan."""
+        key = str(request.id)
+        payload = project(request)
         old = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
         if old:
-            if json.loads(old["request"]) != request:
+            if PlanningRequest.from_payload(json.loads(old["request"])) != request:
                 raise ValueError("Planner request identity conflict")
             return self.read(key)
         target = next(
-            (item for item in self.sessions.list(connections) if item["thread_id"] == session),
+            (item for item in self.sessions.list(connections) if item["thread_id"] == request.session),
             None,
         )
         if (
             not target
             or not target["available"]
             or not target["can_pause"]
-            or target["workspace_id"] != workspace
+            or target["workspace_id"] != request.workspace_id
         ):
             raise ValueError("Select an idle ready session in the current workspace")
         assets = []
-        for ref in references:
-            asset = self.profiles.get(ref["id"], ref["revision"])
+        for ref in request.profiles:
+            asset = self.profiles.get(ref.id, ref.revision)
             if asset is None:
                 raise ValueError("Unknown profile revision")
             assets.append(asset)
@@ -140,10 +151,10 @@ class Planning:
             + "\n\nPlanning input (JSON): "
             + encode(
                 {
-                    "objective": objective,
-                    "max_agents": agents,
-                    "max_stages": stages,
-                    "profiles": assets,
+                    "objective": request.objective,
+                    "max_agents": request.max_agents,
+                    "max_stages": request.max_stages,
+                    "profiles": project(assets),
                 }
             )
         )
@@ -153,7 +164,7 @@ class Planning:
             self.jobs.enqueue(
                 {
                     "id": key,
-                    "session": session,
+                    "session": request.session,
                     "prompt": prompt,
                     "completion_policy": "runtime_completed",
                 },
@@ -161,7 +172,7 @@ class Planning:
                 commit=False,
             )
             self.db.execute(
-                "INSERT INTO planning_requests VALUES(?,?,?)", (key, encode(request), utcnow())
+                "INSERT INTO planning_requests VALUES(?,?,?)", (key, encode(payload), utcnow())
             )
         return self.read(key)
 
@@ -171,7 +182,7 @@ class Planning:
         row = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
         if row is None:
             return None
-        request = json.loads(row["request"])
+        request = PlanningRequest.from_payload(json.loads(row["request"]))
         job = self.jobs.get(key)
         state = job["state"]
         proposal = None
@@ -193,14 +204,14 @@ class Planning:
                 and runtime["digest"]
             ):
                 try:
-                    proposal = parse_proposal(runtime["text"], request)
+                    proposal = project(parse_proposal(runtime["text"], request))
                     digest = runtime["digest"]
                     state = "proposed"
                 except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
                     state = "invalid"
             else:
                 state = "unavailable"
-        return {"request": request, "state": state, "proposal": proposal, "digest": digest}
+        return {"request": project(request), "state": state, "proposal": proposal, "digest": digest}
 
     def list(self):
         """Return recent request metadata for recovery without loading raw output."""

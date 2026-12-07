@@ -4,6 +4,7 @@ import asyncio
 import hmac
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from uuid import UUID
 
 from beeapi import AsyncApp, HTTPError
 from cells import json
@@ -19,13 +20,13 @@ from .jobs import Jobs, render_prompt
 from .model_catalog import ModelCatalog
 from .models import ModelSelection
 from .network import origin_allowed
-from .planning import Planning
-from .profiles import ProfileConflict, Profiles
+from .planning import Planning, PlanningRequest
+from .profiles import ProfileConflict, ProfileSaveRequest, Profiles
 from .provisioning import ThreadProvisioning, provision_teams
 from .replanning import Replanning
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
-from .store import Store, encode
+from .store import Store, encode, project
 from .summary import WorkflowReports
 from .team import WorkflowManifest, submit_team
 from .turns import ThreadConnections, control_turn
@@ -318,30 +319,31 @@ def create_app(config=None):
     async def read_profile(request):
         operator(request)
         try:
-            result = profiles.get(request.params["profile_id"])
+            result = profiles.get(UUID(request.params["profile_id"]))
         except (ValueError, TypeError, AttributeError):
             raise HTTPError(400, "Invalid profile identity") from None
         if result is None:
             raise HTTPError(404, "Unknown profile")
-        return result
+        return project(result)
 
     @app.get("/api/v1/profiles/{profile_id}/revisions/{revision}")
     async def read_profile_revision(request):
         operator(request)
         try:
             revision = int(request.params["revision"])
-            result = profiles.get(request.params["profile_id"], revision)
+            result = profiles.get(UUID(request.params["profile_id"]), revision)
         except (ValueError, TypeError, AttributeError):
             raise HTTPError(400, "Invalid profile revision") from None
         if result is None:
             raise HTTPError(404, "Unknown profile revision")
-        return result
+        return project(result)
 
     @app.post("/api/v1/profiles")
     async def save_profile(request):
         operator(request)
         try:
-            return profiles.save(await request.json())
+            command = ProfileSaveRequest.from_payload(await request.json())
+            return project(profiles.save(command))
         except ProfileConflict:
             raise HTTPError(409, "Profile revision conflict; reload before editing") from None
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -361,7 +363,8 @@ def create_app(config=None):
     async def start_planning(request):
         planner_access(request)
         try:
-            return planning.enqueue(await request.json(), connections.list())
+            command = PlanningRequest.from_payload(await request.json())
+            return planning.enqueue(command, connections.list())
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid planning request or session unavailable") from None
 

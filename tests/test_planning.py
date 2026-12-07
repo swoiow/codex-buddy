@@ -6,10 +6,10 @@ import pytest
 
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
-from codex_buddy.planning import Planning, parse_proposal
-from codex_buddy.profiles import Profiles
+from codex_buddy.planning import Planning, PlanningRequest, parse_proposal
+from codex_buddy.profiles import ProfileSaveRequest, Profiles
 from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store, encode
+from codex_buddy.store import Store, encode, project
 
 
 def proposal():
@@ -67,17 +67,17 @@ def test_proposal_rejects_invalid_structure_and_authority(change):
     output = proposal()
     change(output)
     with pytest.raises(ValueError):
-        parse_proposal(encode(output), request())
+        parse_proposal(encode(output), PlanningRequest.from_payload(request()))
 
 
 def test_parser_accepts_one_agent_and_adds_required_stage_dependency():
     output = proposal()
-    parsed = parse_proposal(encode(output), request())
-    assert len(parsed["agents"]) == 1
-    assert parsed["assignments"][1]["depends_on"] == ["practice"]
+    parsed = parse_proposal(encode(output), PlanningRequest.from_payload(request()))
+    assert len(parsed.composition.agents) == 1
+    assert parsed.composition.assignments[1].depends_on == ("practice",)
     for text in ("not JSON", "{}", "```json\n" + encode(output) + "\n```"):
         with pytest.raises((ValueError, TypeError)):
-            parse_proposal(text, request())
+            parse_proposal(text, PlanningRequest.from_payload(request()))
 
 
 def test_planner_turn_is_not_execution_authorization(tmp_path):
@@ -110,24 +110,24 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
                 "expected_revision": 0,
                 "content": {"name": "Coach", "base_prompt": "Use examples."},
             }
-            saved = profiles.save(asset)
+            saved = project(profiles.save(ProfileSaveRequest.from_payload(asset)))
             data["profiles"] = [{"id": saved["id"], "revision": saved["revision"]}]
             wrong = deepcopy(data)
             wrong["workspace_id"] = "other"
             with pytest.raises(ValueError):
-                planning.enqueue(wrong)
+                planning.enqueue(PlanningRequest.from_payload(wrong))
             assert not jobs.list()
-            queued = planning.enqueue(data)
+            queued = planning.enqueue(PlanningRequest.from_payload(data))
             assert queued["state"] == "queued"
-            assert planning.enqueue(data) == queued
+            assert planning.enqueue(PlanningRequest.from_payload(data)) == queued
             assert len(jobs.list()) == 1
             assert not provision.list()
             assert provision.capacity_used() == 1
             with pytest.raises(ValueError):
-                planning.enqueue({**data, "id": str(uuid4())})
+                planning.enqueue(PlanningRequest.from_payload({**data, "id": str(uuid4())}))
             asset["expected_revision"] = 1
             asset["content"]["base_prompt"] = "New method"
-            profiles.save(asset)
+            profiles.save(ProfileSaveRequest.from_payload(asset))
             job = jobs.claim(data["session"], "app-server")
             assert job["kind"] == "planner"
             assert saved["content"]["base_prompt"] in job["prompt"]
@@ -219,7 +219,7 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
 
             await provision.advance({root}, create)
             planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
-            planning.enqueue(data)
+            planning.enqueue(PlanningRequest.from_payload(data))
             job = jobs.claim(data["session"], "app-server")
             jobs.bind(job["id"], "turn")
             jobs.completed(job["session"], "turn", "completed")
@@ -245,3 +245,12 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
             store.close()
 
     asyncio.run(scenario())
+
+
+def test_planning_request_round_trip_and_strict_budget():
+    data = request()
+    command = PlanningRequest.from_payload(data)
+    assert project(command) == data
+    data["max_agents"] = True
+    with pytest.raises(ValueError):
+        PlanningRequest.from_payload(data)
