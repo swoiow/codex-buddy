@@ -5,11 +5,13 @@
 With Node.js >=24.19.0 <25, from web/, run `npm install`, `npm run build`,
 `npx playwright install chromium`, then `npm run test:browser`.
 The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
-They cover read-only gating, token failure, target selection, queue/review,
-ambiguous delivery, visual team dependencies, exact approval decisions,
-observer cursor replay, named workspace selection without an existing
-thread, reusable thread lifecycle, provider-scoped model selection and a phone viewport. These tests do not prove
-compatibility with a real Bee-ASGI or Codex runtime.
+They cover authority, read-only and offline gating, exact turn controls,
+Stop continuation selection, task cancellation and reconciliation, one-shot
+scheduling, static and dynamic team dependencies, approval restrictions,
+provider-scoped model selection, evidence and capture policy, fact references,
+profile and plan revision history, bounded AI planning, observer controls,
+reusable session lifecycle, and phone-sized task and approval controls.
+These tests do not prove compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Browser contract integration
 

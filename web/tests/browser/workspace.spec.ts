@@ -336,7 +336,8 @@ test('observer reconnect reuses cursor and deduplicates replayed events',async({
 
 test('phone viewport keeps navigation and task controls usable',async({page})=>{
   await page.setViewportSize({width:390,height:844})
-  await fixture(page)
+  const model=await fixture(page)
+  model.approvals=[{...approval,allowed_decisions:['decline'],accept_error:'Unsupported permission'}]
   await page.goto('/')
   await unlock(page)
   await expect(page.getByTestId('task-instruction')).toBeVisible()
@@ -345,6 +346,14 @@ test('phone viewport keeps navigation and task controls usable',async({page})=>{
   await page.getByTestId('nav-teams').click()
   await expect(page.getByTestId('team-builder')).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  await page.getByTestId('nav-approvals').click()
+  const row=page.getByTestId('approval-'+approval.id)
+  await expect(row.getByTestId('approve-once')).toBeDisabled()
+  await expect(row.getByTestId('decline-approval')).toBeInViewport()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  await row.getByTestId('decline-approval').click()
+  await expect(row).toHaveCount(0)
+  expect(model.decisions).toEqual([{id:approval.id,digest:approval.digest,decision:'decline'}])
 })
 
 test('new task selects an authorized workspace without any configured thread',async({page})=>{
@@ -761,6 +770,13 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   await page.getByTestId('revision-hold').click()
   await expect(page.getByTestId('revision-edit')).toBeEnabled()
   await page.getByTestId('revision-edit').click()
+  model.revision!.boundary='boundary-fresh'
+  await page.getByTestId('revision-refresh').click()
+  await expect(page.getByTestId('revision-stale')).toBeVisible()
+  await expect(page.getByTestId('revision-preview')).toBeDisabled()
+  expect(model.revisionRequests).toHaveLength(0)
+  await page.getByTestId('revision-discard').click()
+  await page.getByTestId('revision-edit').click()
   await expect(page.getByTestId('revision-locked-stage')).toHaveCount(1)
   await expect(page.getByTestId('revision-locked-stage').getByTestId('revision-task')).toHaveCount(0)
   await page.getByTestId('revision-future-stage').getByTestId('revision-task').fill('Revise future work')
@@ -771,6 +787,7 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   page.once('dialog',dialog=>dialog.accept())
   await page.getByTestId('revision-apply').click()
   await expect.poll(()=>model.revisionRequests.length).toBe(1)
+  expect(model.revisionRequests[0].boundary).toBe('boundary-fresh')
   expect(model.revisionRequests[0].assignments[0]).toEqual(plan.assignments[0])
   expect(model.revisionRequests[0].assignments[1].task).toBe('Revise future work')
   expect(model.revision?.held).toBe(true)
