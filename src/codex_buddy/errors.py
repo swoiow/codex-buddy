@@ -31,3 +31,7 @@ class PlanningConflict(BuddyError, ValueError):
 
 class EvidenceUnavailable(BuddyError, ValueError):
     """The native history response cannot establish turn evidence."""
+
+
+class JobConflict(BuddyError, ValueError):
+    """Job state, dependency or immutable identity conflicts with the command."""
