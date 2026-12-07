@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.team import WorkflowManifest
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.provisioning import ThreadProvisioning
@@ -31,8 +32,8 @@ def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
                     },
                 ],
             }
-            initial = provisioning.enqueue(workflow, root)
-            assert provisioning.enqueue(workflow, root)["id"] == initial["id"]
+            initial = provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)
+            assert provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)["id"] == initial["id"]
             assert len(provisioning.list()) == 1
             ids = iter(["thread-a", "thread-b", "thread-c"])
 
@@ -76,7 +77,7 @@ def test_ambiguous_creation_is_not_replayed(tmp_path):
                 "id": str(uuid4()),
                 "steps": [{"id": "one", "role": "analyst", "prompt": "work"}],
             }
-            provisioning.enqueue(workflow, root)
+            provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)
             calls = 0
 
             async def create(workspace, selection):
@@ -92,7 +93,7 @@ def test_ambiguous_creation_is_not_replayed(tmp_path):
             assert not jobs.list()
             workflow["steps"][0]["prompt"] = "different"
             with pytest.raises(ValueError):
-                provisioning.enqueue(workflow, root)
+                provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)
         finally:
             store.close()
 

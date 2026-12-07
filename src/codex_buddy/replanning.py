@@ -1,21 +1,91 @@
 """Versioned evidence-based revisions at an explicit durable dispatch boundary."""
 
+from dataclasses import dataclass
+from enum import StrEnum
 from hashlib import sha256
+from typing import Self
 from uuid import UUID
 
 from cells import json
 
-from .composition import SuperTeam, bounded_text
+from .composition import MAX_ASSIGNMENTS, Assignment, SuperTeam, bounded_text
 from .jobs import JobRequest, utcnow
 from .models import ModelSelection
 from .provisioning import MAX_PENDING_THREADS
-from .store import encode
+from .store import encode, project
 from .team import compile_team, workflow_job_id
 from .workspaces import canonical_root
 
 
 MAX_REVISIONS = 16
 MAX_STAGE_IDENTITIES = 128
+
+
+class RevisionAction(StrEnum):
+    """Explicit dispatch boundary control."""
+
+    HOLD = "hold"
+    RESUME = "resume"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RevisionControl:
+    action: RevisionAction
+    expected_revision: int
+
+    def __post_init__(self) -> None:
+        """Reject invalid revision numbers before the transaction."""
+        if type(self.expected_revision) is not int or not 1 <= self.expected_revision <= MAX_REVISIONS:
+            raise ValueError("Invalid expected revision")
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Decode the exact control command."""
+        match data:
+            case {"action": str(action), "expected_revision": expected} if len(data) == 2:
+                return cls(action=RevisionAction(action), expected_revision=expected)
+            case _:
+                raise ValueError("Invalid revision control")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RevisionRequest:
+    id: UUID
+    expected_revision: int
+    boundary: str
+    reason: str
+    assignments: tuple[Assignment, ...]
+
+    def __post_init__(self) -> None:
+        """Validate local revision intent without accessing execution state."""
+        if type(self.expected_revision) is not int or not 1 <= self.expected_revision <= MAX_REVISIONS:
+            raise ValueError("Invalid expected revision")
+        if not 0 < len(self.boundary) <= 64:
+            raise ValueError("Invalid dispatch boundary")
+        if not 1 <= len(self.assignments) <= MAX_ASSIGNMENTS:
+            raise ValueError("Invalid assignment count")
+        object.__setattr__(self, "reason", bounded_text(self.reason, 2000))
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Decode the immutable replacement graph before acquiring the write lock."""
+        match data:
+            case {"id": str(key), "expected_revision": expected, "boundary": str(boundary),
+                  "reason": str(reason), "assignments": list(items)} if len(data) == 5 and 1 <= len(items) <= MAX_ASSIGNMENTS:
+                return cls(
+                    id=UUID(key), expected_revision=expected, boundary=boundary,
+                    reason=reason, assignments=tuple(Assignment.from_payload(item) for item in items),
+                )
+            case _:
+                raise ValueError("Invalid revision request")
+
+    def to_dict(self) -> dict[str, object]:
+        """Retain the authored assignment wire representation at persistence."""
+        return {
+            "id": self.id, "expected_revision": self.expected_revision,
+            "boundary": self.boundary, "reason": self.reason,
+            "assignments": [assignment.to_payload() for assignment in self.assignments],
+        }
 
 
 class Replanning:
@@ -136,43 +206,26 @@ class Replanning:
             "request": json.loads(row["request"]),
         }
 
-    def control(self, workflow, data):
+    def control(self, workflow: UUID, command: RevisionControl):
         """Hold future claims or explicitly resume the current authorized graph."""
-        if (
-            not isinstance(data, dict)
-            or set(data) != {"action", "expected_revision"}
-            or data["action"] not in ("hold", "resume")
-            or type(data["expected_revision"]) is not int
-        ):
-            raise ValueError("Invalid revision control")
+        key = str(workflow)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row, plan, revision, _ = self._context(workflow)
-            if revision != data["expected_revision"]:
+            row, plan, revision, _ = self._context(key)
+            if revision != command.expected_revision:
                 raise ValueError("Revision changed")
-            if data["action"] == "hold":
+            if command.action is RevisionAction.HOLD:
                 self.jobs.set_workflow_hold(row["id"], True)
             else:
                 self._authority(row, plan)
                 self.jobs.set_workflow_hold(row["id"], False)
-        return self.read(workflow)
+        return self.read(key)
 
-    def apply(self, workflow, data):
+    def apply(self, workflow: UUID, command: RevisionRequest):
         """Append a revision and atomically change only the queued assignment graph."""
-        if not isinstance(data, dict) or set(data) != {
-            "id",
-            "expected_revision",
-            "boundary",
-            "reason",
-            "assignments",
-        }:
-            raise ValueError("Invalid revision request")
-        request_id = str(UUID(data["id"]))
-        if type(data["expected_revision"]) is not int:
-            raise ValueError("Invalid expected revision")
-        reason = bounded_text(data["reason"], 2000)
-        key = str(UUID(workflow))
-        request = {**data, "id": request_id, "reason": reason}
+        request_id = str(command.id)
+        key = str(workflow)
+        request = project(command)
         with self.db:
             # @AI: Claim and revision share one SQLite write boundary. Never await here.
             self.db.execute("BEGIN IMMEDIATE")
@@ -185,16 +238,16 @@ class Replanning:
                 return self.read(key)
             row, plan, revision, stages = self._context(key)
             if (
-                revision != data["expected_revision"]
+                revision != command.expected_revision
                 or revision >= MAX_REVISIONS
                 or not self.provisioning.held(key)
                 or not self._safe(stages)
-                or data["boundary"] != self._boundary(stages)
+                or command.boundary != self._boundary(stages)
             ):
                 raise ValueError("Revision requires current held, accepted boundary")
             self._authority(row, plan)
             accepted = {k: item for k, item in stages.items() if item["state"] == "accepted"}
-            revised = plan.revise_assignments(data["assignments"], immutable_ids=accepted)
+            revised = plan.revise_assignments(command.assignments, immutable_ids=accepted)
             manifest = compile_team(revised)
             old = {item.id: item for item in plan.composition.assignments}
             new = {item.id: item for item in revised.composition.assignments}

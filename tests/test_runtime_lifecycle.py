@@ -5,6 +5,7 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy.team import WorkflowManifest
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -128,7 +129,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                 return thread_id
 
             try:
-                provision.enqueue(workflow, root)
+                provision.enqueue(WorkflowManifest.from_payload(workflow), root)
                 await provision.advance({root}, allocated)
                 await provision.advance({root}, allocated)
                 job = jobs.workflow_jobs(workflow["id"])[0]
@@ -191,7 +192,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
-            provision.enqueue(workflow, root)
+            provision.enqueue(WorkflowManifest.from_payload(workflow), root)
             await provision.advance({root}, create)
             await provision.advance({root}, create)
             binding = provision.binding_for_thread("thread-original")

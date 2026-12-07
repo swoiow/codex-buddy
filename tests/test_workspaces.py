@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.team import WorkflowManifest
 from codex_buddy.capabilities import capabilities
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -80,7 +81,7 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
             ]
             for manifest in manifests:
                 path = select_workspace(catalog, manifest)
-                provision.enqueue(manifest, path)
+                provision.enqueue(WorkflowManifest.from_payload(manifest), path)
             calls = []
 
             async def create(path, selection):
@@ -99,9 +100,9 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
                 thread = workflow["threads"][0]["thread_id"]
                 assert provision.active_threads(select_workspace(catalog, manifest)) == [thread]
             with pytest.raises(ValueError):
-                provision.enqueue(manifests[0], select_workspace(catalog, manifests[1]))
+                provision.enqueue(WorkflowManifest.from_payload(manifests[0]), select_workspace(catalog, manifests[1]))
             removed = {"id": str(uuid4()), "steps": manifests[0]["steps"]}
-            provision.enqueue(removed, catalog["alpha"]["path"])
+            provision.enqueue(WorkflowManifest.from_payload(removed), catalog["alpha"]["path"])
             await provision.advance({catalog["beta"]["path"]}, create)
             assert provision.get(removed["id"])["state"] == "uncertain"
             assert len(calls) == 2

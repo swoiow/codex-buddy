@@ -10,7 +10,7 @@ from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.replanning import Replanning
+from codex_buddy.replanning import Replanning, RevisionControl, RevisionRequest
 from codex_buddy.store import Store
 from codex_buddy.summary import WorkflowReports
 
@@ -101,7 +101,7 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             removed = stage_job(jobs, key, "obsolete")
             assert jobs.claim(first["session"], "app-server")["id"] == first["id"]
             jobs.bind(first["id"], "turn-first")
-            held = replanning.control(key, {"action": "hold", "expected_revision": 1})
+            held = replanning.control(UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1}))
             assert held["held"] and not held["can_revise"]
             jobs.completed(first["session"], "turn-first", "completed")
             jobs.review(first["id"], "accepted", "Verified speaking exercise.")
@@ -117,15 +117,15 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             invalid = deepcopy(body)
             invalid["assignments"][0]["task"] = "Rewrite accepted history."
             with pytest.raises(ValueError):
-                replanning.apply(key, invalid)
+                replanning.apply(UUID(key), RevisionRequest.from_payload(invalid))
             assert jobs.get(first["id"]) == immutable
             assert jobs.get(removed["id"]) == removed
             stale = {**body, "boundary": "stale"}
             with pytest.raises(ValueError):
-                replanning.apply(key, stale)
-            result = replanning.apply(key, body)
+                replanning.apply(UUID(key), RevisionRequest.from_payload(stale))
+            result = replanning.apply(UUID(key), RevisionRequest.from_payload(body))
             assert result["revision"] == 2 and result["held"]
-            assert replanning.apply(key, body) == result
+            assert replanning.apply(UUID(key), RevisionRequest.from_payload(body)) == result
             assert jobs.get(first["id"]) == immutable
             assert jobs.get(removed["id"])["kind"] == "superseded"
             assert jobs.get(removed["id"])["state"] == "cancelled"
@@ -142,7 +142,7 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             assert provision.get(key)["plan_revision"] == 2
             assert provision.get(key)["held"]
             with pytest.raises(ValueError):
-                replanning.apply(key, {**body, "id": str(uuid4())})
+                replanning.apply(UUID(key), RevisionRequest.from_payload({**body, "id": str(uuid4())}))
         finally:
             store.close()
 
@@ -155,10 +155,10 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             restored = deepcopy(state["plan"]["assignments"])
             restored.append(assignment("obsolete", "a", ["followup"]))
             with pytest.raises(ValueError):
-                replanning.apply(key, revision(state, restored))
+                replanning.apply(UUID(key), RevisionRequest.from_payload(revision(state, restored)))
             with pytest.raises(ValueError):
-                replanning.control(key, {"action": "resume", "expected_revision": 1})
-            replanning.control(key, {"action": "resume", "expected_revision": 2})
+                replanning.control(UUID(key), RevisionControl.from_payload({"action": "resume", "expected_revision": 1}))
+            replanning.control(UUID(key), RevisionControl.from_payload({"action": "resume", "expected_revision": 2}))
             assert jobs.claim(first["session"], "app-server") is None
             claimed = jobs.claim(review["session"], "app-server")
             assert claimed["id"] == review["id"]
@@ -195,11 +195,11 @@ def test_hold_blocks_only_target_workflow_and_uncertain_work_cannot_revise(tmp_p
             review = stage_job(jobs, key, "review")
             assert jobs.claim(review["session"], "app-server")
             jobs.uncertain(review["id"])
-            state = replanning.control(key, {"action": "hold", "expected_revision": 1})
+            state = replanning.control(UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1}))
             assert not state["can_revise"]
             body = revision(state, original["assignments"])
             with pytest.raises(ValueError):
-                replanning.apply(key, body)
+                replanning.apply(UUID(key), RevisionRequest.from_payload(body))
             independent = jobs.enqueue(
                 JobRequest.from_payload({"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"})
             )

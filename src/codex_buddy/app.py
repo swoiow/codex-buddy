@@ -23,7 +23,7 @@ from .network import origin_allowed
 from .planning import Planning, PlanningRequest
 from .profiles import ProfileConflict, ProfileSaveRequest, Profiles
 from .provisioning import ThreadProvisioning, provision_teams
-from .replanning import Replanning
+from .replanning import Replanning, RevisionControl, RevisionRequest
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .sessions import SessionAction, SessionCreateRequest
@@ -400,7 +400,7 @@ def create_app(config=None):
         operator(request)
         try:
             return Replanning(provisioning).control(
-                request.params["workflow_id"], await request.json()
+                UUID(request.params["workflow_id"]), RevisionControl.from_payload(await request.json())
             )
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Revision control blocked") from None
@@ -410,7 +410,7 @@ def create_app(config=None):
         operator(request)
         try:
             return Replanning(provisioning).apply(
-                request.params["workflow_id"], await request.json()
+                UUID(request.params["workflow_id"]), RevisionRequest.from_payload(await request.json())
             )
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Revision blocked by stale boundary or invalid graph") from None
