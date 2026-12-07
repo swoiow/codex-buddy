@@ -5,6 +5,7 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy.binding import ExecutionMode
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
@@ -139,7 +140,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                         jobs,
                         ThreadConnections(),
                         evidence=evidence,
-                        readonly_thread=True,
+                        mode=ExecutionMode.READ_ONLY,
                         on_blocked=provision.mark_recovery_blocked,
                     ),
                     3,

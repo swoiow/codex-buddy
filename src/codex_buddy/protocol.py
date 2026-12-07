@@ -1,5 +1,7 @@
 """Explicit App Server request policy, independent of transport availability."""
 
+from dataclasses import dataclass
+
 from .workspaces import canonical_root
 
 
@@ -31,8 +33,32 @@ def require_request(method: str, *, write_enabled: bool) -> None:
     raise ValueError("App Server request is not enabled by Buddy policy")
 
 
-def verify_readonly_thread(response):
+@dataclass(frozen=True, slots=True)
+class ThreadSnapshot:
+    """Validated native thread identity and conservative readiness projection."""
+
+    id: str
+    busy: bool
+
+    @classmethod
+    def from_response(cls, response: object):
+        """Decode once at the untrusted App Server boundary; unknown means busy."""
+        if not isinstance(response, dict):
+            raise ValueError("Invalid thread response")
+        thread = response.get("thread")
+        if not isinstance(thread, dict):
+            raise ValueError("Missing thread")
+        key = thread.get("id")
+        if not isinstance(key, str) or not 0 < len(key) <= 256:
+            raise ValueError("Missing or invalid thread identifier")
+        status = thread.get("status")
+        busy = not isinstance(status, dict) or status.get("type") != "idle"
+        return cls(id=key, busy=busy)
+
+
+def verify_readonly_thread(response) -> ThreadSnapshot:
     """Require the App Server to report the requested restricted execution posture."""
+    thread = ThreadSnapshot.from_response(response)
     sandbox = response.get("sandbox")
     if (
         response.get("approvalPolicy") != "never"
@@ -41,19 +67,14 @@ def verify_readonly_thread(response):
         or sandbox.get("networkAccess") is not False
     ):
         raise ValueError("App Server did not confirm read-only/no-escalation policy")
-    thread = response.get("thread")
-    if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
-        raise ValueError("Missing thread identifier")
     return thread
 
 
-def verify_native_thread(response, workspace):
+def verify_native_thread(response, workspace) -> ThreadSnapshot:
     """Check workspace identity without substituting a Buddy permission policy."""
-    thread = response.get("thread")
+    thread = ThreadSnapshot.from_response(response)
     if (
-        not isinstance(thread, dict)
-        or not isinstance(thread.get("id"), str)
-        or canonical_root(response.get("cwd")) != workspace
+        canonical_root(response.get("cwd")) != workspace
         or not isinstance(response.get("sandbox"), dict)
         or response.get("approvalPolicy") is None
     ):

@@ -6,6 +6,7 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.model_catalog import ModelCatalog, read_models
@@ -200,7 +201,7 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
                 ctx = SimpleNamespace(stopping=False)
                 with pytest.raises(ValueError):
                     await run_connection(
-                        ctx, cfg, store, jobs, readonly_thread=True, selection=selection
+                        ctx, cfg, store, jobs, mode=ExecutionMode.READ_ONLY, selection=selection
                     )
                 assert jobs.get(job["id"])["state"] == "queued"
                 assert not any(method == "turn/start" for method, _ in responses)

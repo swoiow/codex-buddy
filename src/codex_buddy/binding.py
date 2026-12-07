@@ -1,16 +1,31 @@
 """Persistable runtime identity; live transport resources never belong to this model."""
 
 from dataclasses import dataclass
-from typing import Literal
+from enum import StrEnum
 
 from .models import ModelSelection
+
+
+class OwnerKind(StrEnum):
+    """The three distinct durable thread owners."""
+
+    AGENT = "agent"
+    LEGACY_STAGE = "legacy_stage"
+    SESSION = "session"
+
+
+class ExecutionMode(StrEnum):
+    """Mutually exclusive managed-thread execution postures."""
+
+    NATIVE = "native"
+    READ_ONLY = "read-only"
 
 
 @dataclass(frozen=True, slots=True)
 class BindingOwner:
     """Discriminate plan agent, legacy stage and independent reusable session."""
 
-    kind: Literal["agent", "legacy_stage", "session"]
+    kind: OwnerKind
     owner_id: str
     workflow_id: str | None = None
 
@@ -24,5 +39,5 @@ class RuntimeBinding:
     runtime_url: str
     workspace_id: str | None
     workspace_root: str
-    execution_mode: Literal["native", "read-only"]
+    execution_mode: ExecutionMode
     selection: ModelSelection | None = None

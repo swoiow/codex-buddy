@@ -26,3 +26,15 @@ def test_fact_policy_and_digest():
         normalize("local", "read", oversized)
     with pytest.raises(RuntimeError):
         normalize("local", "read", SimpleNamespace(is_error=True))
+
+
+def test_mcp_content_discriminant_keeps_only_text_blocks():
+    result = SimpleNamespace(
+        is_error=False,
+        structured_content=None,
+        content=[
+            SimpleNamespace(type="text", text="Relevant fact"),
+            SimpleNamespace(type="image"),
+        ],
+    )
+    assert normalize("local", "read", result)["data"] == {"text": ["Relevant fact"]}

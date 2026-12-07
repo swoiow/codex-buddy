@@ -56,7 +56,7 @@ def normalize(name, tool, result):
         raise RuntimeError("Fact provider returned an error")
     body = result.structured_content
     if body is None:
-        body = {"text": [b.text for b in result.content if getattr(b, "type", None) == "text"]}
+        body = {"text": [b.text for b in result.content if b.type == "text"]}
     text = encode(body)
     raw = text.encode("utf-8")
     if len(raw) > 64000:

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from cells import json
 
-from .binding import BindingOwner, RuntimeBinding
+from .binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from .jobs import utcnow
 from .models import ModelSelection
 from .store import encode
@@ -162,12 +162,12 @@ class ManagedSessions:
             raise ValueError("Session binding unavailable")
         selection = self._resolve_selection(row)
         return RuntimeBinding(
-            BindingOwner("session", row["id"]),
+            BindingOwner(OwnerKind.SESSION, row["id"]),
             thread,
             row["runtime_url"],
             row["workspace_id"],
             row["root"],
-            "read-only",
+            ExecutionMode.READ_ONLY,
             selection,
         )
 

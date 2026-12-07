@@ -8,11 +8,12 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from .approval import APPROVAL_METHODS, approval_response
+from .binding import ExecutionMode
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
 from .model_catalog import read_models
 from .models import ModelSelection, runtime_params, verify_selection
-from .protocol import require_request, verify_native_thread, verify_readonly_thread
+from .protocol import ThreadSnapshot, require_request, verify_native_thread, verify_readonly_thread
 from .store import encode
 
 
@@ -20,9 +21,11 @@ class RpcError(RuntimeError):
     """A structured server rejection; callers must not log its raw payload."""
 
     def __init__(self, error):
-        """Retain the error code and original server error."""
-        self.code = error.get("code") if isinstance(error, dict) else None
-        self.error = error
+        """Normalize error fields once without exposing raw server payloads."""
+        code = error.get("code") if isinstance(error, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        self.code = code if type(code) is int else None
+        self.message = message if isinstance(message, str) else ""
         super().__init__("App Server rejected request")
 
 
@@ -326,9 +329,15 @@ async def discover_models(cfg, provider):
 
 
 async def create_workspace_thread(
-    cfg, selection: ModelSelection | None = None, *, native=False, connection=None
+    cfg,
+    selection: ModelSelection | None = None,
+    *,
+    mode: ExecutionMode = ExecutionMode.READ_ONLY,
+    connection=None,
 ):
     """Create a thread; retain its creator connection when supplied by its owner."""
+    if mode is not ExecutionMode.READ_ONLY and mode is not ExecutionMode.NATIVE:
+        raise ValueError("Invalid managed thread execution mode")
     retained = connection is not None
     connection = connection or RpcConnection(cfg, write_enabled=True)
     ready = False
@@ -340,20 +349,19 @@ async def create_workspace_thread(
             "ephemeral": False,
             **runtime_params(selection),
         }
-        if not native:
+        if mode is ExecutionMode.READ_ONLY:
             params.update(sandbox="read-only", approvalPolicy="never")
         result = await rpc.request("thread/start", params)
         verify_selection(result, selection)
         thread = (
             verify_native_thread(result, cfg.dynamic_workspace)
-            if native
+            if mode is ExecutionMode.NATIVE
             else verify_readonly_thread(result)
         )
-        rpc.thread = thread["id"]
-        status = thread.get("status", {})
-        rpc.busy = not isinstance(status, dict) or status.get("type") != "idle"
+        rpc.thread = thread.id
+        rpc.busy = thread.busy
         ready = True
-        return thread["id"]
+        return thread.id
     finally:
         if not retained or not ready:
             await connection.close()
@@ -368,12 +376,13 @@ async def run_connection(
     approvals=None,
     evidence=None,
     *,
-    readonly_thread=False,
-    native_workspace=False,
+    mode: ExecutionMode | None = None,
     selection: ModelSelection | None = None,
     initial_connection=None,
 ):
     """Operate an owned thread, reusing the creator connection before the first turn."""
+    if mode is not None and mode is not ExecutionMode.READ_ONLY and mode is not ExecutionMode.NATIVE:
+        raise ValueError("Invalid thread execution mode")
     connection = initial_connection or RpcConnection(cfg, store, jobs, approvals, evidence)
     rpc = None
     projector = None
@@ -393,7 +402,7 @@ async def run_connection(
         if initial_connection is None:
             # Opt-in dedicated thread only; never resume an independently active TUI.
             params = {"threadId": cfg.thread_id}
-            if readonly_thread:
+            if mode is ExecutionMode.READ_ONLY:
                 params.update(
                     {
                         "cwd": cfg.dynamic_workspace,
@@ -402,25 +411,24 @@ async def run_connection(
                         **runtime_params(selection),
                     }
                 )
-            elif native_workspace:
+            elif mode is ExecutionMode.NATIVE:
                 params.update(runtime_params(selection))
             try:
                 resumed = await rpc.request("thread/resume", params)
             except RpcError as exc:
-                message = exc.error.get("message", "") if isinstance(exc.error, dict) else ""
-                if exc.code == -32600 and "no rollout found" in str(message).lower():
+                if exc.code == -32600 and "no rollout found" in exc.message.lower():
                     raise RecoveryBlocked("Native thread history unavailable") from exc
                 raise
             verify_selection(resumed, selection)
-            thread = (
-                verify_readonly_thread(resumed) if readonly_thread else resumed.get("thread", {})
-            )
-            if native_workspace:
+            if mode is ExecutionMode.READ_ONLY:
+                thread = verify_readonly_thread(resumed)
+            elif mode is ExecutionMode.NATIVE:
                 thread = verify_native_thread(resumed, cfg.dynamic_workspace)
-            if thread.get("id") != cfg.thread_id:
+            else:
+                thread = ThreadSnapshot.from_response(resumed)
+            if thread.id != cfg.thread_id:
                 raise RuntimeError("unexpected thread")
-            status = thread.get("status", {})
-            rpc.busy = not isinstance(status, dict) or status.get("type") != "idle"
+            rpc.busy = thread.busy
         if connections is not None:
             connections.attach(cfg.thread_id, rpc)
         while not ctx.stopping:
@@ -448,7 +456,7 @@ async def run_connection(
                                 }
                             ],
                         }
-                        if readonly_thread:
+                        if mode is ExecutionMode.READ_ONLY:
                             params.update(
                                 {
                                     "cwd": cfg.dynamic_workspace,
@@ -502,8 +510,7 @@ async def supervise_connection(
     approvals=None,
     evidence=None,
     *,
-    readonly_thread=False,
-    native_workspace=False,
+    mode: ExecutionMode | None = None,
     selection: ModelSelection | None = None,
     initial_connection=None,
     on_blocked=None,
@@ -520,8 +527,7 @@ async def supervise_connection(
                 connections,
                 approvals,
                 evidence,
-                readonly_thread=readonly_thread,
-                native_workspace=native_workspace,
+                mode=mode,
                 selection=selection,
                 initial_connection=connection,
             )

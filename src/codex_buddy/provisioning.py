@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from cells import json
 
-from .binding import BindingOwner, RuntimeBinding
+from .binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from .composition import SuperTeam
 from .jobs import utcnow
 from .models import ModelSelection
@@ -175,17 +175,6 @@ class ThreadProvisioning:
             is not None
         )
 
-    def is_native_thread(self, thread_id):
-        """Keep the authorized execution mode durable across reconnects and upgrades."""
-        return (
-            self.db.execute(
-                "SELECT 1 FROM thread_provisions p JOIN dynamic_workflows w ON w.id=p.workflow "
-                "WHERE p.thread_id=? AND w.execution_mode='native'",
-                (thread_id,),
-            ).fetchone()
-            is not None
-        )
-
     def active_threads(self, workspace=None):
         """Find submitted allocations still requiring the existing job supervisor."""
         return [
@@ -325,7 +314,7 @@ class ThreadProvisioning:
                     now,
                     selected,
                     snapshot,
-                    "native" if team is not None else "read-only",
+                    (ExecutionMode.NATIVE if team is not None else ExecutionMode.READ_ONLY).value,
                     self.runtime_url,
                 ),
             )
@@ -362,6 +351,7 @@ class ThreadProvisioning:
         workspace = row["workspace"]
         try:
             team = SuperTeam.from_payload(json.loads(row["plan"])) if row["plan"] else None
+            mode = ExecutionMode(row["execution_mode"])
             shared = ModelSelection.from_payload(json.loads(row["selection"]))
             if team is not None:
                 bindings = team.composition.allocation_selections(shared, providers=self.providers)
@@ -404,7 +394,7 @@ class ThreadProvisioning:
                     (workflow, step),
                 )
             try:
-                allocator = create_native if row["execution_mode"] == "native" else create
+                allocator = create_native if mode is ExecutionMode.NATIVE else create
                 if allocator is None:
                     raise ValueError("Native allocation is not configured")
                 selected = bindings.get(step, shared)
@@ -484,12 +474,12 @@ class ThreadProvisioning:
         if row is None or row["runtime_url"] != self.runtime_url or row["recovery_error"]:
             raise ValueError("Runtime binding unavailable")
         selection = ModelSelection.from_payload(json.loads(row["selection"]))
-        owner_id, owner_kind = row["step"], "legacy_stage"
+        owner_id, owner_kind = row["step"], OwnerKind.LEGACY_STAGE
         if row["plan"]:
             team = SuperTeam.from_payload(json.loads(row["plan"]))
             if self.workspace_ids.get(row["workspace"]) != team.workspace_id:
                 raise ValueError("Plan workspace binding changed")
-            owner_kind = "agent"
+            owner_kind = OwnerKind.AGENT
             selection = team.composition.agent(owner_id).resolve_selection(selection)
         if selection is not None:
             selection.authorize(self.providers)
@@ -499,9 +489,10 @@ class ThreadProvisioning:
             row["runtime_url"],
             self.workspace_ids.get(row["workspace"]),
             row["workspace"],
-            row["execution_mode"],
+            ExecutionMode(row["execution_mode"]),
             selection,
         )
+
 
 async def provision_teams(
     ctx, status, cfg, store, jobs, connections, evidence, provisioning, *, approvals=None
@@ -510,13 +501,16 @@ async def provision_teams(
     runtimes = {}
     status.started(None)
 
-    async def create(workspace, selection=None, *, native=False):
+    async def create(
+        workspace, selection: ModelSelection | None = None, *, mode=ExecutionMode.READ_ONLY
+    ):
         owned = replace(cfg, dynamic_workspace=workspace)
         connection = RpcConnection(
-            owned, store, jobs, approvals if native else None, evidence, write_enabled=True
+            owned, store, jobs, approvals if mode is ExecutionMode.NATIVE else None,
+            evidence, write_enabled=True
         )
         thread_id = await create_workspace_thread(
-            owned, selection, native=native, connection=connection
+            owned, selection, mode=mode, connection=connection
         )
         if (
             thread_id in runtimes
@@ -528,8 +522,8 @@ async def provision_teams(
         runtimes[thread_id] = ThreadRuntime(connection)
         return thread_id
 
-    async def create_native(workspace, selection=None):
-        return await create(workspace, selection, native=True)
+    async def create_native(workspace, selection: ModelSelection | None = None):
+        return await create(workspace, selection, mode=ExecutionMode.NATIVE)
 
     try:
         while not ctx.stopping:
@@ -567,22 +561,17 @@ async def provision_teams(
                 owned = replace(
                     cfg, thread_id=binding.thread_id, dynamic_workspace=binding.workspace_root
                 )
-                native = binding.execution_mode == "native"
-
-                def supervisor(
-                    connection, owned=owned, native=native, selection=binding.selection
-                ):
+                def supervisor(connection, owned=owned, binding=binding):
                     return supervise_connection(
                         ctx,
                         owned,
                         store,
                         jobs,
                         connections,
-                        approvals if native else None,
+                        approvals if binding.execution_mode is ExecutionMode.NATIVE else None,
                         evidence,
-                        readonly_thread=not native,
-                        native_workspace=native,
-                        selection=selection,
+                        mode=binding.execution_mode,
+                        selection=binding.selection,
                         initial_connection=connection,
                         on_blocked=provisioning.mark_recovery_blocked,
                     )
