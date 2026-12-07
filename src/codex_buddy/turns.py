@@ -1,5 +1,7 @@
 """Typed controls for an explicitly owned, connected Codex thread."""
 
+from .errors import TurnConflict
+
 
 class ThreadConnections:
     """Track live connection owners without creating a second dispatch engine."""
@@ -23,7 +25,7 @@ class ThreadConnections:
         """Resolve an owned connected thread or reject the operation."""
         rpc = self._connections.get(thread_id)
         if rpc is None:
-            raise ValueError("Thread is not connected")
+            raise TurnConflict("Thread is not connected")
         return rpc
 
     def list(self):
@@ -37,13 +39,13 @@ class ThreadConnections:
 async def control_turn(connections, thread_id, turn_id, action, text=None):
     """Steer or interrupt exactly one observed active turn."""
     if not isinstance(thread_id, str) or not isinstance(turn_id, str) or not turn_id:
-        raise ValueError("Thread and turn identifiers required")
+        raise TurnConflict("Thread and turn identifiers required")
     rpc = connections.get(thread_id)
     if not rpc.busy or rpc.active_turn != turn_id:
-        raise ValueError("Active turn changed; refresh before issuing a new command")
+        raise TurnConflict("Active turn changed; refresh before issuing a new command")
     if action == "steer":
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 16000:
-            raise ValueError("Invalid steering input")
+            raise TurnConflict("Invalid steering input")
         return await rpc.request(
             "turn/steer",
             {
@@ -54,4 +56,4 @@ async def control_turn(connections, thread_id, turn_id, action, text=None):
         )
     if action == "interrupt":
         return await rpc.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id})
-    raise ValueError("Unsupported turn control")
+    raise TurnConflict("Unsupported turn control")

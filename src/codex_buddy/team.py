@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid5
 
+from .errors import WorkflowError
 from .composition import (
     MAX_ASSIGNMENTS,
     MAX_PROMPT,
@@ -36,16 +37,16 @@ class WorkflowStep:
             or not isinstance(self.prompt, str)
             or not 0 < len(self.prompt.strip()) <= MAX_PROMPT
         ):
-            raise ValueError("Invalid step identity, role or prompt")
+            raise WorkflowError("Invalid step identity, role or prompt")
         if (
             not isinstance(self.depends_on, tuple)
             or any(not isinstance(dep, str) for dep in self.depends_on)
             or len(set(self.depends_on)) != len(self.depends_on)
         ):
-            raise ValueError("Invalid dependency list")
+            raise WorkflowError("Invalid dependency list")
         if self.due is not None:
             if self.due.tzinfo is None:
-                raise ValueError("Timezone required")
+                raise WorkflowError("Timezone required")
             object.__setattr__(self, "due", self.due.astimezone(UTC))
 
     @classmethod
@@ -55,10 +56,10 @@ class WorkflowStep:
             not isinstance(data, dict)
             or {"selection", "model", "provider", "modelProvider"} & data.keys()
         ):
-            raise ValueError("Invalid step or runtime override")
+            raise WorkflowError("Invalid step or runtime override")
         deps = data.get("depends_on", [])
         if not isinstance(deps, list):
-            raise ValueError("Invalid dependency list")
+            raise WorkflowError("Invalid dependency list")
         return cls(
             id=data["id"],
             role=data["role"],
@@ -95,10 +96,10 @@ class WorkflowManifest:
             or not 1 <= len(self.steps) <= MAX_ASSIGNMENTS
             or any(not isinstance(step, WorkflowStep) for step in self.steps)
         ):
-            raise ValueError("Invalid workflow")
+            raise WorkflowError("Invalid workflow")
         by_id = {step.id: step for step in self.steps}
         if len(by_id) != len(self.steps):
-            raise ValueError("Duplicate step identity")
+            raise WorkflowError("Duplicate step identity")
         order = dependency_order({step.id: step.depends_on for step in self.steps})
         object.__setattr__(self, "steps", tuple(by_id[key] for key in order))
 
@@ -106,10 +107,10 @@ class WorkflowManifest:
     def from_payload(cls, data: object, *, max_steps: int = MAX_ASSIGNMENTS) -> Self:
         """Decode a raw request or stored execution projection exactly once."""
         if not isinstance(data, dict):
-            raise ValueError("Invalid workflow")
+            raise WorkflowError("Invalid workflow")
         steps = data["steps"]
         if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
-            raise ValueError("Invalid team size")
+            raise WorkflowError("Invalid team size")
         return cls(id=UUID(data["id"]), steps=tuple(WorkflowStep.from_payload(s) for s in steps))
 
 
@@ -151,13 +152,13 @@ def submit_team(
     else:
         targets = dict(step_threads)
         if set(targets) != {step.id for step in steps}:
-            raise ValueError("Every step requires its own provisioned thread")
+            raise WorkflowError("Every step requires its own provisioned thread")
         if assignments is None and len(set(targets.values())) != len(targets):
-            raise ValueError("Dynamic steps must have independent threads")
+            raise WorkflowError("Dynamic steps must have independent threads")
     if any(not isinstance(t, str) or not 0 < len(t) <= 256 for t in targets.values()):
-        raise ValueError("Unbound team step")
+        raise WorkflowError("Unbound team step")
     if assignments is not None and (step_threads is None or set(assignments) != set(targets)):
-        raise ValueError("Invalid plan assignment mapping")
+        raise WorkflowError("Invalid plan assignment mapping")
     if assignments is not None:
         owners = {}
         threads = {}
@@ -167,11 +168,11 @@ def submit_team(
             agent = assignments[key].agent_id
             thread = targets[key]
             if owners.setdefault(agent, thread) != thread:
-                raise ValueError("Agent thread changed")
+                raise WorkflowError("Agent thread changed")
             if threads.setdefault(thread, agent) != agent:
-                raise ValueError("Agents must have independent threads")
+                raise WorkflowError("Agents must have independent threads")
             if agent in previous and previous[agent] not in step.depends_on:
-                raise ValueError("Agent assignments must be acceptance-ordered")
+                raise WorkflowError("Agent assignments must be acceptance-ordered")
             previous[agent] = key
     ids = {step.id: workflow_job_id(manifest.id, step.id) for step in steps}
     entries = tuple(

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from cells import json
 
+from .errors import ProfileError
 from .composition import ModelChoice, RoleContent, TeamComposition, bounded_text
 from .jobs import utcnow
 from .store import Store
@@ -20,7 +21,7 @@ MAX_REVISIONS = 64
 MAX_CONTENT_BYTES = 96000
 
 
-class ProfileConflict(ValueError):
+class ProfileConflict(ProfileError):
     """A stale or conflicting asset update must not overwrite a revision."""
 
 
@@ -51,9 +52,9 @@ class ProfileReference:
     def __post_init__(self) -> None:
         """Check the revision bound."""
         if type(self.id) is not UUID:
-            raise ValueError("Profile identity must be a UUID object")
+            raise ProfileError("Profile identity must be a UUID object")
         if type(self.revision) is not int or not 1 <= self.revision <= MAX_REVISIONS:
-            raise ValueError("Invalid profile revision")
+            raise ProfileError("Invalid profile revision")
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -62,7 +63,7 @@ class ProfileReference:
             case {"id": str(key), "revision": revision, **unexpected} if not unexpected:
                 return cls(id=UUID(key), revision=revision)
             case _:
-                raise ValueError("Invalid profile reference")
+                raise ProfileError("Invalid profile reference")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -78,24 +79,24 @@ class ProfileSaveRequest:
     def __post_init__(self) -> None:
         """Enforce the asset discriminant, name, context and revision budget."""
         if type(self.id) is not UUID:
-            raise ValueError("Profile identity must be a UUID object")
+            raise ProfileError("Profile identity must be a UUID object")
         object.__setattr__(self, "name", bounded_text(self.name, 100))
         if (
             type(self.expected_revision) is not int
             or not 0 <= self.expected_revision <= MAX_REVISIONS
         ):
-            raise ValueError("Invalid expected revision")
+            raise ProfileError("Invalid expected revision")
         match self.kind, self.content:
             case ProfileKind.ROLE, RoleContent():
                 pass
             case ProfileKind.TEAM, TeamComposition() as team:
                 if any(agent.selection is not ModelChoice.INHERIT for agent in team.agents):
-                    raise ValueError("Profile cannot bind execution settings")
+                    raise ProfileError("Profile cannot bind execution settings")
                 team.validate_context_budget("")
             case _:
-                raise ValueError("Profile kind and content disagree")
+                raise ProfileError("Profile kind and content disagree")
         if len(encode(self.content).encode("utf-8")) > MAX_CONTENT_BYTES:
-            raise ValueError("Profile exceeds byte budget")
+            raise ProfileError("Profile exceeds byte budget")
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -118,7 +119,7 @@ class ProfileSaveRequest:
                     expected_revision=expected,
                 )
             case _:
-                raise ValueError("Invalid profile request")
+                raise ProfileError("Invalid profile request")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -261,9 +262,9 @@ class Profiles:
             elif expected:
                 raise ProfileConflict("Profile does not exist")
             elif self.repository.count() >= MAX_PROFILES:
-                raise ValueError("Profile capacity exceeded")
+                raise ProfileError("Profile capacity exceeded")
             if expected >= MAX_REVISIONS:
-                raise ValueError("Profile revision capacity exceeded")
+                raise ProfileError("Profile revision capacity exceeded")
             revision = ProfileRevision(
                 id=request.id,
                 revision=expected + 1,

@@ -9,6 +9,7 @@ from uuid import uuid7
 
 from cells import json
 
+from .errors import ApprovalError
 from .jobs import utcnow
 from .store import Store
 from .wire import construct_record, encode, project
@@ -41,10 +42,10 @@ def decode_path_list(value: object) -> tuple[str, ...] | None:
                     case str(text) if text and "\x00" not in text:
                         result.append(text)
                     case _:
-                        raise ValueError("Unsupported filesystem permission path")
+                        raise ApprovalError("Unsupported filesystem permission path")
             return tuple(result)
         case _:
-            raise ValueError("Filesystem permission paths must be an array")
+            raise ApprovalError("Filesystem permission paths must be an array")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -62,7 +63,7 @@ class NetworkGrant:
             case True | False:
                 return cls(enabled=enabled)
             case _:
-                raise ValueError("Network permission requires a boolean")
+                raise ApprovalError("Network permission requires a boolean")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -107,7 +108,7 @@ class PermissionGrant:
             construct_record(FilesystemGrant.decode, fileSystem) if fileSystem is not None else None
         )
         if not (net and net.enabled) and not (fs and (fs.read or fs.write)):
-            raise ValueError("No supported permission grant; decline instead")
+            raise ApprovalError("No supported permission grant; decline instead")
         return cls(network=net, filesystem=fs)
 
     def to_dict(self) -> dict[str, object]:
@@ -165,11 +166,11 @@ class ApprovalRequest:
             ):
                 pass
             case _:
-                raise ValueError("Invalid approval request identity")
+                raise ApprovalError("Invalid approval request identity")
         payload = encode(data)
         raw = payload.encode()
         if len(raw) > 32_000:
-            raise ValueError("Approval request exceeds review budget")
+            raise ApprovalError("Approval request exceeds review budget")
         grant = None
         error = None
         if method is ApprovalMethod.PERMISSION:
@@ -199,13 +200,13 @@ class ApprovalRequest:
         """Resolve the request using prevalidated facts, never raw JSON."""
         if decision is ApprovalDecision.ACCEPT:
             if self.accept_error is not None:
-                raise ValueError(self.accept_error)
+                raise ApprovalError(self.accept_error)
             if self.method is ApprovalMethod.PERMISSION and self.grant is None:
-                raise ValueError("No validated permission grant")
+                raise ApprovalError("No validated permission grant")
             return ApprovalReply(method=self.method, decision=decision, grant=self.grant)
         if decision is ApprovalDecision.DECLINE:
             return ApprovalReply(method=self.method, decision=decision)
-        raise ValueError("Unsupported approval decision")
+        raise ApprovalError("Unsupported approval decision")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -375,7 +376,7 @@ class ApprovalBroker:
             or item.expires <= asyncio.get_running_loop().time()
             or digest != item.request.digest
         ):
-            raise ValueError("Approval expired, changed or already decided")
+            raise ApprovalError("Approval expired, changed or already decided")
         reply = item.request.reply(decision)
         self.audit.record(item.id, ApprovalAuditState.DECIDED, reply.decision)
         item.future.set_result(reply)

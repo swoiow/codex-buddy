@@ -7,6 +7,7 @@ from enum import Enum, StrEnum, auto
 from typing import Self
 from uuid import UUID
 
+from .errors import CompositionError
 from .models import ModelSelection
 from .wire import construct_record
 
@@ -55,20 +56,20 @@ class AssignmentMetadata:
 def identity(value: object) -> str:
     """Validate an opaque local identifier, independent of predefined roles."""
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
-        raise ValueError("Invalid plan identity")
+        raise CompositionError("Invalid plan identity")
     return value
 
 
 def bounded_text(value: object, limit: int) -> str:
     """Require bounded, nonempty authored instructions."""
     if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
-        raise ValueError("Invalid plan text")
+        raise CompositionError("Invalid plan text")
     return value.strip()
 
 
 def _parse_records[T](data: object, limit: int, parse: Callable[[object], T]) -> tuple[T, ...]:
     if not isinstance(data, list) or not 1 <= len(data) <= limit:
-        raise ValueError("Invalid team cardinality")
+        raise CompositionError("Invalid team cardinality")
     return tuple(parse(item) for item in data)
 
 
@@ -98,7 +99,7 @@ def dependency_order(graph: Mapping[str, Sequence[str]]) -> tuple[str, ...]:
 
     def visit(key):
         if key in visiting or key not in graph:
-            raise ValueError("Cycle or missing predecessor")
+            raise CompositionError("Cycle or missing predecessor")
         if key in done:
             return
         visiting.add(key)
@@ -142,7 +143,7 @@ class Agent:
         identity(self.id)
         identity(self.role_id)
         if not isinstance(self.selection, (ModelChoice, ModelSelection)):
-            raise ValueError("Invalid agent selection")
+            raise CompositionError("Invalid agent selection")
 
     @classmethod
     def from_payload(cls, data: object, *, allow_selection: bool = True) -> Self:
@@ -152,7 +153,7 @@ class Agent:
             if selection is ModelChoice.INHERIT:
                 return cls(id=id, role_id=role_id)
             if not allow_selection:
-                raise ValueError("Reusable asset cannot bind model selection")
+                raise CompositionError("Reusable asset cannot bind model selection")
             chosen = ModelSelection.from_payload(selection) or ModelChoice.NATIVE_DEFAULT
             return cls(id=id, role_id=role_id, selection=chosen)
 
@@ -194,7 +195,7 @@ class Assignment:
         object.__setattr__(self, "stage", bounded_text(self.stage, 100))
         object.__setattr__(self, "task", bounded_text(self.task, 8000))
         if not isinstance(self.acceptance, tuple) or not 1 <= len(self.acceptance) <= 12:
-            raise ValueError("Acceptance criteria required")
+            raise CompositionError("Acceptance criteria required")
         object.__setattr__(
             self, "acceptance", tuple(bounded_text(item, 1000) for item in self.acceptance)
         )
@@ -203,7 +204,7 @@ class Assignment:
             or any(not isinstance(dep, str) for dep in self.depends_on)
             or len(set(self.depends_on)) != len(self.depends_on)
         ):
-            raise ValueError("Invalid assignment dependencies")
+            raise CompositionError("Invalid assignment dependencies")
         if self.completion_policy is not None:
             object.__setattr__(self, "completion_policy", CompletionPolicy(self.completion_policy))
 
@@ -223,7 +224,7 @@ class Assignment:
             completion_policy: object = missing,
         ) -> Self:
             if not isinstance(acceptance, list) or not isinstance(depends_on, list):
-                raise ValueError("Invalid assignment collections")
+                raise CompositionError("Invalid assignment collections")
             policy = None if completion_policy is missing else CompletionPolicy(completion_policy)
             return cls(
                 id=id,
@@ -284,7 +285,7 @@ class AgentContext:
             "Acceptance criteria:\n" + "\n".join("- " + item for item in self.assignment.acceptance)
         )
         if len(prompt) > MAX_PROMPT:
-            raise ValueError("Assignment context exceeds prompt budget")
+            raise CompositionError("Assignment context exceeds prompt budget")
         return prompt
 
 
@@ -309,11 +310,11 @@ class TeamComposition:
                 or any(not isinstance(item, cls) for item in items)
                 or len({item.id for item in items}) != len(items)
             ):
-                raise ValueError("Invalid or duplicate composition members")
+                raise CompositionError("Invalid or duplicate composition members")
         if {agent.role_id for agent in self.agents} != {role.id for role in self.roles}:
-            raise ValueError("Unknown or unused role")
+            raise CompositionError("Unknown or unused role")
         if {item.agent_id for item in self.assignments} != {agent.id for agent in self.agents}:
-            raise ValueError("Unknown or unused agent")
+            raise CompositionError("Unknown or unused agent")
         previous = {}
         stages = {}
         for item in self.assignments:
@@ -374,14 +375,14 @@ class TeamComposition:
         for agent in self.agents:
             if agent.id == agent_id:
                 return agent
-        raise ValueError("Unknown agent")
+        raise CompositionError("Unknown agent")
 
     def assignment(self, assignment_id: str) -> Assignment:
         """Resolve a stage within the authorized graph."""
         for item in self.assignments:
             if item.id == assignment_id:
                 return item
-        raise ValueError("Unknown assignment")
+        raise CompositionError("Unknown assignment")
 
     def role_for(self, agent_id: str) -> Role:
         """Resolve the member's validated role reference."""
@@ -450,7 +451,7 @@ class SuperTeam:
     def __post_init__(self) -> None:
         """Validate task scope, composition and its combined context budget."""
         if not isinstance(self.id, UUID) or not isinstance(self.composition, TeamComposition):
-            raise ValueError("Invalid team identity or composition")
+            raise CompositionError("Invalid team identity or composition")
         identity(self.workspace_id)
         object.__setattr__(self, "objective", bounded_text(self.objective, 8000))
         if self.failure_policy is not None:
@@ -474,7 +475,7 @@ class SuperTeam:
             failure_policy: object = missing,
         ) -> Self:
             if not isinstance(id, str) or type(version) is not int or version != 2:
-                raise ValueError("Unsupported plan version")
+                raise CompositionError("Unsupported plan version")
             policy = None if failure_policy is missing else FailurePolicy(failure_policy)
             return cls(
                 id=UUID(id),
@@ -515,7 +516,7 @@ class SuperTeam:
         old = {item.id: item for item in self.composition.assignments}
         new = {item.id: item for item in revised.assignments}
         if old == new:
-            raise ValueError("No assignment change")
+            raise CompositionError("No assignment change")
         if any(key not in old or new.get(key) != old[key] for key in immutable_ids):
-            raise ValueError("Accepted assignment is immutable")
+            raise CompositionError("Accepted assignment is immutable")
         return replace(self, composition=revised)

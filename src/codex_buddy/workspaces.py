@@ -6,19 +6,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from .errors import WorkspaceError
 from .wire import construct_record, project
 
 
 def canonical_root(value: str) -> str:
     """Resolve an existing absolute directory; never accept client paths."""
     if not isinstance(value, str) or not Path(value).is_absolute():
-        raise ValueError("Workspace root must be an absolute directory")
+        raise WorkspaceError("Workspace root must be an absolute directory")
     try:
         path = Path(value).resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        raise ValueError("Workspace root cannot be resolved") from exc
+        raise WorkspaceError("Workspace root cannot be resolved") from exc
     if not path.is_dir():
-        raise ValueError("Workspace root must be a directory")
+        raise WorkspaceError("Workspace root must be a directory")
     return str(path)
 
 
@@ -35,9 +36,9 @@ class WorkspaceSpec:
         if not isinstance(self.id, str) or not re.fullmatch(
             r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", self.id
         ):
-            raise ValueError("Invalid workspace identity")
+            raise WorkspaceError("Invalid workspace identity")
         if not isinstance(self.label, str) or not 0 < len(self.label.strip()) <= 100:
-            raise ValueError("Invalid workspace label")
+            raise WorkspaceError("Invalid workspace label")
         object.__setattr__(self, "path", canonical_root(self.path))
         object.__setattr__(self, "label", self.label.strip())
 
@@ -66,22 +67,22 @@ def build_workspace_catalog(
             *entries,
         )
     if len(entries) > 32:
-        raise ValueError("At most 32 workspaces are supported")
+        raise WorkspaceError("At most 32 workspaces are supported")
     catalog = {entry.id: entry for entry in entries}
     if len(catalog) != len(entries):
-        raise ValueError("Workspace identities must be distinct")
+        raise WorkspaceError("Workspace identities must be distinct")
     if len({entry.path for entry in entries}) != len(entries):
-        raise ValueError("Workspace roots must be distinct")
+        raise WorkspaceError("Workspace roots must be distinct")
     return MappingProxyType(catalog)
 
 
 def select_workspace(catalog: WorkspaceCatalog, data: object) -> str:
     """Decode the HTTP workspace selector and return its authorized canonical path."""
     if not isinstance(data, dict) or "workspace" in data or "cwd" in data:
-        raise ValueError("Select a configured workspace_id")
+        raise WorkspaceError("Select a configured workspace_id")
     key = data.get("workspace_id")
     if key is not None and not isinstance(key, str):
-        raise ValueError("Unknown or missing workspace_id")
+        raise WorkspaceError("Unknown or missing workspace_id")
     return resolve_workspace(catalog, key)
 
 
@@ -90,10 +91,10 @@ def resolve_workspace(catalog: WorkspaceCatalog, key: str | None) -> str:
     if key is None and len(catalog) == 1:
         key = next(iter(catalog))
     if key is None or key not in catalog:
-        raise ValueError("Unknown or missing workspace_id")
+        raise WorkspaceError("Unknown or missing workspace_id")
     path = catalog[key].path
     if canonical_root(path) != path:
-        raise ValueError("Workspace root changed; restart with verified configuration")
+        raise WorkspaceError("Workspace root changed; restart with verified configuration")
     return path
 
 

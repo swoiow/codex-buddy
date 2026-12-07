@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
+from .errors import SummaryConflict
 from .composition import CompletionPolicy, FailurePolicy
 from .config import Config
 from .evidence import TurnEvidence
@@ -127,7 +128,7 @@ class WorkflowReports:
         sources = tuple(row for row in rows if row.kind is JobKind.TASK)
         summaries = tuple(row for row in rows if row.kind is JobKind.SUMMARY)
         if len(sources) > 32 or len(summaries) > 1 or len(rows) > 33:
-            raise ValueError("Workflow exceeds report bounds")
+            raise SummaryConflict("Workflow exceeds report bounds")
         by_id = {row.id: row for row in rows}
         counts: dict[JobState, int] = {}
         for row in sources:
@@ -185,17 +186,17 @@ class WorkflowReports:
     def enqueue(self, workflow_id: UUID, session: str) -> dict[str, object]:
         """Append one manual-review synthesis of successful settled sources."""
         if not isinstance(session, str):
-            raise ValueError("Invalid summary target")
+            raise SummaryConflict("Invalid summary target")
         report = self._report(workflow_id)
         if report is None:
-            raise ValueError("Unknown workflow")
+            raise SummaryConflict("Unknown workflow")
         if report.summary is not None:
             old = report.summary.job
             if old.session != session:
-                raise ValueError("Summary identity conflict")
+                raise SummaryConflict("Summary identity conflict")
             return project(old)
         if session not in {target.session for target in report.summary_targets}:
-            raise ValueError("Summary not authorized")
+            raise SummaryConflict("Summary not authorized")
         sources = tuple(item.job for item in report.sources)
         missing = [
             {"job_id": item.id, "state": item.state}
