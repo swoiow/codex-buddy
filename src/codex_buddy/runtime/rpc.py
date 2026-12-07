@@ -241,6 +241,8 @@ class Rpc:
                         self.active_turn = None
                 self.store.events.append(Event(**event))
         except WebSocketException as exc:
+            if self.approval_failure is not None:
+                raise self.approval_failure from exc
             raise RuntimeTransportError("Native receive failed") from exc
         finally:
             failure = self.approval_failure or sys.exception()
@@ -437,6 +439,11 @@ async def run_connection(
         if initial_connection is None:
             await connection.open()
         if not connection.is_open:
+            if connection.reader is not None and connection.reader.done():
+                # A dead prepared reader may have failed on protocol or programming errors.
+                await connection.reader
+                if connection.rpc is not None and connection.rpc.approval_failure is not None:
+                    raise connection.rpc.approval_failure
             raise RuntimeTransportError("Prepared connection is no longer available")
         rpc, reader = connection.rpc, connection.reader
         if initial_connection is not None and rpc.thread != cfg.thread_id:
@@ -485,7 +492,7 @@ async def run_connection(
                 await reader
                 if rpc.approval_failure is not None:
                     raise rpc.approval_failure
-                return
+                raise RuntimeTransportError("Native connection closed")
             if cfg.enable_write and not rpc.busy:
                 job = jobs.claim(
                     cfg.thread_id,

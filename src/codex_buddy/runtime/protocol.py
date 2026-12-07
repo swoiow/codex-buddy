@@ -1,8 +1,9 @@
 """Explicit App Server request policy, independent of transport availability."""
 
 from dataclasses import dataclass
+from typing import Self
 
-from codex_buddy.domain.errors import RuntimeAuthorityError, RuntimeProtocolError
+from codex_buddy.domain.errors import RuntimeAuthorityError, RuntimeProtocolError, WorkspaceError
 from codex_buddy.domain.workspaces import canonical_root
 
 
@@ -42,7 +43,7 @@ class ThreadSnapshot:
     busy: bool
 
     @classmethod
-    def from_response(cls, response: object):
+    def from_response(cls, response: object) -> Self:
         """Decode once at the untrusted App Server boundary; unknown means busy."""
         if not isinstance(response, dict):
             raise RuntimeProtocolError("Invalid thread response")
@@ -57,7 +58,7 @@ class ThreadSnapshot:
         return cls(id=key, busy=busy)
 
 
-def verify_readonly_thread(response) -> ThreadSnapshot:
+def verify_readonly_thread(response: object) -> ThreadSnapshot:
     """Require the App Server to report the requested restricted execution posture."""
     thread = ThreadSnapshot.from_response(response)
     sandbox = response.get("sandbox")
@@ -71,12 +72,15 @@ def verify_readonly_thread(response) -> ThreadSnapshot:
     return thread
 
 
-def verify_native_thread(response, workspace) -> ThreadSnapshot:
+def verify_native_thread(response: object, workspace: str) -> ThreadSnapshot:
     """Check workspace identity without substituting a Buddy permission policy."""
     thread = ThreadSnapshot.from_response(response)
+    try:
+        cwd = canonical_root(response.get("cwd"))
+    except WorkspaceError as exc:
+        raise RuntimeProtocolError("Invalid native workspace response") from exc
     if (
-        not isinstance(response.get("cwd"), str)
-        or canonical_root(response["cwd"]) != workspace
+        cwd != workspace
         or not isinstance(response.get("sandbox"), dict)
         or response.get("approvalPolicy") is None
     ):
@@ -122,19 +126,30 @@ def decode_envelope(data: object) -> RpcEnvelope | None:
         key = data["id"]
         if type(key) not in (str, int):
             raise RuntimeProtocolError("Invalid RPC correlation ID")
-        method = data.get("method")
-        if method:
-            if not isinstance(method, str):
-                raise RuntimeProtocolError("Invalid native request method")
+        has_result, has_error = "result" in data, "error" in data
+        if "method" in data:
+            method = data["method"]
+            if not isinstance(method, str) or not method or has_result or has_error:
+                raise RuntimeProtocolError("Invalid native request envelope")
             return RpcServerRequest(id=key, method=method, params=data.get("params"))
+        if has_result == has_error:
+            raise RuntimeProtocolError("Response must have exactly one result or error")
+        if has_error:
+            error = data["error"]
+            if (
+                not isinstance(error, dict)
+                or type(error.get("code")) is not int
+                or not isinstance(error.get("message"), str)
+            ):
+                raise RuntimeProtocolError("Malformed native error response")
         return RpcResponse(
             id=key,
-            result=data.get("result", {}),
+            result=data.get("result"),
             error=data.get("error"),
-            rejected="error" in data,
+            rejected=has_error,
         )
     method = data.get("method")
-    params = data.get("params") or {}
-    if not isinstance(method, str) or not isinstance(params, dict):
+    params = data.get("params", {})
+    if not isinstance(method, str) or not method or not isinstance(params, dict):
         return None
     return RpcNotification(method=method, params=params)

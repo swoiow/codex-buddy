@@ -7,7 +7,7 @@ from websockets.asyncio.server import serve
 
 from codex_buddy.config import Config
 from codex_buddy.domain.binding import ExecutionMode
-from codex_buddy.domain.errors import RuntimeTransportError
+from codex_buddy.domain.errors import RuntimeProtocolError, RuntimeTransportError
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workspaces import WorkspaceSpec
 from codex_buddy.runtime import rpc
@@ -15,6 +15,7 @@ from codex_buddy.runtime.rpc import (
     RpcConnection,
     ThreadRuntime,
     create_workspace_thread,
+    run_connection,
     supervise_connection,
 )
 from codex_buddy.runtime.turns import ThreadConnections
@@ -280,5 +281,57 @@ def test_supervisor_retries_classified_transport_loss(monkeypatch):
             assert store.events.read()[0]["kind"] == "connection/retry"
         finally:
             store.close()
+
+    asyncio.run(scenario())
+
+
+def test_dead_prepared_reader_does_not_become_transport_retry():
+    async def scenario():
+        store = Database(":memory:")
+        cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned")
+        connection = RpcConnection(cfg)
+
+        async def failed_reader():
+            raise RuntimeProtocolError("Malformed native envelope")
+
+        connection.reader = asyncio.create_task(failed_reader())
+        await asyncio.gather(connection.reader, return_exceptions=True)
+        try:
+            with pytest.raises(RuntimeProtocolError):
+                await run_connection(Context(), cfg, store, Jobs(store), initial_connection=connection)
+            assert not store.events.read()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_clean_native_close_is_classified_as_transport_loss():
+    async def scenario():
+        async def runtime(ws):
+            async for raw in ws:
+                message = json.loads(raw)
+                if "id" not in message:
+                    continue
+                result = {}
+                if message["method"] == "thread/resume":
+                    result = {"thread": {"id": "owned", "status": {"type": "idle"}}}
+                await ws.send(encode({"id": message["id"], "result": result}))
+                if message["method"] == "thread/resume":
+                    await ws.close()
+                    return
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = Config(
+                ":memory:", "h" * 32, "r" * 32, (),
+                thread_id="owned", app_server_url=f"ws://127.0.0.1:{port}",
+            )
+            store = Database(":memory:")
+            try:
+                with pytest.raises(RuntimeTransportError):
+                    await asyncio.wait_for(run_connection(Context(), cfg, store, Jobs(store)), 2)
+            finally:
+                store.close()
 
     asyncio.run(scenario())

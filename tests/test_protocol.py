@@ -2,7 +2,11 @@ import asyncio
 
 import pytest
 
+from cells import json
+
+from codex_buddy.domain.errors import RuntimeProtocolError
 from codex_buddy.runtime.protocol import ThreadSnapshot, require_request, verify_readonly_thread
+from codex_buddy.wire import encode
 from codex_buddy.runtime.rpc import Rpc
 
 
@@ -56,3 +60,50 @@ def test_thread_response_never_treats_unknown_status_as_idle():
     for key in ("", None, 123):
         with pytest.raises(ValueError):
             ThreadSnapshot.from_response({"thread": {"id": key}})
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {},
+        {"method": ""},
+        {"method": "test", "result": {}},
+        {"result": {}, "error": {"code": -1, "message": "fault"}},
+        {"error": None},
+        {"error": {"code": True, "message": "fault"}},
+    ],
+)
+def test_malformed_correlated_reply_never_satisfies_request(invalid):
+    class Socket:
+        def __init__(self):
+            self.incoming = asyncio.Queue()
+            self.outgoing = asyncio.Queue()
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return encode(await self.incoming.get())
+
+        async def send(self, frame):
+            await self.outgoing.put(json.loads(frame))
+
+    async def scenario():
+        ws = Socket()
+        rpc = Rpc(ws, None, None, False)
+        reader = asyncio.create_task(rpc.read())
+        request = asyncio.create_task(rpc.request("initialize", {}))
+        try:
+            outgoing = await asyncio.wait_for(ws.outgoing.get(), 1)
+            await ws.incoming.put({"id": outgoing["id"], **invalid})
+            with pytest.raises(RuntimeProtocolError):
+                await asyncio.wait_for(request, 1)
+            with pytest.raises(RuntimeProtocolError):
+                await reader
+            assert not rpc.pending
+        finally:
+            reader.cancel()
+            request.cancel()
+            await asyncio.gather(reader, request, return_exceptions=True)
+
+    asyncio.run(scenario())
