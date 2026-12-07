@@ -222,7 +222,12 @@ def create_app(config=None):
         try:
             data = await request.json()
             match data:
-                case {"id": str(approval_id), "digest": str(digest), "decision": str(decision), **unexpected} if not unexpected:
+                case {
+                    "id": str(approval_id),
+                    "digest": str(digest),
+                    "decision": str(decision),
+                    **unexpected,
+                } if not unexpected:
                     approvals.decide(approval_id, digest, ApprovalDecision(decision))
                 case _:
                     raise ValueError("Invalid approval decision payload")

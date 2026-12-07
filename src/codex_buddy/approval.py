@@ -102,7 +102,9 @@ class PermissionGrant:
     def decode(cls, *, network: object = None, fileSystem: object = None) -> Self:
         """Decode the supported native permission variants exactly once."""
         net = construct_record(NetworkGrant.decode, network) if network is not None else None
-        fs = construct_record(FilesystemGrant.decode, fileSystem) if fileSystem is not None else None
+        fs = (
+            construct_record(FilesystemGrant.decode, fileSystem) if fileSystem is not None else None
+        )
         if not (net and net.enabled) and not (fs and (fs.read or fs.write)):
             raise ValueError("No supported permission grant; decline instead")
         return cls(network=net, filesystem=fs)

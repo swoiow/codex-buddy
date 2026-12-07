@@ -128,6 +128,7 @@ class ProfileRevision:
     content: ProfileContent
     updated: str
 
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProfileHeader:
     """Public asset metadata without the saved prompt content."""
@@ -165,8 +166,11 @@ class ProfileRepository:
         """Read current headers without loading prompt bodies."""
         return tuple(
             ProfileHeader(
-                id=UUID(row["id"]), revision=row["revision"],
-                kind=ProfileKind(row["kind"]), name=row["name"], updated=row["updated"],
+                id=UUID(row["id"]),
+                revision=row["revision"],
+                kind=ProfileKind(row["kind"]),
+                name=row["name"],
+                updated=row["updated"],
             )
             for row in self.db.execute("""
                 SELECT p.id,p.revision,p.kind,p.name,p.updated
@@ -195,8 +199,12 @@ class ProfileRepository:
             return None
         kind = ProfileKind(row["kind"])
         return ProfileRevision(
-            id=UUID(row["id"]), revision=row["revision"], kind=kind, name=row["name"],
-            content=_decode_content(kind, json.loads(row["content"])), updated=row["updated"],
+            id=UUID(row["id"]),
+            revision=row["revision"],
+            kind=kind,
+            name=row["name"],
+            content=_decode_content(kind, json.loads(row["content"])),
+            updated=row["updated"],
         )
 
     def count(self) -> int:
@@ -207,8 +215,14 @@ class ProfileRepository:
         """Write an authorized revision within the caller's transaction."""
         self.db.execute(
             "INSERT INTO profile_revisions VALUES(?,?,?,?,?,?)",
-            (str(revision.id), revision.revision, revision.kind.value, revision.name,
-             encode(revision.content), revision.updated),
+            (
+                str(revision.id),
+                revision.revision,
+                revision.kind.value,
+                revision.name,
+                encode(revision.content),
+                revision.updated,
+            ),
         )
 
 
@@ -247,8 +261,12 @@ class Profiles:
             if expected >= MAX_REVISIONS:
                 raise ValueError("Profile revision capacity exceeded")
             revision = ProfileRevision(
-                id=request.id, revision=expected + 1, kind=request.kind, name=request.name,
-                content=request.content, updated=utcnow(),
+                id=request.id,
+                revision=expected + 1,
+                kind=request.kind,
+                name=request.name,
+                content=request.content,
+                updated=utcnow(),
             )
             self.repository.append(revision)
             return revision

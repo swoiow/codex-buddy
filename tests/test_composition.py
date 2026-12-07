@@ -11,8 +11,8 @@ from codex_buddy.jobs import JobRequest, Jobs, render_prompt
 from codex_buddy.models import ModelSelection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
-from codex_buddy.wire import project
 from codex_buddy.team import compile_team
+from codex_buddy.wire import project
 
 
 def plan():

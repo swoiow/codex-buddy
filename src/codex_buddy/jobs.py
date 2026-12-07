@@ -253,9 +253,7 @@ class Jobs:
         workflow = str(request.workflow) if request.workflow is not None else None
         policy = request.effective_completion_policy
         kind = request.kind.value
-        metadata = (
-            encode(request.assignment) if request.assignment is not None else None
-        )
+        metadata = encode(request.assignment) if request.assignment is not None else None
         due = request.due.isoformat() if request.due is not None else utcnow()
         old = self.get(key)
         if old:

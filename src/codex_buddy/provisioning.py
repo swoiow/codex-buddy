@@ -11,8 +11,8 @@ from .jobs import utcnow
 from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions, SessionCreateRequest
-from .wire import encode, project
 from .team import WorkflowManifest, compile_team, submit_team
+from .wire import encode, project
 from .workspaces import canonical_root
 
 

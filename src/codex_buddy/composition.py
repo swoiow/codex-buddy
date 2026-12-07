@@ -327,7 +327,9 @@ class TeamComposition:
         """Parse reusable structure with optional tighter planning budgets."""
         item = _record(data, {"roles", "agents", "assignments"})
         return cls(
-            roles=_parse_records(item["roles"], max_agents, lambda value: construct_record(Role, value)),
+            roles=_parse_records(
+                item["roles"], max_agents, lambda value: construct_record(Role, value)
+            ),
             agents=_parse_records(
                 item["agents"],
                 max_agents,

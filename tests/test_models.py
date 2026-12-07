@@ -15,8 +15,8 @@ from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
 from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.store import Store
-from codex_buddy.wire import encode, project
 from codex_buddy.team import WorkflowManifest
+from codex_buddy.wire import encode, project
 
 
 def test_provider_catalog_isolation_expiration_and_no_partial_publish():

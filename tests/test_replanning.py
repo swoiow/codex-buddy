@@ -12,8 +12,8 @@ from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.replanning import Replanning, RevisionControl, RevisionRequest
 from codex_buddy.store import Store
-from codex_buddy.wire import project
 from codex_buddy.summary import WorkflowReports
+from codex_buddy.wire import project
 
 
 def context(path, root):

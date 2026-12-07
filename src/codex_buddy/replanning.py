@@ -47,7 +47,9 @@ class RevisionControl:
     def from_payload(cls, data: object) -> Self:
         """Decode the exact control command."""
         match data:
-            case {"action": str(action), "expected_revision": expected, **unexpected} if not unexpected:
+            case {"action": str(action), "expected_revision": expected, **unexpected} if (
+                not unexpected
+            ):
                 return cls(action=RevisionAction(action), expected_revision=expected)
             case _:
                 raise ValueError("Invalid revision control")
@@ -97,6 +99,7 @@ class RevisionRequest:
                 )
             case _:
                 raise ValueError("Invalid revision request")
+
 
 class Replanning:
     """Revise only never-dispatched stages on already allocated agent threads."""
