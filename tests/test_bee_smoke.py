@@ -12,6 +12,7 @@ pytest.importorskip("beeapi")
 httpx = pytest.importorskip("httpx")
 from codex_buddy.app import create_app
 from codex_buddy.config import Config
+from codex_buddy.jobs import Jobs
 from codex_buddy.store import encode
 from codex_buddy.workspaces import WorkspaceSpec
 
@@ -522,5 +523,50 @@ def test_independent_application_lifespans_keep_credentials_and_events_isolated(
                 assert accepted.json()["seq"] == 3
         finally:
             await first.stop()
+
+    asyncio.run(scenario())
+
+
+def test_http_error_boundary_preserves_internal_failures(monkeypatch):
+    async def scenario():
+        cfg = Config(
+            ":memory:",
+            "a" * 32,
+            "b" * 32,
+            ("http://127.0.0.1:5173",),
+            enable_write=True,
+            operator_token="c" * 32,
+        )
+        app = create_app(cfg)
+        await app.start()
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://test",
+                headers={"Authorization": "Bearer " + "c" * 32},
+            ) as client:
+                path = "/api/v1/jobs"
+                assert (await client.post(path, json=[])).status_code == 400
+                command = {
+                    "id": str(uuid4()),
+                    "session": "unmanaged",
+                    "prompt": "First task",
+                    "transport": "hook",
+                    "after_turn": "predecessor",
+                }
+                assert (await client.post(path, json=command)).status_code == 200
+                conflicting = {**command, "prompt": "Conflicting task"}
+                assert (await client.post(path, json=conflicting)).status_code == 400
+
+                def broken_enqueue(self, request):
+                    raise AttributeError("Injected programming failure")
+
+                monkeypatch.setattr(Jobs, "enqueue", broken_enqueue)
+                response = await client.post(path, json={**command, "id": str(uuid4())})
+                assert response.status_code == 500
+                assert "Injected programming failure" not in response.text
+                assert len((await client.get(path)).json()["jobs"]) == 1
+        finally:
+            await app.stop()
 
     asyncio.run(scenario())

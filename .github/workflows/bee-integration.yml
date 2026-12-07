@@ -130,7 +130,15 @@ jobs:
           for package in ("bee-asgi", "httpx2", "mcp"):
               print(package, version(package), "imports OK")
           PY
-          python -m pytest -q -W error --tb=no tests
+          python -m pytest -q -W error --tb=no tests --junitxml=bee-results.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = ElementTree.parse('bee-results.xml').findall('.//testcase')
+          smoke = [case for case in cases if 'test_bee_smoke' in case.get('classname', '')]
+          if not smoke or any(case.find('skipped') is not None for case in smoke):
+              raise SystemExit('Real Bee-ASGI HTTP integration must run without skips')
+          print(f'Executed {len(smoke)} real Bee-ASGI HTTP integration tests')
+          PY
       # Parallel audit scenarios exercise native policy inheritance and human approval
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
       # Restricted model-selection and immutable profile regression tests also run here.
