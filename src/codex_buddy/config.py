@@ -32,7 +32,7 @@ class Config:
     thread_id: str = ""
     schedules: tuple = ()
     role_threads: tuple[tuple[str, str], ...] = ()
-    fact_providers: tuple = ()
+    fact_providers: tuple[tuple[str, object], ...] = ()
     enable_approvals: bool = False
     approval_timeout: int = 120
     request_timeout: int = 15

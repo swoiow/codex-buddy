@@ -1,9 +1,15 @@
 """Authenticated capability projection from the authoritative configuration."""
 
-from .workspaces import public_workspaces
+from collections.abc import Mapping
+
+from .config import Config
+from .facts import FactProvider
+from .workspaces import WorkspaceCatalog, public_workspaces
 
 
-def capabilities(cfg, catalog, providers):
+def capabilities(
+    cfg: Config, catalog: WorkspaceCatalog, providers: Mapping[str, FactProvider]
+) -> dict[str, object]:
     """Describe supported configured operations, not claims of runtime connectivity."""
     return {
         "contract": 1,

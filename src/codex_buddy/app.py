@@ -291,7 +291,7 @@ class BuddyController:
         self.operator(request)
         return {
             "providers": [
-                {"name": name, "tool": spec["tool"]} for name, spec in self.providers.items()
+                {"name": name, "tool": spec.tool} for name, spec in self.providers.items()
             ]
         }
 
@@ -309,7 +309,7 @@ class BuddyController:
             raise HTTPError(429, "Fact retrieval busy")
         async with self.fact_slots:
             try:
-                return await retrieve(name, spec, arguments)
+                return project(await retrieve(name, spec, arguments))
             except Exception:
                 raise HTTPError(
                     502, "Fact retrieval failed; check local configuration and provider"

@@ -7,6 +7,9 @@ external result automatically accepts a task or changes a workflow.
 import asyncio
 import hashlib
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx2
@@ -15,23 +18,22 @@ from mcp.client.streamable_http import streamable_http_client
 
 from .jobs import utcnow
 from .store import encode
+from .wire import construct_record
 
 
-def prepare_providers(settings):
-    """Validate deployment-owned read-only MCP provider bindings."""
-    providers = {}
-    for name, spec in settings:
-        if (
-            not isinstance(name, str)
-            or not 0 < len(name) <= 80
-            or name in providers
-            or not isinstance(spec, dict)
-        ):
-            raise ValueError("Invalid fact provider")
-        url = spec["url"]
-        tool = spec["tool"]
-        token_env = spec.get("token_env")
-        parsed = urlsplit(url)
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FactProvider:
+    """Deployment-authorized MCP endpoint, single tool and credential source."""
+
+    url: str
+    tool: str
+    token_env: str | None = None
+
+    def __post_init__(self) -> None:
+        """Establish endpoint and credential authority once at configuration ingress."""
+        if type(self.url) is not str:
+            raise ValueError("Fact provider URL must be text")
+        parsed = urlsplit(self.url)
         loopback = parsed.hostname in ("localhost", "127.0.0.1", "::1")
         if (
             not parsed.hostname
@@ -42,19 +44,54 @@ def prepare_providers(settings):
             or (parsed.scheme != "https" and not (parsed.scheme == "http" and loopback))
         ):
             raise ValueError("Fact provider must use HTTPS or loopback")
-        if not isinstance(tool, str) or not 0 < len(tool) <= 128:
+        if type(self.tool) is not str or not 0 < len(self.tool) <= 128:
             raise ValueError("Configure exactly one allowed fact tool")
-        if token_env is not None and (
-            not isinstance(token_env, str) or not token_env.isidentifier()
+        if self.token_env is not None and (
+            type(self.token_env) is not str or not self.token_env.isidentifier()
         ):
             raise ValueError("Invalid token environment key")
-        if not loopback and not token_env:
+        if not loopback and not self.token_env:
             raise ValueError("Remote fact provider requires explicit read credential")
-        providers[name] = {"url": url, "tool": tool, "token_env": token_env}
+
+
+class FactContent(Protocol):
+    """A discriminated MCP content block consumed at the transport boundary."""
+
+    type: str
+
+
+class FactToolResult(Protocol):
+    """The MCP call-result fields required for the bounded evidence projection."""
+
+    is_error: bool
+    structured_content: object | None
+    content: Sequence[FactContent]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FactEvidence:
+    """Bounded externally retrieved data and its independently computed digest."""
+
+    provider: str
+    tool: str
+    retrieved_at: str
+    sha256: str
+    data: object
+
+
+def prepare_providers(
+    settings: tuple[tuple[str, object], ...],
+) -> dict[str, FactProvider]:
+    """Return authorized immutable provider declarations keyed by deployment identity."""
+    providers: dict[str, FactProvider] = {}
+    for name, spec in settings:
+        if type(name) is not str or not 0 < len(name) <= 80 or name in providers:
+            raise ValueError("Invalid fact provider identity")
+        providers[name] = construct_record(FactProvider, spec)
     return providers
 
 
-def normalize(name, tool, result):
+def normalize(name: str, tool: str, result: FactToolResult) -> FactEvidence:
     """Normalize bounded provider data and compute its evidence digest."""
     if result.is_error:
         raise RuntimeError("Fact provider returned an error")
@@ -65,28 +102,27 @@ def normalize(name, tool, result):
     raw = text.encode("utf-8")
     if len(raw) > 64000:
         raise ValueError("Fact result exceeds 64 KB; narrow the query")
-    return {
-        "provider": name,
-        "tool": tool,
-        "retrieved_at": utcnow(),
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "data": body,
-    }
+    return FactEvidence(
+        provider=name, tool=tool, retrieved_at=utcnow(),
+        sha256=hashlib.sha256(raw).hexdigest(), data=body,
+    )
 
 
-async def retrieve(name, provider, arguments):
+async def retrieve(
+    name: str, provider: FactProvider, arguments: dict[str, object]
+) -> FactEvidence:
     """Read one allowlisted MCP tool with bounded arguments and time."""
-    if not isinstance(arguments, dict) or len(encode(arguments).encode()) > 16000:
+    if len(encode(arguments).encode()) > 16000:
         raise ValueError("Invalid fact arguments")
-    token = os.environ[provider["token_env"]] if provider["token_env"] else None
+    token = os.environ[provider.token_env] if provider.token_env else None
     headers = {"Authorization": "Bearer " + token} if token else {}
     async with asyncio.timeout(15):
         async with httpx2.AsyncClient(
             headers=headers, timeout=httpx2.Timeout(5.0, read=10.0), trust_env=False
         ) as http:
             transport = streamable_http_client(
-                provider["url"], http_client=http, max_sse_event_size=128000
+                provider.url, http_client=http, max_sse_event_size=128000
             )
             async with Client(transport) as client:
-                result = await client.call_tool(provider["tool"], arguments)
-                return normalize(name, provider["tool"], result)
+                result = await client.call_tool(provider.tool, arguments)
+                return normalize(name, provider.tool, result)

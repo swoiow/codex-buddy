@@ -11,6 +11,13 @@ Keep one task ledger and one dispatch owner per session. Do not introduce
 a competing scheduler or generic RPC forwarding API. Use native Bee-ASGI
 lifespan and services.
 
+Do not nest functions without a concrete lexical-lifetime or callback requirement.
+Prefer named module functions or methods on a real state/resource owner; do not
+replace closures with a generic framework. Business functions and methods must
+state their parameter and return contracts and carry domain objects through
+callers, not merely annotate an unstructured dictionary. Mandatory dependencies
+use normal module imports; optional adapters must have an actual product need.
+
 ## Documentation
 
 Assign each subject one owner. The root README is the user entry;
