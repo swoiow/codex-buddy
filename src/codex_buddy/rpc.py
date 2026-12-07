@@ -440,9 +440,7 @@ async def run_connection(
                                     "type": "text",
                                     "text": render_prompt(
                                         job,
-                                        jobs.handoff(
-                                            job, evidence, capture_text=cfg.capture_text
-                                        ),
+                                        jobs.handoff(job, evidence, capture_text=cfg.capture_text),
                                     ),
                                 }
                             ],

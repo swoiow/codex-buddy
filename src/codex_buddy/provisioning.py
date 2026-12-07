@@ -125,7 +125,8 @@ class ThreadProvisioning:
         result["threads"] = [
             dict(item)
             for item in self.db.execute(
-                "SELECT step,state,thread_id,recovery_error FROM thread_provisions WHERE workflow=?",
+                "SELECT step,state,thread_id,recovery_error FROM thread_provisions "
+                "WHERE workflow=?",
                 (workflow,),
             )
         ]

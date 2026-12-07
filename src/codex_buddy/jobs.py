@@ -523,9 +523,7 @@ def render_prompt(job, handoff=()):
         return job["prompt"]
     context = encode(list(handoff))
     # A composed agent's authored role is not the legacy transport routing role.
-    role_context = (
-        "" if job.get("assignment") else f" | role: {job['role']}\n{ROLES[job['role']]}"
-    )
+    role_context = "" if job.get("assignment") else f" | role: {job['role']}\n{ROLES[job['role']]}"
     return (
         f"Codex Buddy step {job['id']}{role_context}\n\n"
         f"{job['prompt']}\n\n"

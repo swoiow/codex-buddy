@@ -156,3 +156,38 @@ def test_capacity_shared_with_dynamic_workflows(tmp_path):
             provision.enqueue({**workflow, "id": str(uuid4())}, root)
     finally:
         store.close()
+
+
+def test_recovery_block_preserves_reusable_identity_and_prevents_new_work(tmp_path):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        db = str(tmp_path / "blocked.db")
+        store, _, provision = setup(db, root)
+        data = request()
+
+        async def create(workspace, selection):
+            return "blocked-thread"
+
+        try:
+            provision.enqueue_session(data)
+            await provision.advance({root}, create)
+            provision.mark_recovery_blocked("blocked-thread", "history_unavailable")
+            assert not provision.sessions.eligible("blocked-thread")
+            assert not provision.sessions.active({root})
+        finally:
+            store.close()
+
+        store, _, provision = setup(db, root)
+        try:
+            record = provision.sessions.get(data["id"])
+            assert record["thread_id"] == "blocked-thread"
+            assert record["configuration_available"]
+            assert not record["available"]
+            assert record["recovery_error"] == "history_unavailable"
+            assert provision.sessions.transition(data["id"], "retire")["state"] == "retired"
+            assert provision.sessions.capacity() == 0
+            assert provision.owns("blocked-thread")
+        finally:
+            store.close()
+
+    asyncio.run(scenario())

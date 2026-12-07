@@ -57,7 +57,6 @@ class ManagedSessions:
             or item["path"] != row["root"]
             or not self.runtime_url
             or self.runtime_url != row["runtime_url"]
-            or row["recovery_error"]
             or (allowed_roots is not None and row["root"] not in allowed_roots)
         ):
             return False
@@ -84,6 +83,7 @@ class ManagedSessions:
     def _project(self, row, live=None):
         state, thread = row["state"], row["thread_id"]
         allowed = self._allowed(row)
+        recoverable = allowed and not row["recovery_error"]
         busy = bool(live and (live["busy"] or live["active_turn"]))
         idle = not busy and self._quiescent(thread)
         return {
@@ -95,13 +95,13 @@ class ManagedSessions:
             "state": state,
             "created": row["created"],
             "updated": row["updated"],
-            "available": state == "ready" and allowed,
+            "available": state == "ready" and recoverable,
             "configuration_available": allowed,
             "recovery_error": row["recovery_error"],
             "connected": live is not None,
             "busy": busy,
             "can_pause": state == "ready" and idle,
-            "can_resume": state == "paused" and allowed and idle,
+            "can_resume": state == "paused" and recoverable and idle,
             "can_retire": state in ("queued", "ready", "paused") and idle,
         }
 
@@ -141,7 +141,7 @@ class ManagedSessions:
         row = self.db.execute(
             "SELECT * FROM managed_sessions WHERE thread_id=? AND state='ready'", (thread,)
         ).fetchone()
-        return row is not None and self._allowed(row)
+        return row is not None and not row["recovery_error"] and self._allowed(row)
 
     def binding_for_thread(self, thread):
         """Read a reusable session binding without exposing credentials or paths to clients."""
@@ -150,7 +150,7 @@ class ManagedSessions:
         ).fetchone()
         if row is None:
             return None
-        if not self._allowed(row):
+        if row["recovery_error"] or not self._allowed(row):
             raise ValueError("Session binding unavailable")
         selection = validate_selection(json.loads(row["selection"]), self.providers)
         return RuntimeBinding(
@@ -260,7 +260,7 @@ class ManagedSessions:
         return {
             row["thread_id"]: row["root"]
             for row in self.db.execute("SELECT * FROM managed_sessions WHERE state='ready'")
-            if self._allowed(row, allowed_roots)
+            if not row["recovery_error"] and self._allowed(row, allowed_roots)
         }
 
     def transition(self, key, action, live=None):

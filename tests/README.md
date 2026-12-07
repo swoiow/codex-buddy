@@ -157,3 +157,18 @@ Before App Server testing, record `codex --version` and run
     using non-sensitive test data; check actual results reach the consuming
     agent and final summary. Record installed version, real tool-call evidence
     and observed outcome separately from controlled WS/browser fixtures.
+
+25. Creator connection and binding recovery: use a fresh local database and
+    an installed Codex App Server. Create a team with a root and a
+    dependency-waiting member; ensure the first turn uses the original
+    connection, not a synthetic warm-up turn. With the first member still
+    executing, stop Buddy or disconnect the waiting member before its first
+    turn. Verify that a native missing-rollout rejection preserves the
+    original binding and queued jobs, stops repeating resume, and projects
+    the recovery blockage. Explicitly cancel the affected queued work to
+    release capacity according to the selected failure policy; never
+    automatically recreate the thread. Repeat with an existing usable
+    thread and confirm same-thread recovery. Change the App Server endpoint
+    in an isolated deployment and confirm the old binding is not dispatched.
+    Migration from old rows with unknown runtime identity preserves history
+    but blocks execution until separately reconciled.

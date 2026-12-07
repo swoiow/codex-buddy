@@ -52,7 +52,8 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     }
     if(path==='sessions')return route.fulfill({json:{sessions:model.sessions.map(item=>{
       const idle=!model.jobs.some(job=>job.session===item.thread_id&&!['accepted','failed','cancelled'].includes(job.state))
-      return {...item,available:item.state==='ready',can_pause:item.state==='ready'&&idle,can_resume:item.state==='paused'&&idle,can_retire:['queued','ready','paused'].includes(item.state)&&idle}
+      const recoverable=item.configuration_available&&!item.recovery_error
+      return {...item,available:item.state==='ready'&&recoverable,can_pause:item.state==='ready'&&idle,can_resume:item.state==='paused'&&idle&&recoverable,can_retire:['queued','ready','paused'].includes(item.state)&&idle}
     })}})
     if(path.startsWith('sessions/')&&path.endsWith('/lifecycle')){
       const item=model.sessions.find(session=>session.id===path.split('/')[1])!
@@ -788,4 +789,28 @@ test('partial delivery waits for settled branches and an authorized synthesis ta
   expect(model.summaryRequests).toHaveLength(1)
   expect(failed.state).toBe('failed')
   expect(pending.state).toBe('cancelled')
+})
+
+test('recovery blockage remains visible and prevents a new task on the original binding',async({page})=>{
+  const model=await fixture(page)
+  model.staticThreads=false
+  const workflow='blocked-workflow'
+  const stage:Job={...jobFrom({id:'blocked-stage',session:'blocked-agent-thread',transport:'app-server',role:'operator',prompt:'Research'}),workflow}
+  model.jobs.push(stage)
+  model.workflows.push({id:workflow,state:'submitted',execution_mode:'native',threads:[{step:'agent',state:'ready',thread_id:stage.session,recovery_error:'history_unavailable'}]})
+  model.sessions.push({id:'blocked-session',name:'Research session',workspace_id:'alpha',thread_id:'blocked-reusable-thread',state:'ready',created:now,updated:now,available:false,configuration_available:true,connected:false,busy:false,can_pause:true,can_resume:false,can_retire:true,recovery_error:'history_unavailable'})
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-row-'+workflow).click()
+  await expect(page.getByTestId('runtime-recovery-blocked')).toBeVisible()
+  await expect(page.getByTestId('runtime-recovery-agent')).toBeVisible()
+  await expect(page.getByTestId('open-review')).toBeEnabled()
+  await page.getByTestId('nav-threads').click()
+  await expect(page.getByTestId('session-recovery-blocked')).toBeVisible()
+  await expect(page.getByTestId('use-thread')).toBeDisabled()
+  await expect(page.getByTestId('retire-thread')).toBeEnabled()
+  expect(model.submissions).toHaveLength(0)
+  expect(model.creations).toHaveLength(0)
+  expect(stage.turn).toBeNull()
+  expect(stage.state).toBe('queued')
 })
