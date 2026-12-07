@@ -102,10 +102,7 @@ class ThreadProvisioning:
 
     def held(self, workflow):
         """Report the durable claim gate for a workflow."""
-        return (
-            self.db.execute("SELECT 1 FROM workflow_holds WHERE workflow=?", (workflow,)).fetchone()
-            is not None
-        )
+        return self.jobs.workflow_held(workflow)
 
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
@@ -456,6 +453,8 @@ class ThreadProvisioning:
         plan = json.loads(row["plan"]) if row["plan"] else None
         owner_id, owner_kind = row["step"], "legacy_stage"
         if plan:
+            if self.workspace_ids.get(row["workspace"]) != plan["workspace_id"]:
+                raise ValueError("Plan workspace binding changed")
             if plan["version"] == 1:
                 owner_id = next(
                     stage["agent_id"] for stage in plan["assignments"] if stage["id"] == owner_id
@@ -532,6 +531,9 @@ async def provision_teams(
                 if thread_id not in active and thread_id not in preparing:
                     await runtime.close()
                     runtimes.pop(thread_id)
+                elif runtime.task is not None and runtime.task.done():
+                    # Unexpected task errors must not leave a silently dead runtime.
+                    await runtime.task
             for thread_id in active:
                 runtime = runtimes.setdefault(thread_id, ThreadRuntime())
                 if runtime.task is not None:

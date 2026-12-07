@@ -58,6 +58,7 @@ async function lifecycle(item:ManagedSession, action:'pause'|'resume'|'retire'){
         <div class="flex flex-wrap gap-2 items-start justify-between"><div class="min-w-0"><h4 class="font-semibold break-words">{{item.name}}</h4><p class="help">{{label(item)}} · {{formatTime(item.created)}}</p></div><div class="flex gap-1 flex-wrap"><StatusPill :state="item.state"/><StatusPill :state="item.connected?'connected':'idle'" :label="item.connected?(item.busy?'Connected · busy':'Connected · idle'):'Disconnected'"/></div></div>
         <p v-if="item.selection?.model" class="help">{{item.selection.provider || 'Runtime default'}} · {{item.selection.model}}</p>
         <p class="help mono" v-if="item.thread_id">Thread {{shortId(item.thread_id)}}</p>
+        <p v-if="item.recovery_error" data-testid="session-recovery-blocked" class="alert">Native history unavailable. No new tasks can use this binding.</p>
         <p v-if="!item.configuration_available && item.state!=='retired'" class="alert">Workspace or App Server binding no longer matches. New work is blocked.</p>
         <p v-if="item.state==='uncertain'" class="alert">Creation outcome is uncertain. No automatic retry or reassignment. Inspect the runtime before reconciliation.</p>
         <p v-if="item.state==='ready'&&!item.can_pause" class="help">Active or unreviewed work prevents pausing and retirement.</p>

@@ -90,7 +90,13 @@ For the legacy dynamic endpoint, the service requests read-only Codex sandbox, n
 and approval policy never, verifies the posture on creation/resume, and
 applies restrictions on turn start. These are Codex execution constraints,
 not a sandbox guarantee for external tools. Dynamic writable worktrees
-and native Subagent spawning are not exposed. Both modes share the
+and native Subagent spawning are not exposed. New allocations persist their
+original App Server endpoint as part of the runtime binding. Unknown historical
+bindings and changed endpoints block execution rather than silently rebinding.
+A fresh thread retains its creator connection until its first business turn;
+no warm-up turn is injected. A native no-rollout resume rejection blocks that
+binding, preserves queued jobs and history, and is projected in the workspace.
+Both modes share the
 same job ledger and all-predecessor acceptance rule.
 
 Examples: [static DAG](../../examples/team-dag.json),

@@ -148,10 +148,10 @@ class Replanning:
             if revision != data["expected_revision"]:
                 raise ValueError("Revision changed")
             if data["action"] == "hold":
-                self.db.execute("INSERT OR IGNORE INTO workflow_holds VALUES(?)", (row["id"],))
+                self.jobs.set_workflow_hold(row["id"], True)
             else:
                 self._authority(row, plan)
-                self.db.execute("DELETE FROM workflow_holds WHERE workflow=?", (row["id"],))
+                self.jobs.set_workflow_hold(row["id"], False)
         return self.read(workflow)
 
     def apply(self, workflow, data):
@@ -222,11 +222,7 @@ class Replanning:
                 raise ValueError("A removed stage identity cannot be reused")
             metadata = assignment_metadata(revised)
             for name in set(old) - set(new):
-                self.db.execute(
-                    "UPDATE jobs SET kind='superseded',state='cancelled',evidence=? "
-                    "WHERE id=? AND state='queued' AND turn IS NULL",
-                    ("Superseded by plan revision " + str(revision + 1), stages[name]["id"]),
-                )
+                self.jobs.revise_queued(stages[name]["id"], revision=revision + 1)
             for step in manifest["steps"]:
                 name = step["id"]
                 if name in accepted:
@@ -235,17 +231,14 @@ class Replanning:
                 deps = [ids[dep] for dep in step["depends_on"]]
                 policy = new[name].get("completion_policy", "manual")
                 if name in stages:
-                    self.db.execute(
-                        "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"
-                        "completion_policy=? WHERE id=? AND state='queued' AND turn IS NULL",
-                        (
-                            session,
-                            step["prompt"],
-                            encode(deps),
-                            encode(metadata[name]),
-                            policy,
-                            ids[name],
-                        ),
+                    self.jobs.revise_queued(
+                        ids[name],
+                        revision=revision + 1,
+                        session=session,
+                        prompt=step["prompt"],
+                        dependencies=deps,
+                        assignment=metadata[name],
+                        completion_policy=policy,
                     )
                 else:
                     self.jobs.enqueue(

@@ -24,10 +24,11 @@ export interface TeamWorkflow {
   selection?: Partial<ModelSelection>
   workspace_id?: string | null
   execution_mode?: 'native' | 'read-only'
+  runtime_available?: boolean
   plan_revision?: number
   held?: boolean
   state: string
-  threads: { step: string; state: string; thread_id: string | null; agent_id?: string; role_name?: string; assignments?: string[]; selection?: Partial<ModelSelection> }[]
+  threads: { step: string; state: string; thread_id: string | null; recovery_error?: string | null; agent_id?: string; role_name?: string; assignments?: string[]; selection?: Partial<ModelSelection> }[]
 }
 export interface TurnEvidence {
   thread_id: string
@@ -145,6 +146,7 @@ export interface Capabilities {
 
 export interface ManagedSession {
   id: string
+  recovery_error?: string | null
   selection?: Partial<ModelSelection>
   name: string
   workspace_id: string
