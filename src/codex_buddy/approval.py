@@ -123,7 +123,9 @@ class ApprovalRequest:
     def from_payload(cls, method: ApprovalMethod, data: object, thread_id: str | None) -> Self:
         """Decode once at ingress; unsupported grants remain decline-only."""
         match data:
-            case {"threadId": str(owner), "turnId": str(turn)} if owner and turn and owner == thread_id:
+            case {"threadId": str(owner), "turnId": str(turn)} if (
+                owner and turn and owner == thread_id
+            ):
                 pass
             case _:
                 raise ValueError("Invalid approval request identity")
