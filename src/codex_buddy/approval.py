@@ -10,6 +10,7 @@ from uuid import uuid7
 from cells import json
 
 from .jobs import utcnow
+from .store import Store
 from .wire import construct_record, encode, project
 
 
@@ -222,14 +223,39 @@ class PendingApproval:
         return self.request.turn_id
 
 
-class ApprovalBroker:
-    """Own manual decisions without blocking the transport reader."""
+class ApprovalAuditState(StrEnum):
+    """Durable delivery states, distinct from the native permission decision."""
 
-    def __init__(self, store, timeout=120):
-        """Initialize the audit ledger and invalidate prior pending requests."""
+    PENDING = "pending"
+    DECIDED = "decided"
+    EXPIRED = "expired"
+    SENDING = "sending"
+    RESPONDED = "responded"
+    UNCERTAIN = "uncertain"
+    DISCONNECTED = "disconnected"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ApprovalAuditRecord:
+    """Metadata-only persisted audit record; no raw request or live future."""
+
+    id: str
+    thread_id: str
+    turn_id: str
+    method: ApprovalMethod
+    digest: str
+    state: ApprovalAuditState
+    decision: ApprovalDecision | None
+    created: str
+    resolved: str | None
+
+
+class ApprovalAuditRepository:
+    """Own metadata storage, SQL transitions and restart recovery."""
+
+    def __init__(self, store: Store):
+        """Initialize audit persistence and invalidate non-replayable requests."""
         self.db = store.db
-        self.timeout = timeout
-        self.pending: dict[str, PendingApproval] = {}
         with self.db:
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS approval_requests (
@@ -248,6 +274,51 @@ class ApprovalBroker:
                 (utcnow(),),
             )
 
+    def append(self, approval_id: str, request: ApprovalRequest) -> None:
+        """Persist only metadata, never raw permission parameters."""
+        with self.db:
+            self.db.execute(
+                "INSERT INTO approval_requests VALUES(?,?,?,?,?,'pending',NULL,?,NULL)",
+                (approval_id, request.thread_id, request.turn_id,
+                 request.method.value, request.digest, utcnow()),
+            )
+
+    def record(
+        self, approval_id: str, state: ApprovalAuditState, decision: ApprovalDecision | None = None
+    ) -> None:
+        """Persist the transition requested by the broker."""
+        with self.db:
+            self.db.execute(
+                "UPDATE approval_requests SET state=?,decision=COALESCE(?,decision),"
+                "resolved=? WHERE id=?",
+                (state.value, decision.value if decision is not None else None, utcnow(), approval_id),
+            )
+
+    def history(self) -> tuple[ApprovalAuditRecord, ...]:
+        """Read bounded audit metadata with explicit state and decision types."""
+        return tuple(
+            ApprovalAuditRecord(
+                id=row["id"], thread_id=row["thread_id"], turn_id=row["turn_id"],
+                method=ApprovalMethod(row["method"]), digest=row["digest"],
+                state=ApprovalAuditState(row["state"]),
+                decision=ApprovalDecision(row["decision"]) if row["decision"] is not None else None,
+                created=row["created"], resolved=row["resolved"],
+            )
+            for row in self.db.execute(
+                "SELECT * FROM approval_requests ORDER BY created DESC LIMIT 200"
+            )
+        )
+
+
+class ApprovalBroker:
+    """Own live manual decisions and delivery semantics; no database statements."""
+
+    def __init__(self, store: Store, timeout: int = 120):
+        """Bind the audit boundary and initialize connection-local pending requests."""
+        self.audit = ApprovalAuditRepository(store)
+        self.timeout = timeout
+        self.pending: dict[str, PendingApproval] = {}
+
     def register(self, request: ApprovalRequest) -> PendingApproval | None:
         """Retain one validated request subject to the pending budget."""
         if len(self.pending) >= 64:
@@ -259,18 +330,7 @@ class ApprovalBroker:
             expires=loop.time() + self.timeout,
             future=loop.create_future(),
         )
-        with self.db:
-            self.db.execute(
-                "INSERT INTO approval_requests VALUES(?,?,?,?,?,'pending',NULL,?,NULL)",
-                (
-                    item.id,
-                    request.thread_id,
-                    request.turn_id,
-                    request.method.value,
-                    request.digest,
-                    utcnow(),
-                ),
-            )
+        self.audit.append(item.id, request)
         self.pending[item.id] = item
         return item
 
@@ -302,16 +362,8 @@ class ApprovalBroker:
         ):
             raise ValueError("Approval expired, changed or already decided")
         reply = item.request.reply(decision)
-        self._record(item, "decided", reply.decision.value)
+        self.audit.record(item.id, ApprovalAuditState.DECIDED, reply.decision)
         item.future.set_result(reply)
-
-    def _record(self, item: PendingApproval, state: str, decision: str | None = None):
-        with self.db:
-            self.db.execute(
-                "UPDATE approval_requests SET state=?,decision=COALESCE(?,decision),"
-                "resolved=? WHERE id=?",
-                (state, decision, utcnow(), item.id),
-            )
 
     async def respond(self, item: PendingApproval, send):
         """Wait outside the reader; decline on timeout and never retry a send."""
@@ -323,15 +375,18 @@ class ApprovalBroker:
                 reply = await asyncio.wait_for(item.future, remaining)
             except TimeoutError:
                 reply = item.request.reply(ApprovalDecision.DECLINE)
-                self._record(item, "expired", reply.decision.value)
-            decision = reply.decision.value
+                self.audit.record(item.id, ApprovalAuditState.EXPIRED, reply.decision)
+            decision = reply.decision
             result = project(reply)
-            self._record(item, "sending", decision)
+            self.audit.record(item.id, ApprovalAuditState.SENDING, decision)
             sending = True
             await send(result)
-            self._record(item, "responded", decision)
+            self.audit.record(item.id, ApprovalAuditState.RESPONDED, decision)
         except (asyncio.CancelledError, Exception):
-            self._record(item, "uncertain" if sending else "disconnected", decision)
+            self.audit.record(
+                item.id, ApprovalAuditState.UNCERTAIN if sending else ApprovalAuditState.DISCONNECTED,
+                decision,
+            )
             raise
         finally:
             self.pending.pop(item.id, None)
@@ -341,13 +396,8 @@ class ApprovalBroker:
         if self.pending.pop(item.id, None) is not None:
             if not item.future.done():
                 item.future.cancel()
-            self._record(item, "disconnected")
+            self.audit.record(item.id, ApprovalAuditState.DISCONNECTED)
 
-    def history(self):
-        """Return recent decision metadata without raw approval parameters."""
-        return [
-            dict(row)
-            for row in self.db.execute(
-                "SELECT * FROM approval_requests ORDER BY created DESC LIMIT 200"
-            )
-        ]
+    def history(self) -> tuple[ApprovalAuditRecord, ...]:
+        """Read metadata-only audit history."""
+        return self.audit.history()

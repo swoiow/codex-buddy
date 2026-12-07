@@ -212,7 +212,7 @@ def create_app(config=None):
     @app.get("/api/v1/approvals")
     async def approval_list(request):
         operator(request)
-        return {"pending": approvals.list_pending(), "history": approvals.history()}
+        return {"pending": approvals.list_pending(), "history": project(approvals.history())}
 
     @app.post("/api/v1/approvals/decide")
     async def approval_decide(request):

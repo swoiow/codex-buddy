@@ -52,7 +52,7 @@ def test_reader_continues_while_human_decides():
             assert response == {"id": "approval-wire-id", "result": {"decision": "decline"}}
             await socket.incoming.put(None)
             await reader
-            assert broker.history()[0]["state"] == "responded"
+            assert broker.history()[0].state == "responded"
         finally:
             if not reader.done():
                 reader.cancel()
@@ -82,7 +82,7 @@ def test_malformed_or_foreign_approval_never_enters_broker():
                 assert response["error"]["code"] == -32602
                 assert not broker.pending
                 assert not reader.done()
-            assert broker.history() == []
+            assert not broker.history()
         finally:
             reader.cancel()
             await asyncio.gather(reader, return_exceptions=True)

@@ -30,13 +30,13 @@ def test_manual_approval_and_digest():
             with pytest.raises(ValueError):
                 broker.decide(item.id, "wrong", ApprovalDecision.ACCEPT)
             broker.decide(item.id, item.request.digest, ApprovalDecision.ACCEPT)
-            assert broker.history()[0]["state"] == "decided"
+            assert broker.history()[0].state == "decided"
             with pytest.raises(ValueError):
                 broker.decide(item.id, item.request.digest, ApprovalDecision.ACCEPT)
             await task
             assert sent == [{"decision": "accept"}]
-            assert broker.history()[0]["state"] == "responded"
-            assert "command" not in broker.history()[0]
+            assert broker.history()[0].state == "responded"
+            assert "command" not in project(broker.history()[0])
             assert not broker.pending
         finally:
             store.close()
@@ -63,7 +63,7 @@ def test_permission_timeout_and_disconnect():
 
             await broker.respond(item, send)
             assert sent == [{"permissions": {}, "scope": "turn"}]
-            assert broker.history()[0]["decision"] == "decline"
+            assert broker.history()[0].decision == "decline"
             broker.timeout = 60
             second = broker.register(
                 ApprovalRequest.from_payload(
@@ -76,7 +76,7 @@ def test_permission_timeout_and_disconnect():
             with pytest.raises(asyncio.CancelledError):
                 await task
             assert not broker.pending
-            assert {row["state"] for row in broker.history()} == {"responded", "disconnected"}
+            assert {row.state for row in broker.history()} == {"responded", "disconnected"}
         finally:
             store.close()
 
@@ -166,7 +166,7 @@ def test_unsupported_accept_never_resolves_the_pending_request():
             with pytest.raises(ValueError):
                 broker.decide(item.id, request.digest, ApprovalDecision.ACCEPT)
             assert not item.future.done()
-            assert broker.history()[0]["state"] == "pending"
+            assert broker.history()[0].state == "pending"
             broker.decide(item.id, request.digest, ApprovalDecision.DECLINE)
             sent = []
 
@@ -175,7 +175,7 @@ def test_unsupported_accept_never_resolves_the_pending_request():
 
             await broker.respond(item, send)
             assert sent == [{"permissions": {}, "scope": "turn"}]
-            assert broker.history()[0]["decision"] == "decline"
+            assert broker.history()[0].decision == "decline"
         finally:
             store.close()
 

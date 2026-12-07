@@ -66,12 +66,6 @@ def bounded_text(value: object, limit: int) -> str:
     return value.strip()
 
 
-def _record(data: object, required: set[str], optional: Collection[str] = ()) -> dict[str, object]:
-    if not isinstance(data, dict) or not required <= data.keys() <= required | set(optional):
-        raise ValueError("Invalid domain record")
-    return data
-
-
 def _parse_records[T](data: object, limit: int, parse: Callable[[object], T]) -> tuple[T, ...]:
     if not isinstance(data, list) or not 1 <= len(data) <= limit:
         raise ValueError("Invalid team cardinality")
@@ -153,11 +147,15 @@ class Agent:
     @classmethod
     def from_payload(cls, data: object, *, allow_selection: bool = True) -> Self:
         """Parse an agent; reusable assets cannot bind execution settings."""
-        item = _record(data, {"id", "role_id"}, ("selection",) if allow_selection else ())
-        selection = ModelChoice.INHERIT
-        if "selection" in item:
-            selection = ModelSelection.from_payload(item["selection"]) or ModelChoice.NATIVE_DEFAULT
-        return cls(id=item["id"], role_id=item["role_id"], selection=selection)
+        def decode(*, id: str, role_id: str, selection: object = ModelChoice.INHERIT) -> Self:
+            if selection is ModelChoice.INHERIT:
+                return cls(id=id, role_id=role_id)
+            if not allow_selection:
+                raise ValueError("Reusable asset cannot bind model selection")
+            chosen = ModelSelection.from_payload(selection) or ModelChoice.NATIVE_DEFAULT
+            return cls(id=id, role_id=role_id, selection=chosen)
+
+        return construct_record(decode, data)
 
     def resolve_selection(self, shared: ModelSelection | None) -> ModelSelection | None:
         """Resolve explicit default, explicit model or inherited model."""
@@ -211,22 +209,21 @@ class Assignment:
     @classmethod
     def from_payload(cls, data: object) -> Self:
         """Read an assignment declaration and detach its mutable lists."""
-        item = _record(
-            data,
-            {"id", "agent_id", "stage", "task", "acceptance", "depends_on"},
-            ("completion_policy",),
-        )
-        if "completion_policy" in item and item["completion_policy"] is None:
-            raise ValueError("Invalid completion policy")
-        if not isinstance(item["acceptance"], list) or not isinstance(item["depends_on"], list):
-            raise ValueError("Invalid assignment collections")
-        return cls(
-            **{
-                **item,
-                "acceptance": tuple(item["acceptance"]),
-                "depends_on": tuple(item["depends_on"]),
-            }
-        )
+        missing = object()
+
+        def decode(
+            *, id: str, agent_id: str, stage: str, task: str,
+            acceptance: object, depends_on: object, completion_policy: object = missing,
+        ) -> Self:
+            if not isinstance(acceptance, list) or not isinstance(depends_on, list):
+                raise ValueError("Invalid assignment collections")
+            policy = None if completion_policy is missing else CompletionPolicy(completion_policy)
+            return cls(
+                id=id, agent_id=agent_id, stage=stage, task=task,
+                acceptance=tuple(acceptance), depends_on=tuple(depends_on), completion_policy=policy,
+            )
+
+        return construct_record(decode, data)
 
     @property
     def effective_completion_policy(self) -> CompletionPolicy:
@@ -325,18 +322,17 @@ class TeamComposition:
         allow_selection: bool = True,
     ) -> Self:
         """Parse reusable structure with optional tighter planning budgets."""
-        item = _record(data, {"roles", "agents", "assignments"})
-        return cls(
-            roles=_parse_records(
-                item["roles"], max_agents, lambda value: construct_record(Role, value)
-            ),
-            agents=_parse_records(
-                item["agents"],
-                max_agents,
-                lambda value: Agent.from_payload(value, allow_selection=allow_selection),
-            ),
-            assignments=_parse_records(item["assignments"], max_stages, Assignment.from_payload),
-        )
+        def decode(*, roles: object, agents: object, assignments: object) -> Self:
+            return cls(
+                roles=_parse_records(roles, max_agents, lambda value: construct_record(Role, value)),
+                agents=_parse_records(
+                    agents, max_agents,
+                    lambda value: Agent.from_payload(value, allow_selection=allow_selection),
+                ),
+                assignments=_parse_records(assignments, max_stages, Assignment.from_payload),
+            )
+
+        return construct_record(decode, data)
 
     def agent(self, agent_id: str) -> Agent:
         """Resolve a member or reject an unknown identity."""
@@ -429,23 +425,24 @@ class SuperTeam:
     @classmethod
     def from_payload(cls, data: object) -> Self:
         """Read the single supported plan format without deployment side effects."""
-        item = _record(
-            data,
-            {"id", "version", "workspace_id", "objective", "roles", "agents", "assignments"},
-            ("failure_policy",),
-        )
-        if type(item["version"]) is not int or item["version"] != 2:
-            raise ValueError("Unsupported plan version")
-        policy = FailurePolicy(item["failure_policy"]) if "failure_policy" in item else None
-        return cls(
-            id=UUID(item["id"]),
-            workspace_id=item["workspace_id"],
-            objective=item["objective"],
-            composition=TeamComposition.from_payload(
-                {key: item[key] for key in ("roles", "agents", "assignments")}
-            ),
-            failure_policy=policy,
-        )
+        missing = object()
+
+        def decode(
+            *, id: str, version: int, workspace_id: str, objective: str,
+            roles: object, agents: object, assignments: object, failure_policy: object = missing,
+        ) -> Self:
+            if not isinstance(id, str) or type(version) is not int or version != 2:
+                raise ValueError("Unsupported plan version")
+            policy = None if failure_policy is missing else FailurePolicy(failure_policy)
+            return cls(
+                id=UUID(id), workspace_id=workspace_id, objective=objective,
+                composition=TeamComposition.from_payload(
+                    {"roles": roles, "agents": agents, "assignments": assignments}
+                ),
+                failure_policy=policy,
+            )
+
+        return construct_record(decode, data)
 
     def to_dict(self) -> dict[str, object]:
         """Serialize a canonical detached authorization snapshot."""
