@@ -1,15 +1,59 @@
 """Durable reusable thread ownership, separate from jobs and transport."""
 
 import asyncio
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Self
 from uuid import UUID
 
 from cells import json
 
 from .binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
+from .composition import bounded_text, identity
 from .jobs import utcnow
 from .models import ModelSelection
 from .store import encode
-from .workspaces import canonical_root, select_workspace
+from .workspaces import canonical_root, resolve_workspace
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SessionCreateRequest:
+    """Create an explicitly selected reusable thread; never supply a raw path."""
+
+    id: UUID
+    name: str
+    workspace_id: str
+    selection: ModelSelection | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize the name and validate the configured identity syntax."""
+        object.__setattr__(self, "name", bounded_text(self.name, 100))
+        identity(self.workspace_id)
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Decode the session request and its optional model choice once."""
+        match data:
+            case {"id": str(key), "name": str(name), "workspace_id": str(workspace), **extra} if not extra.keys() - {"selection"}:
+                return cls(
+                    id=UUID(key), name=name, workspace_id=workspace,
+                    selection=ModelSelection.from_payload(extra.get("selection", {})),
+                )
+            case _:
+                raise ValueError("Invalid session creation request")
+
+
+class SessionAction(StrEnum):
+    """Local lifecycle actions, independent of the Codex history."""
+
+    PAUSE = "pause"
+    RESUME = "resume"
+    RETIRE = "retire"
+
+    @property
+    def target_state(self) -> str:
+        """Return the durable state corresponding to this action."""
+        return {self.PAUSE: "paused", self.RESUME: "ready", self.RETIRE: "retired"}[self]
 
 
 class ManagedSessions:
@@ -185,22 +229,15 @@ class ManagedSessions:
             "SELECT COUNT(*) FROM managed_sessions WHERE state!='retired'"
         ).fetchone()[0]
 
-    def enqueue(self, data, *, capacity_available, selection: ModelSelection | None = None):
+    def enqueue(self, request: SessionCreateRequest, *, capacity_available: bool):
         """Persist an idempotent creation request before any RPC side effect."""
-        if not isinstance(data, dict) or set(data) != {"id", "name", "workspace_id"}:
-            raise ValueError("Specify id, name and workspace_id")
-        if selection is not None:
-            selection.authorize(self.providers)
-        selected = encode(selection.as_dict() if selection is not None else {})
-        key = str(UUID(data["id"]))
-        name = data["name"]
-        workspace = data["workspace_id"]
-        if not isinstance(name, str) or not 0 < len(name.strip()) <= 100:
-            raise ValueError("Invalid session name")
-        name = name.strip()
-        if not isinstance(workspace, str) or workspace not in self.catalog:
+        if request.selection is not None:
+            request.selection.authorize(self.providers)
+        selected = encode(request.selection.as_dict() if request.selection is not None else {})
+        key, name, workspace = str(request.id), request.name, request.workspace_id
+        if workspace not in self.catalog:
             raise ValueError("Select an explicit workspace_id")
-        root = select_workspace(self.catalog, data)
+        root = resolve_workspace(self.catalog, workspace)
         if not self.runtime_url:
             raise ValueError("App Server is not configured")
         with self.db:
@@ -276,19 +313,17 @@ class ManagedSessions:
             if not row["recovery_error"] and self._allowed(row, allowed_roots)
         }
 
-    def transition(self, key, action, live=None):
+    def transition(self, key: str, action: SessionAction, live=None):
         """Pause/resume/retire local management; never archive or delete runtime data."""
-        if action not in ("pause", "resume", "retire"):
-            raise ValueError("Invalid lifecycle action")
         key = str(UUID(key))
         with self.db:
             record = self.get(key, live)
             if not record:
                 raise ValueError("Unknown session")
-            target = {"pause": "paused", "resume": "ready", "retire": "retired"}[action]
+            target = action.target_state
             if record["state"] == target:
                 return record
-            if not record["can_" + action]:
+            if not record["can_" + action.value]:
                 raise ValueError("Lifecycle action blocked by state, configuration or active work")
             self.db.execute(
                 "UPDATE managed_sessions SET state=?,updated=? WHERE id=?",

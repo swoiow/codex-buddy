@@ -10,7 +10,7 @@ from .composition import SuperTeam
 from .jobs import utcnow
 from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
-from .sessions import ManagedSessions
+from .sessions import ManagedSessions, SessionCreateRequest
 from .store import encode
 from .team import WorkflowManifest, compile_team, submit_team
 from .workspaces import canonical_root
@@ -219,12 +219,10 @@ class ThreadProvisioning:
         """).fetchone()[0]
         return preparing + len(self.active_threads()) + self.sessions.capacity()
 
-    def enqueue_session(self, data, selection: ModelSelection | None = None):
+    def enqueue_session(self, request: SessionCreateRequest):
         """Reserve a reusable thread within the same provisioning capacity."""
         return self.sessions.enqueue(
-            data,
-            capacity_available=self.capacity_used() < MAX_PENDING_THREADS,
-            selection=selection,
+            request, capacity_available=self.capacity_used() < MAX_PENDING_THREADS
         )
 
     async def allocate(self, workspace, create, selection: ModelSelection | None):
@@ -245,9 +243,10 @@ class ThreadProvisioning:
         """Persist a validated team and its execution projection together."""
         return self._enqueue_prepared(compile_team(team), workspace, selection, team=team)
 
-    def enqueue(self, data, workspace, selection: ModelSelection | None = None):
-        """Persist an explicit legacy workflow with independent per-step threads."""
-        manifest = WorkflowManifest.from_payload(data, max_steps=MAX_DYNAMIC_STEPS)
+    def enqueue(self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None = None):
+        """Persist an explicit workflow with independent per-step threads."""
+        if len(manifest.steps) > MAX_DYNAMIC_STEPS:
+            raise ValueError("Dynamic workflow exceeds step capacity")
         return self._enqueue_prepared(manifest, workspace, selection, team=None)
 
     def _enqueue_prepared(

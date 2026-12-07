@@ -26,6 +26,7 @@ from .provisioning import ThreadProvisioning, provision_teams
 from .replanning import Replanning
 from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
+from .sessions import SessionAction, SessionCreateRequest
 from .store import Store, encode, project
 from .summary import WorkflowReports
 from .team import WorkflowManifest, submit_team
@@ -143,12 +144,9 @@ def create_app(config=None):
         if not catalog:
             raise HTTPError(403, "Reusable sessions are not enabled")
         try:
-            data = await request.json()
-            if not isinstance(data, dict):
-                raise ValueError()
-            selection = ModelSelection.from_payload(data.pop("selection", {}))
-            model_catalog.authorize(selection)
-            return provisioning.enqueue_session(data, selection)
+            command = SessionCreateRequest.from_payload(await request.json())
+            model_catalog.authorize(command.selection)
+            return provisioning.enqueue_session(command)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid session or capacity exceeded") from None
 
@@ -165,9 +163,11 @@ def create_app(config=None):
                 (item for item in connections.list() if item["thread_id"] == record["thread_id"]),
                 None,
             )
-            if not isinstance(data, dict) or set(data) != {"action"}:
-                raise ValueError()
-            return provisioning.sessions.transition(key, data["action"], live)
+            match data:
+                case {"action": str(action)} if len(data) == 1:
+                    return provisioning.sessions.transition(key, SessionAction(action), live)
+                case _:
+                    raise ValueError("Invalid lifecycle action")
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Invalid or blocked session lifecycle action") from None
 
@@ -300,7 +300,8 @@ def create_app(config=None):
             workspace = select_workspace(catalog, data)
             selection = ModelSelection.from_payload(data.pop("selection", {}))
             model_catalog.authorize(selection)
-            return provisioning.enqueue(data, workspace, selection)
+            manifest = WorkflowManifest.from_payload(data)
+            return provisioning.enqueue(manifest, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
 

@@ -53,9 +53,16 @@ def select_workspace(catalog, data):
     if not isinstance(data, dict) or "workspace" in data or "cwd" in data:
         raise ValueError("Select a configured workspace_id")
     key = data.get("workspace_id")
+    if key is not None and not isinstance(key, str):
+        raise ValueError("Unknown or missing workspace_id")
+    return resolve_workspace(catalog, key)
+
+
+def resolve_workspace(catalog: dict, key: str | None) -> str:
+    """Resolve a configured workspace identity at the deployment authority boundary."""
     if key is None and len(catalog) == 1:
         key = next(iter(catalog))
-    if not isinstance(key, str) or key not in catalog:
+    if key is None or key not in catalog:
         raise ValueError("Unknown or missing workspace_id")
     path = catalog[key]["path"]
     if canonical_root(path) != path:
