@@ -16,8 +16,15 @@ from .capabilities import capabilities
 from .composition import SuperTeam
 from .config import Config
 from .errors import (
-    DomainError, FactRejected, FactResultError, FactTransportError, InputError,
-    RuntimeAuthorityError, RuntimeProtocolError, RuntimeRejected, RuntimeTransportError,
+    DomainError,
+    FactRejected,
+    FactResultError,
+    FactTransportError,
+    InputError,
+    RuntimeAuthorityError,
+    RuntimeProtocolError,
+    RuntimeRejected,
+    RuntimeTransportError,
 )
 from .events import validate_hook
 from .evidence import TurnEvidence
@@ -145,8 +152,10 @@ class BuddyController:
         if not self.catalog:
             raise HTTPError(403, "Model discovery is not enabled")
         data = await request.json()
-        if not isinstance(data, dict) or set(data) != {"provider"} or (
-            data["provider"] is not None and not isinstance(data["provider"], str)
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"provider"}
+            or (data["provider"] is not None and not isinstance(data["provider"], str))
         ):
             raise HTTPError(400, "Specify provider or null")
         try:
@@ -222,7 +231,9 @@ class BuddyController:
                     pass
                 case _:
                     raise InputError("Invalid turn control")
-            if self.provisioning.sessions.owns(thread) and not self.provisioning.sessions.eligible(thread):
+            if self.provisioning.sessions.owns(thread) and not self.provisioning.sessions.eligible(
+                thread
+            ):
                 raise InputError("Session is not available")
             await control_turn(self.connections, thread, turn, action, data.get("text"))
         except DomainError:
@@ -269,7 +280,9 @@ class BuddyController:
                     "decision": str(decision),
                     **unexpected,
                 } if not unexpected:
-                    self.approvals.decide(approval_id, digest, decode_input(ApprovalDecision, decision))
+                    self.approvals.decide(
+                        approval_id, digest, decode_input(ApprovalDecision, decision)
+                    )
                 case _:
                     raise InputError("Invalid approval decision payload")
         except DomainError:
@@ -429,7 +442,9 @@ class BuddyController:
         """Return the current effective plan revision."""
         self.operator(request)
         try:
-            return Replanning(self.provisioning).read(decode_input(UUID, request.params["workflow_id"]))
+            return Replanning(self.provisioning).read(
+                decode_input(UUID, request.params["workflow_id"])
+            )
         except DomainError:
             raise HTTPError(409, "Revision unavailable for this workflow") from None
 
@@ -438,7 +453,8 @@ class BuddyController:
         self.operator(request)
         try:
             result = Replanning(self.provisioning).history(
-                decode_input(UUID, request.params["workflow_id"]), decode_input(int, request.params["revision"])
+                decode_input(UUID, request.params["workflow_id"]),
+                decode_input(int, request.params["revision"]),
             )
         except DomainError:
             raise HTTPError(400, "Invalid revision identity") from None
@@ -526,9 +542,15 @@ class BuddyController:
         data = await request.json()
         reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
         try:
-            if not isinstance(data, dict) or set(data) != {"session"} or not isinstance(data["session"], str):
+            if (
+                not isinstance(data, dict)
+                or set(data) != {"session"}
+                or not isinstance(data["session"], str)
+            ):
                 raise InputError()
-            return reports.enqueue(decode_input(UUID, request.params["workflow_id"]), data["session"])
+            return reports.enqueue(
+                decode_input(UUID, request.params["workflow_id"]), data["session"]
+            )
         except DomainError:
             raise HTTPError(
                 409, "Summary blocked by source acceptance or target authority"

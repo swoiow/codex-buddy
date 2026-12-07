@@ -9,8 +9,8 @@ from uuid import UUID
 
 from cells import json
 
-from .errors import ProfileError
 from .composition import ModelChoice, RoleContent, TeamComposition, bounded_text
+from .errors import ProfileError
 from .jobs import utcnow
 from .store import Store
 from .wire import construct_record, encode

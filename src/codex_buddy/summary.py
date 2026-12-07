@@ -3,9 +3,9 @@
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
-from .errors import SummaryConflict
 from .composition import CompletionPolicy, FailurePolicy
 from .config import Config
+from .errors import SummaryConflict
 from .evidence import TurnEvidence
 from .jobs import JobKind, JobRecord, JobRequest, JobState, Jobs
 from .provisioning import ThreadProvisioning

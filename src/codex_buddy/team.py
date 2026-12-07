@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid5
 
-from .errors import WorkflowError
 from .composition import (
     MAX_ASSIGNMENTS,
     MAX_PROMPT,
@@ -13,6 +12,7 @@ from .composition import (
     SuperTeam,
     dependency_order,
 )
+from .errors import WorkflowError
 from .jobs import JobRequest, Jobs
 from .roles import DEFAULT_ROLE_PROMPTS
 
