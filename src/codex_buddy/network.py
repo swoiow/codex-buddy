@@ -41,12 +41,12 @@ API_PORT = ArgumentSpec("api_port", int, Argument(env="BUDDY_API_PORT", validate
 WEB_PORT = ArgumentSpec("web_port", int, Argument(env="BUDDY_WEB_PORT", validate=validate_tcp_port))
 
 
-def default_origins(web_port):
+def default_origins(web_port: int) -> tuple[str, str]:
     """Allow only the two explicit local browser names at the configured port."""
     return (f"http://127.0.0.1:{web_port}", f"http://localhost:{web_port}")
 
 
-def hook_base_url():
+def hook_base_url() -> str:
     """Use an explicit hook destination or the shared local API port."""
     override = os.getenv("BUDDY_URL")
     if override is not None:

@@ -1,7 +1,9 @@
 """Single-process durable event log. A cursor is a committed sequence."""
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from collections.abc import Iterator
 
 from cells import json
 
@@ -24,6 +26,12 @@ class Store:
             seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
             session TEXT NOT NULL, body TEXT NOT NULL)""")
         self.db.commit()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Own the atomic write boundary spanning repositories on this connection."""
+        with self.db:
+            yield
 
     def close(self):
         """Release the owned SQLite connection."""

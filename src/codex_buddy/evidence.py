@@ -2,11 +2,56 @@
 
 import asyncio
 from hashlib import sha256
+from dataclasses import dataclass, replace
+from typing import Protocol
 
+from .errors import EvidenceUnavailable, RuntimeProtocolError, RuntimeRejected, RuntimeTransportError
 from .jobs import utcnow
+from .store import Store
+from .wire import project
 
 
-async def read_turn_evidence(rpc, turn_id, *, max_pages=8):
+class HistoryClient(Protocol):
+    """Read native history for one owned thread."""
+
+    thread: str
+
+    async def request(self, method: str, params: dict[str, object]) -> object:
+        """Request one page from the native runtime."""
+        ...
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HistoryProjection:
+    """Bounded verified native history projection."""
+
+    state: str
+    item_id: str | None
+    selection: str | None
+    text: str | None
+    digest: str | None
+    truncated: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EvidenceRecord:
+    """Restored terminal-turn evidence, not a business acceptance decision."""
+
+    thread_id: str
+    turn_id: str
+    turn_status: str
+    state: str
+    item_id: str | None
+    selection: str | None
+    text: str | None
+    digest: str | None
+    truncated: int
+    updated: str
+
+
+async def read_history(
+    rpc: HistoryClient, turn_id: str, *, max_pages: int = 8
+) -> HistoryProjection:
     """Read persisted assistant output for one exact turn, with bounded pagination."""
     cursor = None
     cursors = set()
@@ -20,22 +65,22 @@ async def read_turn_evidence(rpc, turn_id, *, max_pages=8):
             params["cursor"] = cursor
         page = await rpc.request("thread/items/list", params)
         if not isinstance(page, dict) or not isinstance(page.get("data"), list):
-            raise ValueError("Invalid history page")
+            raise EvidenceUnavailable("Invalid history page")
         for entry in page["data"]:
             if not isinstance(entry, dict):
-                raise ValueError("Invalid history entry")
+                raise EvidenceUnavailable("Invalid history entry")
             if "item" in entry:
                 if entry.get("turnId") != turn_id:
-                    raise ValueError("History returned a different turn")
+                    raise EvidenceUnavailable("History returned a different turn")
                 item = entry["item"]
             else:
                 # Legacy servers return bare items after the explicit turn filter.
                 item = entry
             if not isinstance(item, dict):
-                raise ValueError("Invalid history item")
+                raise EvidenceUnavailable("Invalid history item")
             item_id = item.get("id")
             if not isinstance(item_id, str) or not item_id:
-                raise ValueError("Invalid history item identifier")
+                raise EvidenceUnavailable("Invalid history item identifier")
             if item_id in seen:
                 continue
             seen.add(item_id)
@@ -50,24 +95,31 @@ async def read_turn_evidence(rpc, turn_id, *, max_pages=8):
             complete = True
             break
         if not isinstance(cursor, str) or not cursor or cursor in cursors:
-            raise ValueError("Invalid or repeated history cursor")
+            raise EvidenceUnavailable("Invalid or repeated history cursor")
         cursors.add(cursor)
     selected = final or last
     text = selected["text"] if selected else None
-    return {
-        "state": "complete" if complete else "partial",
-        "item_id": selected["id"] if selected else None,
-        "selection": "final_answer" if final else "last_agent_message" if last else None,
-        "text": text[:16000] if text is not None else None,
-        "digest": sha256(text.encode()).hexdigest() if text is not None else None,
-        "truncated": text is not None and len(text) > 16000,
-    }
+    return HistoryProjection(
+        state="complete" if complete else "partial",
+        item_id=selected["id"] if selected else None,
+        selection="final_answer" if final else "last_agent_message" if last else None,
+        text=text[:16000] if text is not None else None,
+        digest=sha256(text.encode()).hexdigest() if text is not None else None,
+        truncated=text is not None and len(text) > 16000,
+    )
 
 
-class TurnEvidence:
-    """Persist runtime evidence without changing the Jobs acceptance state."""
+async def read_turn_evidence(
+    rpc: HistoryClient, turn_id: str, *, max_pages: int = 8
+) -> dict[str, object]:
+    """Expose a wire projection of the bounded history for external consumers."""
+    return project(await read_history(rpc, turn_id, max_pages=max_pages))
 
-    def __init__(self, store):
+
+class EvidenceRepository:
+    """Own evidence SQL, row restoration and durable write operations."""
+
+    def __init__(self, store: Store) -> None:
         """Initialize projection storage and invalidate unfinished reads."""
         self.db = store.db
         with self.db:
@@ -84,7 +136,7 @@ class TurnEvidence:
                 (utcnow(),),
             )
 
-    def register(self, thread_id, turn_id, status, capture_text):
+    def register(self, thread_id: str, turn_id: str, status: str, capture_text: bool) -> bool:
         """Register an observed terminal turn once; queue only with capture consent."""
         with self.db:
             result = self.db.execute(
@@ -94,20 +146,17 @@ class TurnEvidence:
             )
         return capture_text and result.rowcount == 1
 
-    def get(self, thread_id, turn_id, *, capture_text=False):
-        """Read one projection, suppressing retained text when capture is disabled."""
+    def get(self, thread_id: str, turn_id: str) -> EvidenceRecord | None:
+        """Restore one persisted projection without applying service capture policy."""
         row = self.db.execute(
             "SELECT * FROM turn_evidence WHERE thread_id=? AND turn_id=?",
             (thread_id, turn_id),
         ).fetchone()
         if row is None:
             return None
-        result = dict(row)
-        if not capture_text:
-            result["text"] = None
-        return result
+        return EvidenceRecord(**dict(row))
 
-    def unavailable(self, thread_id, turn_id):
+    def unavailable(self, thread_id: str, turn_id: str) -> None:
         """Mark a failed or abandoned read without inventing assistant output."""
         with self.db:
             self.db.execute(
@@ -116,7 +165,7 @@ class TurnEvidence:
                 (utcnow(), thread_id, turn_id),
             )
 
-    def disconnect(self, thread_id):
+    def disconnect(self, thread_id: str) -> None:
         """Mark all unfinished projections on a disconnected thread unavailable."""
         with self.db:
             self.db.execute(
@@ -125,32 +174,68 @@ class TurnEvidence:
                 (utcnow(), thread_id),
             )
 
-    async def project(self, rpc, turn_id):
-        """Hydrate one queued turn outside the transport receive loop."""
-        try:
-            result = await read_turn_evidence(rpc, turn_id)
-        except asyncio.CancelledError:
-            self.unavailable(rpc.thread, turn_id)
-            raise
-        except Exception:
-            self.unavailable(rpc.thread, turn_id)
-            return
+    def complete(self, thread_id: str, turn_id: str, result: HistoryProjection) -> None:
+        """Persist the completed projection only while its read is still queued."""
         with self.db:
             self.db.execute(
                 "UPDATE turn_evidence SET state=?,item_id=?,selection=?,text=?,digest=?,"
                 "truncated=?,updated=? WHERE thread_id=? AND turn_id=? AND state='queued'",
                 (
-                    result["state"],
-                    result["item_id"],
-                    result["selection"],
-                    result["text"],
-                    result["digest"],
-                    int(result["truncated"]),
+                    result.state,
+                    result.item_id,
+                    result.selection,
+                    result.text,
+                    result.digest,
+                    int(result.truncated),
                     utcnow(),
-                    rpc.thread,
+                    thread_id,
                     turn_id,
                 ),
             )
+
+class TurnEvidence:
+    """Apply runtime evidence and capture policy without owning SQL."""
+
+    def __init__(self, store: Store) -> None:
+        """Bind the persistence adapter."""
+        self.repository = EvidenceRepository(store)
+
+    def register(self, thread_id: str, turn_id: str, status: str, capture_text: bool) -> bool:
+        """Register the observed terminal turn and its capture consent."""
+        return self.repository.register(thread_id, turn_id, status, capture_text)
+
+    def read(self, thread_id: str, turn_id: str, *, capture_text: bool = False) -> EvidenceRecord | None:
+        """Read typed evidence with text redacted when capture is disabled."""
+        record = self.repository.get(thread_id, turn_id)
+        if record is not None and not capture_text:
+            return replace(record, text=None)
+        return record
+
+    def get(self, thread_id: str, turn_id: str, *, capture_text: bool = False) -> dict[str, object] | None:
+        """Project the existing HTTP/legacy consumer shape."""
+        record = self.read(thread_id, turn_id, capture_text=capture_text)
+        return project(record) if record is not None else None
+
+    def unavailable(self, thread_id: str, turn_id: str) -> None:
+        """Mark an unprovable projection unavailable."""
+        self.repository.unavailable(thread_id, turn_id)
+
+    def disconnect(self, thread_id: str) -> None:
+        """Invalidate the unfinished evidence reads on this connection."""
+        self.repository.disconnect(thread_id)
+
+    async def project(self, rpc: HistoryClient, turn_id: str) -> None:
+        """Read native evidence; unexpected faults propagate rather than masquerade as unavailability."""
+        try:
+            result = await read_history(rpc, turn_id)
+        except asyncio.CancelledError:
+            self.unavailable(rpc.thread, turn_id)
+            raise
+        except (EvidenceUnavailable, RuntimeProtocolError, RuntimeRejected, RuntimeTransportError):
+            self.unavailable(rpc.thread, turn_id)
+            return
+        self.repository.complete(rpc.thread, turn_id, result)
+
 
 
 async def project_completed_turns(rpc, evidence, queue):

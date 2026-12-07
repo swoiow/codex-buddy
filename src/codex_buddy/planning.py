@@ -14,8 +14,12 @@ from .composition import (
     bounded_text,
     identity,
 )
-from .jobs import JobKind, JobRequest, utcnow
-from .profiles import ProfileReference
+from .errors import PlanningConflict
+from .evidence import TurnEvidence
+from .jobs import JobKind, JobRequest, Jobs, utcnow
+from .profiles import ProfileReference, Profiles
+from .sessions import ManagedSessions
+from .store import Store
 from .store import encode, project
 
 
@@ -130,16 +134,12 @@ def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
     return PlanningProposal(rationale=bounded_text(rationale, 2000), composition=composition)
 
 
-class Planning:
-    """Reuse a selected owned read-only session; proposals never dispatch a plan."""
+class PlanningRepository:
+    """Own planning request SQL and typed request restoration."""
 
-    def __init__(self, jobs, evidence, sessions, profiles):
-        """Create durable request metadata in the existing ledger database."""
-        self.jobs = jobs
-        self.db = jobs.db
-        self.evidence = evidence
-        self.sessions = sessions
-        self.profiles = profiles
+    def __init__(self, store: Store) -> None:
+        """Initialize the planning table on the shared database."""
+        self.db = store.db
         with self.db:
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS planning_requests (
@@ -147,14 +147,47 @@ class Planning:
                 )
             """)
 
+    def get(self, key: UUID) -> PlanningRequest | None:
+        """Restore the exact previously authorized command."""
+        row = self.db.execute(
+            "SELECT request FROM planning_requests WHERE id=?", (str(key),)
+        ).fetchone()
+        return PlanningRequest.from_payload(json.loads(row["request"])) if row else None
+
+    def insert(self, request: PlanningRequest) -> None:
+        """Insert metadata inside the caller's cross-repository transaction."""
+        self.db.execute(
+            "INSERT INTO planning_requests VALUES(?,?,?)",
+            (str(request.id), encode(request), utcnow()),
+        )
+
+    def list(self) -> list[dict[str, object]]:
+        """Read the bounded recent request projection."""
+        return [
+            {**project(PlanningRequest.from_payload(json.loads(row["request"]))), "created": row["created"]}
+            for row in self.db.execute(
+                "SELECT request,created FROM planning_requests ORDER BY created DESC LIMIT 50"
+            )
+        ]
+
+
+class Planning:
+    """Authorize a planner job and derive proposals independently of SQL."""
+
+    def __init__(self, jobs: Jobs, evidence: TurnEvidence, sessions: ManagedSessions, profiles: Profiles) -> None:
+        """Bind the existing ledger, repositories and business authorities."""
+        self.jobs = jobs
+        self.evidence = evidence
+        self.sessions = sessions
+        self.profiles = profiles
+        self.repository = PlanningRepository(jobs.store)
+
     def enqueue(self, request: PlanningRequest, connections=()):
         """Authorize one bounded planner turn without allocating an execution plan."""
-        key = str(request.id)
-        payload = project(request)
-        old = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
-        if old:
-            if PlanningRequest.from_payload(json.loads(old["request"])) != request:
-                raise ValueError("Planner request identity conflict")
+        old = self.repository.get(request.id)
+        if old is not None:
+            if old != request:
+                raise PlanningConflict("Planner request identity conflict")
             return self.read(request.id)
         target = next(
             (
@@ -191,7 +224,7 @@ class Planning:
         )
         if len(prompt) > 16000:
             raise ValueError("Planning context exceeds prompt budget")
-        with self.db:
+        with self.jobs.transaction():
             self.jobs.enqueue(
                 JobRequest(
                     id=request.id,
@@ -202,53 +235,46 @@ class Planning:
                 ),
                 commit=False,
             )
-            self.db.execute(
-                "INSERT INTO planning_requests VALUES(?,?,?)", (key, encode(payload), utcnow())
-            )
+            self.repository.insert(request)
         return self.read(request.id)
 
-    def read(self, request_id: UUID):
+    def read(self, request_id: UUID) -> dict[str, object] | None:
         """Read the exact planner result; invalid or missing evidence fails closed."""
-        key = str(request_id)
-        row = self.db.execute("SELECT request FROM planning_requests WHERE id=?", (key,)).fetchone()
-        if row is None:
+        request = self.repository.get(request_id)
+        if request is None:
             return None
-        request = PlanningRequest.from_payload(json.loads(row["request"]))
-        job = self.jobs.get(key)
-        state = job["state"]
+        job = self.jobs.get_record(request_id)
+        if job is None:
+            raise RuntimeError("Persisted planning request has no ledger job")
+        state = job.state.value
         proposal = None
         digest = None
         if state == "accepted":
             runtime = (
-                self.evidence.get(job["session"], job["turn"], capture_text=True)
-                if job["turn"]
+                self.evidence.read(job.session, job.turn, capture_text=True)
+                if job.turn
                 else None
             )
-            if runtime and runtime["state"] == "queued":
+            if runtime and runtime.state == "queued":
                 state = "projecting"
             elif (
                 runtime
-                and runtime["state"] == "complete"
-                and runtime["turn_status"] == "completed"
-                and runtime["selection"] == "final_answer"
-                and not runtime["truncated"]
-                and runtime["digest"]
+                and runtime.state == "complete"
+                and runtime.turn_status == "completed"
+                and runtime.selection == "final_answer"
+                and not runtime.truncated
+                and runtime.digest
             ):
                 try:
-                    proposal = project(parse_proposal(runtime["text"], request))
-                    digest = runtime["digest"]
+                    proposal = project(parse_proposal(runtime.text, request))
+                    digest = runtime.digest
                     state = "proposed"
-                except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                except (ValueError, RecursionError):
                     state = "invalid"
             else:
                 state = "unavailable"
         return {"request": project(request), "state": state, "proposal": proposal, "digest": digest}
 
-    def list(self):
-        """Return recent request metadata for recovery without loading raw output."""
-        return [
-            {**json.loads(row["request"]), "created": row["created"]}
-            for row in self.db.execute(
-                "SELECT request,created FROM planning_requests ORDER BY created DESC LIMIT 50"
-            )
-        ]
+    def list(self) -> list[dict[str, object]]:
+        """Return recent authorized requests without raw model output."""
+        return self.repository.list()

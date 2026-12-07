@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from cells.cli import get_env
+
 from .models import validate_providers
 from .network import LocalPorts, default_origins
 from .roles import load_role_prompts
@@ -59,7 +61,7 @@ class Config:
     @classmethod
     def load(cls):
         """Load explicit TOML settings and apply environment overrides."""
-        path = os.getenv("BUDDY_CONFIG")
+        path = get_env("BUDDY_CONFIG")
         doc = {}
         if path:
             with open(path, "rb") as f:

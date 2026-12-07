@@ -334,7 +334,9 @@ class Jobs:
 
     def __init__(self, store: Store) -> None:
         """Initialize and migrate the job ledger, then recover uncertain work."""
+        self.store = store
         self.db = store.db
+        self.transaction = store.transaction
         self.job_repository = JobReadRepository(self.db)
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs(
