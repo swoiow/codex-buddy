@@ -49,8 +49,8 @@ const counts=computed(()=>({
     </div>
     <div class="panel">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3"><div><h2 class="title">Task ledger</h2><p class="help">Latest bounded server snapshot</p></div><button class="btn" :disabled="operator.busy" data-testid="task-refresh" @click="operator.refresh()">Refresh</button></div>
-      <label class="sr-only" for="task-search">Search tasks</label><input id="task-search" v-model="search" placeholder="Search tasks and instructions">
-      <div class="tabs mt-2 mb-3" role="tablist" aria-label="Task filter"><button v-for="item in ['All','Active','Review','Finished']" :key="item" role="tab" class="tab" :aria-selected="filter===item" @click="filter=item">{{item}}</button></div>
+      <label class="sr-only" for="task-search">Search tasks</label><input data-testid="task-search" id="task-search" v-model="search" placeholder="Search tasks and instructions">
+      <div class="tabs mt-2 mb-3" role="tablist" aria-label="Task filter"><button v-for="item in ['All','Active','Review','Finished']" :key="item" role="tab" :data-testid="'task-filter-'+item.toLowerCase()" class="tab" :aria-selected="filter===item" @click="filter=item">{{item}}</button></div>
       <div v-if="!filtered.length" class="empty">No tasks match this view. Queue an instruction or build a team.</div>
       <div class="grid gap-2 max-h-76 overflow-y-auto pr-1">
         <button v-for="item in filtered" :key="item.id" :data-testid="'task-row-'+item.id" class="rounded-lg border p-3 text-left min-w-0" :class="selected===item.id?'border-accent bg-emerald-50/40':'border-line hover:bg-canvas'" :aria-pressed="selected===item.id" @click="emit('select',item.id)">

@@ -77,7 +77,7 @@ async function submit() {
       <form class="grid gap-4" @submit.prevent="submit">
         <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
           <div class="grid gap-2 sm:grid-cols-2" role="group" aria-label="Team mode">
-            <button type="button" class="btn" :class="mode==='static'?'border-accent text-accent':''" :aria-pressed="mode==='static'" @click="mode='static'">Configured roles</button>
+            <button type="button" class="btn" :class="mode==='static'?'border-accent text-accent':''" :aria-pressed="mode==='static'" data-testid="team-mode-static" @click="mode='static'">Configured roles</button>
             <button type="button" class="btn" :class="mode==='dynamic'?'border-accent text-accent':''" :aria-pressed="mode==='dynamic'" :disabled="!operator.dynamicEnabled" data-testid="team-mode-dynamic" @click="mode='dynamic'">Independent read-only threads</button>
           </div>
           <p v-if="!permitted" class="alert">No role bindings configured. Configure role_threads, or enable a local dynamic workspace on the backend.</p>
@@ -86,7 +86,7 @@ async function submit() {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="section-title">Steps · {{ steps.length }} / {{ maxSteps }}</h3>
             <div class="flex flex-wrap gap-2">
-              <button type="button" class="btn text-xs" :disabled="!['architect','analyst','backend','frontend','auditor'].every(r => availableRoles.includes(r as Role))" @click="template('engineering')">Five-role template</button>
+              <button type="button" class="btn text-xs" :disabled="!['architect','analyst','backend','frontend','auditor'].every(r => availableRoles.includes(r as Role))" data-testid="team-template-engineering" @click="template('engineering')">Five-role template</button>
               <button type="button" class="btn text-xs" :disabled="!availableRoles.includes('analyst')||!availableRoles.includes('auditor')" data-testid="team-template-review" @click="template('review')">Parallel review template</button>
             </div>
           </div>

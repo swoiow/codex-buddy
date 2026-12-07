@@ -24,7 +24,8 @@ const target = computed(()=>operator.snapshot?.threads.find(thread=>thread.threa
 const terminal = computed(()=>['verifying','accepted','failed','uncertain'].includes(props.job.state))
 const canReview = computed(()=>['verifying','uncertain','queued'].includes(props.job.state)&&operator.canMutate)
 const tabs = ['Result','Activity','Evidence','Details']
-const liveText = computed(()=>activity.value.slice().reverse().filter(row=>row.delta).map(row=>row.delta).join('').slice(-16000))
+const captureAllowed = computed(()=>operator.status==='ready'&&operator.snapshot?.capture_text===true)
+const liveText = computed(()=>captureAllowed.value?activity.value.slice().reverse().filter(row=>row.delta).map(row=>row.delta).join('').slice(-16000):'')
 function cancelRead(){reading?.abort();reading=undefined;clearTimeout(timer)}
 async function loadEvidence(attempt=0){
   cancelRead()
@@ -76,8 +77,8 @@ async function control(action:'steer'|'interrupt'){
     <nav class="tabs mb-4" aria-label="Task detail" role="tablist"><button v-for="item in tabs" :key="item" class="tab" role="tab" :aria-selected="tab===item" @click="tab=item">{{item}}</button></nav>
     <div v-if="tab==='Result'" class="grid gap-3" role="tabpanel">
       <div class="flex justify-between items-center gap-2"><h4 class="section-title">Assistant output</h4><button v-if="terminal && job.turn" class="btn text-xs" @click="loadEvidence()">Refresh output</button></div>
-      <div data-testid="runtime-output" v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
-      <div v-else-if="liveText" class="rounded-lg bg-canvas p-4"><p class="help mb-2">Recent streamed text · bounded, not final evidence</p><pre class="text-sm">{{liveText}}</pre></div>
+      <div data-testid="runtime-output" v-if="evidence?.text" class="rounded-lg border border-line p-4"><div class="flex gap-2 items-center mb-2"><StatusPill :state="evidence.state"/><span class="help">{{evidence.selection||'No assistant item'}}</span></div><pre class="text-sm">{{evidence.text}}</pre><p data-testid="output-truncated" v-if="evidence.truncated" class="alert mt-3">Output truncated; digest covers the full selected text.</p></div>
+      <div data-testid="live-output" v-else-if="liveText" class="rounded-lg bg-canvas p-4"><p class="help mb-2">Recent streamed text · bounded, not final evidence</p><pre class="text-sm">{{liveText}}</pre></div>
       <div v-else class="empty">{{outputStatus||'Waiting for runtime output.'}}</div>
       <div v-if="job.evidence" class="rounded-lg bg-canvas p-3"><h4 class="section-title mb-2">{{job.state==='accepted'&&job.completion_policy==='runtime_completed'?'Runtime completion evidence':'Recorded evidence'}}</h4><pre>{{job.evidence}}</pre></div>
       <p class="help">Runtime output and acceptance are separate.</p>
@@ -85,7 +86,7 @@ async function control(action:'steer'|'interrupt'){
     <div v-else-if="tab==='Activity'" role="tabpanel" class="grid gap-2">
       <p class="help">Recent observer events for this exact turn. {{observer.status==='connected'?'Stream connected.':'Connect the observer in Settings for live activity.'}}</p>
       <div v-if="!activity.length" class="empty">No matching events in the local buffer.</div>
-      <article v-for="event in activity" :key="event.seq" class="rounded-lg bg-canvas p-3"><p class="font-medium break-all">{{event.kind}}</p><p class="help">{{formatTime(event.at)}} · #{{event.seq}} · {{event.status||event.tool_name||''}}</p><pre v-if="event.delta||event.last_assistant_message">{{event.delta||event.last_assistant_message}}</pre></article>
+      <article v-for="event in activity" :key="event.seq" class="rounded-lg bg-canvas p-3"><p class="font-medium break-all">{{event.kind}}</p><p class="help">{{formatTime(event.at)}} · #{{event.seq}} · {{event.status||event.tool_name||''}}</p><pre v-if="captureAllowed&&(event.delta||event.last_assistant_message)">{{event.delta||event.last_assistant_message}}</pre></article>
     </div>
     <div v-else-if="tab==='Evidence'" role="tabpanel" class="grid gap-3">
       <p class="help">Independently validate artifacts, tests and facts before accepting a step. Evidence is an operator attestation.</p>

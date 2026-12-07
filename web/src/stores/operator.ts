@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
@@ -20,12 +20,20 @@ export const useOperatorStore = defineStore('operator', () => {
   const error = ref('')
   const notice = ref('')
   const uncertain = ref('')
+  const reconciling = ref(false)
   const lastSync = ref<number | null>(null)
   const canMutate = computed(() => connection.writeEnabled && status.value === 'ready' && !busy.value && !uncertain.value)
   const hasSession = computed(() => status.value !== 'locked')
   let credential = ''
   let generation = 0
   let read: AbortController | undefined
+
+  watch(()=>connection.writeEnabled,enabled=>{
+    if(!enabled&&credential){
+      read?.abort();read=undefined
+      status.value='stale';approvals.value=[]
+    }
+  },{flush:'sync'})
 
   function resetData() {
     jobs.value = []
@@ -47,6 +55,7 @@ export const useOperatorStore = defineStore('operator', () => {
     resetData()
     status.value = 'locked'
     busy.value = false
+    reconciling.value = false
     uncertain.value = ''
     notice.value = ''
     error.value = reason
@@ -133,6 +142,7 @@ export const useOperatorStore = defineStore('operator', () => {
           return
         }
       }
+      if(current!==generation||!connection.writeEnabled||status.value!=='ready')return
       sent = true
       const result = await operatorRequest<T>(credential, path, body)
       if (current !== generation) return
@@ -156,82 +166,65 @@ export const useOperatorStore = defineStore('operator', () => {
       }
     }
   }
-  async function readRevision<T>(workflow: string, signal?: AbortSignal) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.plan_revisions) return null
-    const current = generation
-    try {
-      const value = await operatorRequest<T>(credential, 'plans/'+encodeURIComponent(workflow)+'/revision', undefined, signal)
-      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
-    } catch (cause) {
-      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
+  async function readProtected<T>(path:string,body?:object,signal?:AbortSignal):Promise<T|null>{
+    if(!credential||!connection.writeEnabled||status.value!=='ready')return null
+    const current=generation
+    try{
+      const value=await operatorRequest<T>(credential,path,body,signal)
+      return current===generation&&connection.writeEnabled&&status.value==='ready'?value:null
+    }catch(cause){
+      if(current===generation&&cause instanceof ApiError&&[401,403].includes(cause.status))lock(describeError(cause))
       throw cause
     }
+  }
+  async function readRevision<T>(workflow: string, signal?: AbortSignal) {
+    if (!capabilities.value?.features.plan_revisions) return null
+    return readProtected<T>('plans/'+encodeURIComponent(workflow)+'/revision',undefined,signal)
   }
   async function readPlanning<T>(id?: string, signal?: AbortSignal) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.ai_planning) return null
-    const current = generation
-    try {
-      const value = await operatorRequest<T>(credential, 'planning' + (id ? '/'+encodeURIComponent(id) : ''), undefined, signal)
-      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
-    } catch (cause) {
-      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
-      throw cause
-    }
+    if (!capabilities.value?.features.ai_planning) return null
+    return readProtected<T>('planning'+(id?'/'+encodeURIComponent(id):''),undefined,signal)
   }
   async function readProfiles<T>(id?: string, signal?: AbortSignal) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.profile_assets) return null
-    const current = generation
-    try {
-      const value = await operatorRequest<T>(credential, 'profiles' + (id ? '/'+encodeURIComponent(id) : ''), undefined, signal)
-      return current === generation && connection.writeEnabled && status.value === 'ready' ? value : null
-    } catch (cause) {
-      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
-      throw cause
-    }
+    if (!capabilities.value?.features.profile_assets) return null
+    return readProtected<T>('profiles'+(id?'/'+encodeURIComponent(id):''),undefined,signal)
   }
   async function readReport(workflow: string, signal?: AbortSignal) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.workflow_reports) return null
-    const current = generation
-    try {
-      const value = await operatorRequest<WorkflowReport>(credential, 'workflows/' + encodeURIComponent(workflow) + '/report', undefined, signal)
-      if (current !== generation || !connection.writeEnabled || status.value !== 'ready') return null
-      if (value.workflow_id !== workflow || !Array.isArray(value.sources)) throw new Error('Invalid report')
-      return value
-    } catch (cause) {
-      if (current === generation && cause instanceof ApiError && [401,403].includes(cause.status)) lock(describeError(cause))
-      throw cause
-    }
+    if (!capabilities.value?.features.workflow_reports) return null
+    const value=await readProtected<WorkflowReport>('workflows/'+encodeURIComponent(workflow)+'/report',undefined,signal)
+    if(value&&(value.workflow_id!==workflow||!Array.isArray(value.sources)))throw new Error('Invalid report')
+    return value
   }
   async function readModels(provider: string | null, signal?: AbortSignal) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !capabilities.value?.features.model_selection) return null
-    const current = generation
-    const value = await operatorRequest<ModelCatalog>(credential, 'models/discover', { provider }, signal)
-    if (current !== generation || !connection.writeEnabled) return null
-    if (value.provider !== provider || !Array.isArray(value.models)) throw new Error('Invalid model catalog')
+    if (!capabilities.value?.features.model_selection) return null
+    const value=await readProtected<ModelCatalog>('models/discover',{provider},signal)
+    if(value&&(value.provider!==provider||!Array.isArray(value.models)))throw new Error('Invalid model catalog')
     return value
   }
   async function readEvidence(job: Job, signal?: AbortSignal) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready' || !job.turn) return null
-    const current = generation
-    const value = await operatorRequest<TurnEvidence>(credential, 'turns/evidence',
-      { thread_id: job.session, turn_id: job.turn }, signal)
-    return current === generation ? value : null
+    if (!snapshot.value?.capture_text||!job.turn) return null
+    const value=await readProtected<TurnEvidence>('turns/evidence',{thread_id:job.session,turn_id:job.turn},signal)
+    if(value&&(value.thread_id!==job.session||value.turn_id!==job.turn))throw new Error('Invalid evidence identity')
+    return snapshot.value?.capture_text?value:null
   }
   async function readFact(provider: string, args: object) {
-    if (!credential || !connection.writeEnabled || status.value !== 'ready') return null
-    const current = generation
-    const value = await operatorRequest<Record<string, unknown>>(credential, 'facts/' + encodeURIComponent(provider), args)
-    return current === generation ? value : null
+    if(!capabilities.value?.features.facts||!providers.value.some(item=>item.name===provider))return null
+    return readProtected<Record<string,unknown>>('facts/'+encodeURIComponent(provider),args)
   }
   async function reconcile() {
-    const current = generation
-    read?.abort()
-    read = undefined
-    const fresh = await refresh()
-    if (fresh && current === generation && status.value === 'ready' &&
-      window.confirm('Have you inspected the ledger and runtime? This only clears the UI warning; it does not retry or resolve a server job.')) uncertain.value = ''
+    if(reconciling.value||!uncertain.value||!connection.writeEnabled)return
+    const current=generation
+    reconciling.value=true
+    try{
+      read?.abort();read=undefined
+      const fresh=await refresh()
+      if(fresh&&current===generation&&status.value==='ready'&&
+        window.confirm('Have you inspected the ledger and runtime? This only clears the UI warning; it does not retry or resolve a server job.'))uncertain.value=''
+    }finally{
+      if(current===generation)reconciling.value=false
+    }
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
-    busy, error, notice, uncertain, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
+    busy, error, notice, uncertain, reconciling, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
     readRevision, readPlanning, readProfiles, readReport, readModels, readEvidence, readFact, reconcile }
 })

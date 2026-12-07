@@ -22,6 +22,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false, hookEnabled: true, activeTurn: null as string|null,
     controls: [] as object[], rejectControl: false, rejectApproval: false, authorized: true, offline: false, captureText: true,
+    factProviders: [] as {name:string;tool:string}[], factRequests: [] as object[], failFact:false,
     staticThreads: true,
     compositionEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
     revision: null as RevisionState|null, revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
@@ -40,7 +41,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(!model.authorized||request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:model.hookEnabled,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:model.hookEnabled,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:model.captureText,facts:model.factProviders.length>0,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -82,7 +83,12 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
       model.reviews.push({id,...body});job.state=body.decision;job.evidence=body.evidence
       return route.fulfill({json:job})
     }
-    if(path==='facts')return route.fulfill({json:{providers:[]}})
+    if(path==='facts')return route.fulfill({json:{providers:model.factProviders}})
+    if(path.startsWith('facts/')){
+      model.factRequests.push({provider:path.split('/')[1],arguments:body})
+      if(model.failFact)return route.fulfill({status:502,json:{}})
+      return route.fulfill({json:{provider:path.split('/')[1],tool:'query',sha256:'c'.repeat(64),content:['fixture evidence']}})
+    }
     if(path==='approvals')return route.fulfill({json:{pending:model.approvals,history:[]}})
     if(path==='approvals/decide'){
       model.decisions.push(body)
@@ -951,12 +957,142 @@ test('ambiguous delivery reconciliation clears only the UI warning without repla
   await page.getByTestId('queue-task').click()
   await expect(page.getByTestId('delivery-uncertain')).toBeVisible()
   await expect(page.getByTestId('queue-task')).toBeDisabled()
-  page.once('dialog',dialog=>dialog.dismiss())
-  await page.getByTestId('reconcile-delivery').click()
+  const firstDialog=page.waitForEvent('dialog')
+  const firstClick=page.getByTestId('reconcile-delivery').click()
+  await (await firstDialog).dismiss()
+  await firstClick
   await expect(page.getByTestId('delivery-uncertain')).toBeVisible()
-  page.once('dialog',dialog=>dialog.accept())
-  await page.getByTestId('reconcile-delivery').click()
+  await expect(page.getByTestId('reconcile-delivery')).toBeEnabled()
+  const secondDialog=page.waitForEvent('dialog')
+  const secondClick=page.getByTestId('reconcile-delivery').click()
+  await (await secondDialog).accept()
+  await secondClick
   await expect(page.getByTestId('delivery-uncertain')).toHaveCount(0)
   expect(model.submissions).toHaveLength(1)
   await expect(page.getByTestId('task-row-'+model.jobs[0].id)).toBeVisible()
+})
+
+test('backend offline and revoked operator credentials block mutations until fresh authorization',async({page})=>{
+  const model=await fixture(page)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-instruction').fill('Protected action')
+  await expect(page.getByTestId('queue-task')).toBeEnabled()
+  model.offline=true
+  await page.getByTestId('connections').click()
+  await page.getByTestId('check-backend').click()
+  await expect(page.getByTestId('backend-offline')).toBeVisible()
+  await page.getByTestId('nav-tasks').click()
+  await expect(page.getByTestId('queue-task')).toHaveCount(0)
+  model.offline=false;model.authorized=false
+  await page.getByTestId('connections').click()
+  await page.getByTestId('check-backend').click()
+  await page.getByTestId('nav-tasks').click()
+  await expect(page.getByTestId('operator-token')).toBeVisible()
+  expect(model.submissions).toHaveLength(0)
+  model.authorized=true
+  await unlock(page)
+  await page.getByTestId('task-instruction').fill('Authorized after recheck')
+  await expect(page.getByTestId('queue-task')).toBeEnabled()
+  await page.getByTestId('connections').click()
+  await page.getByTestId('lock-operator').click()
+  await page.getByTestId('nav-tasks').click()
+  await expect(page.getByTestId('operator-token')).toBeVisible()
+  expect(model.submissions).toHaveLength(0)
+})
+
+test('scheduled task preserves UTC, predecessor and explicit runtime policy then cancels',async({page})=>{
+  const model=await fixture(page)
+  const prior=jobFrom({id:'prior-accepted',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Accepted predecessor'})
+  prior.state='accepted';model.jobs.push(prior)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-instruction').fill('Future task with an accepted predecessor')
+  await page.getByTestId('task-scheduling').click()
+  const local='2030-04-15T10:30'
+  const utc=await page.evaluate(value=>new Date(value).toISOString(),local)
+  await page.getByTestId('task-due').fill(local)
+  await page.getByTestId('predecessor-'+prior.id).check()
+  await page.getByTestId('runtime-only').check()
+  await page.getByTestId('queue-task').click()
+  await expect.poll(()=>model.submissions.length).toBe(1)
+  expect(model.submissions[0]).toMatchObject({due:utc,depends_on:[prior.id],completion_policy:'runtime_completed'})
+  const job=model.jobs[0]
+  await page.getByTestId('nav-schedules').click()
+  await expect(page.getByTestId('scheduled-'+job.id)).toBeVisible()
+  await page.getByTestId('scheduled-'+job.id).getByTestId('scheduled-open').click()
+  await page.getByTestId('open-review').click()
+  await page.getByTestId('review-evidence').fill('Scheduled work no longer required')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('review-cancel').click()
+  await expect.poll(()=>job.state).toBe('cancelled')
+  await page.getByTestId('nav-schedules').click()
+  await expect(page.getByTestId('scheduled-'+job.id)).toHaveCount(0)
+})
+
+test('fact lookup validates JSON, handles provider failure and never submits or reviews a job',async({page})=>{
+  const model=await fixture(page)
+  model.factProviders=[{name:'plan-x',tool:'query'}]
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('connections').click()
+  await page.getByTestId('fact-provider').selectOption('plan-x')
+  await page.getByTestId('fact-arguments').fill('[]')
+  await page.getByTestId('read-fact').click()
+  await expect(page.getByTestId('fact-error')).toBeVisible()
+  expect(model.factRequests).toHaveLength(0)
+  await page.getByTestId('fact-arguments').fill('{"work_item":"audit"}')
+  model.failFact=true
+  await page.getByTestId('read-fact').click()
+  await expect(page.getByTestId('fact-error')).toBeVisible()
+  expect(model.factRequests[0]).toEqual({provider:'plan-x',arguments:{work_item:'audit'}})
+  model.failFact=false
+  await page.getByTestId('read-fact').click()
+  await expect(page.getByTestId('fact-result')).toBeVisible()
+  expect(model.factRequests).toHaveLength(2)
+  expect(model.submissions).toHaveLength(0)
+  expect(model.reviews).toHaveLength(0)
+  await page.getByTestId('lock-operator').click()
+  await expect(page.getByTestId('fact-result')).toHaveCount(0)
+})
+
+test('five-role static template sends correct fanout and audit join',async({page})=>{
+  const model=await fixture(page)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-mode-static').click()
+  await page.getByTestId('team-template-engineering').click()
+  await expect(page.getByTestId('team-step')).toHaveCount(5)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('queue-team').click()
+  await expect.poll(()=>model.teams.length).toBe(1)
+  const steps=model.teams[0].steps
+  expect(steps.map(item=>item.role)).toEqual(['architect','analyst','backend','frontend','auditor'])
+  expect(steps[0].depends_on).toEqual([])
+  expect(steps[1].depends_on).toEqual([steps[0].id])
+  expect(steps[2].depends_on).toEqual([steps[1].id])
+  expect(steps[3].depends_on).toEqual([steps[1].id])
+  expect(new Set(steps[4].depends_on)).toEqual(new Set([steps[2].id,steps[3].id]))
+  expect(model.teams[0].workspace_id).toBeUndefined()
+})
+
+test('task search and state filter expose correct records without mutating ledger',async({page})=>{
+  const model=await fixture(page)
+  const queued=jobFrom({id:'search-queued',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Compile alpha'})
+  const completed=jobFrom({id:'search-finished',session:'primary-thread',transport:'app-server',role:'operator',prompt:'Inspect beta'})
+  completed.state='accepted';model.jobs.push(queued,completed)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('task-filter-active').click()
+  await expect(page.getByTestId('task-row-'+queued.id)).toBeVisible()
+  await expect(page.getByTestId('task-row-'+completed.id)).toHaveCount(0)
+  await page.getByTestId('task-filter-finished').click()
+  await expect(page.getByTestId('task-row-'+completed.id)).toBeVisible()
+  await page.getByTestId('task-search').fill('alpha')
+  await expect(page.getByTestId('task-row-'+completed.id)).toHaveCount(0)
+  await page.getByTestId('task-filter-all').click()
+  await expect(page.getByTestId('task-row-'+queued.id)).toBeVisible()
+  expect(model.reviews).toHaveLength(0)
+  expect(model.submissions).toHaveLength(0)
 })

@@ -65,6 +65,7 @@ function displayThread(id: string) {
   return session ? session.name + ' · ' + (workspaces.value.find(item => item.id === session.workspace_id)?.label || session.workspace_id)
     : threadLabel(id, operator.snapshot)
 }
+watch([transport,role],()=>{runtimeOnly.value=false})
 watch(transport, value => {
   if (value === 'hook') { target.value = ''; hookTurn.value = ''; predecessors.value = [] }
 }, { flush: 'sync' })
@@ -133,7 +134,7 @@ async function submitTask() {
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='workspace'?'bg-white shadow-sm':''" data-testid="mode-workspace" :aria-pressed="transport==='workspace'" :disabled="!operator.dynamicEnabled" @click="transport='workspace'">New workspace thread</button>
           <button type="button" class="flex-1 rounded-md px-2 py-2 text-xs font-medium" :class="transport==='hook'?'bg-white shadow-sm':''" :aria-pressed="transport==='hook'" data-testid="mode-hook" :disabled="!hookEnabled" @click="transport='hook'">CLI continuation</button>
         </div>
-        <label class="field">Role<select v-model="role"><option v-for="r in roles" :key="r" :value="r">{{ roleLabel[r] }}</option></select></label>
+        <label class="field">Role<select data-testid="task-role" v-model="role"><option v-for="r in roles" :key="r" :value="r">{{ roleLabel[r] }}</option></select></label>
         <template v-if="transport==='app-server'">
           <label class="field">Execution target<select data-testid="execution-target" v-model="target" required><option value="">Select configured thread</option><option v-for="id in threadTargets" :key="id" :value="id">{{ displayThread(id) }}</option></select></label>
           <p v-if="!threadTargets.length" class="alert">No available thread for this role. Create or resume a reusable thread.</p>
@@ -153,7 +154,7 @@ async function submitTask() {
           <div class="mt-3 grid gap-3">
             <label class="field">Not before (local time)<input data-testid="task-due" v-model="due" type="datetime-local"><span class="help">Empty means eligible immediately. The ledger stores UTC.</span></label>
             <div v-if="transport!=='workspace'&&candidates.length"><p class="section-title mb-2">Accepted predecessors</p>
-              <label v-for="job in candidates.slice(0,20)" :key="job.id" class="mb-2 flex items-start gap-2 text-xs"><input v-model="predecessors" type="checkbox" :value="job.id"><span class="min-w-0 break-words">{{ titleOf(job) }}</span></label>
+              <label v-for="job in candidates.slice(0,20)" :key="job.id" class="mb-2 flex items-start gap-2 text-xs"><input :data-testid="'predecessor-'+job.id" v-model="predecessors" type="checkbox" :value="job.id"><span class="min-w-0 break-words">{{ titleOf(job) }}</span></label>
             </div>
             <label v-if="role==='operator'&&transport==='app-server'" class="flex items-start gap-2 text-sm"><input data-testid="runtime-only" v-model="runtimeOnly" type="checkbox"><span>Allow runtime-only completion<span class="help block">No independent artifact or business acceptance; disabled by default.</span></span></label>
           </div>
