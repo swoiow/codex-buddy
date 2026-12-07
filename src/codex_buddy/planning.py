@@ -19,6 +19,7 @@ from .evidence import TurnEvidence
 from .jobs import JobKind, JobRequest, Jobs, utcnow
 from .profiles import ProfileReference, Profiles
 from .sessions import ManagedSessions
+from .turns import LiveThread
 from .store import Store, encode, project
 
 
@@ -186,7 +187,7 @@ class Planning:
         self.profiles = profiles
         self.repository = PlanningRepository(jobs.store)
 
-    def enqueue(self, request: PlanningRequest, connections=()):
+    def enqueue(self, request: PlanningRequest, connections: tuple[LiveThread, ...] = ()) -> dict[str, object]:
         """Authorize one bounded planner turn without allocating an execution plan."""
         old = self.repository.get(request.id)
         if old is not None:
@@ -196,16 +197,16 @@ class Planning:
         target = next(
             (
                 item
-                for item in self.sessions.list(connections)
-                if item["thread_id"] == request.session
+                for item in self.sessions.views(connections)
+                if item.thread_id == request.session
             ),
             None,
         )
         if (
             not target
-            or not target["available"]
-            or not target["can_pause"]
-            or target["workspace_id"] != request.workspace_id
+            or not target.available
+            or not target.can_pause
+            or target.workspace_id != request.workspace_id
         ):
             raise PlanningConflict("Select an idle ready session in the current workspace")
         assets = []

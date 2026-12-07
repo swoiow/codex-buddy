@@ -180,7 +180,7 @@ class BuddyController:
     async def managed_sessions(self, request: Request) -> object:
         """List reusable sessions and observed live state."""
         self.operator(request)
-        return {"sessions": self.provisioning.sessions.list(self.connections.list())}
+        return {"sessions": self.provisioning.sessions.list(self.connections.snapshots())}
 
     async def create_session(self, request: Request) -> object:
         """Accept an authorized reusable-session creation command."""
@@ -200,14 +200,14 @@ class BuddyController:
         try:
             data = await request.json()
             key = request.params["session_id"]
-            record = self.provisioning.sessions.get(key)
+            record = self.provisioning.sessions.view(key)
             if not record:
                 raise InputError()
             live = next(
                 (
                     item
-                    for item in self.connections.list()
-                    if item["thread_id"] == record["thread_id"]
+                    for item in self.connections.snapshots()
+                    if item.thread_id == record.thread_id
                 ),
                 None,
             )
@@ -417,7 +417,7 @@ class BuddyController:
         self.planner_access(request)
         try:
             command = decode_input(PlanningRequest.from_payload, await request.json())
-            return self.planning.enqueue(command, self.connections.list())
+            return self.planning.enqueue(command, self.connections.snapshots())
         except DomainError:
             raise HTTPError(400, "Invalid planning request or session unavailable") from None
 

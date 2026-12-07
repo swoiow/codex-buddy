@@ -6,7 +6,7 @@ from uuid import UUID, uuid5
 from .composition import CompletionPolicy, FailurePolicy
 from .config import Config
 from .errors import SummaryConflict
-from .evidence import TurnEvidence
+from .evidence import EvidenceRecord, TurnEvidence
 from .jobs import JobKind, JobRecord, JobRequest, JobState, Jobs
 from .provisioning import ThreadProvisioning
 from .store import encode
@@ -32,7 +32,7 @@ class ReportEntry:
     job: JobRecord
     dependencies: tuple[UUID, ...]
     unaccepted_dependencies: tuple[UUID, ...]
-    runtime: dict[str, object] | None
+    runtime: EvidenceRecord | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -73,7 +73,7 @@ class WorkflowReports:
 
     def _entry(self, job: JobRecord, by_id: dict[UUID, JobRecord]) -> ReportEntry:
         runtime = (
-            self.evidence.get(job.session, job.turn, capture_text=self.cfg.capture_text)
+            self.evidence.read(job.session, job.turn, capture_text=self.cfg.capture_text)
             if job.turn
             else None
         )
@@ -102,16 +102,16 @@ class WorkflowReports:
                     result.append(
                         SummaryTarget(session=thread, label="Configured thread " + thread[:12])
                     )
-        for session in self.provisioning.sessions.list():
-            thread = session["thread_id"]
-            if not session["available"] or thread in excluded:
+        for session in self.provisioning.sessions.views():
+            thread = session.thread_id
+            if not session.available or thread in excluded:
                 continue
             if preparation is not None and (
                 not preparation["workspace_id"]
-                or session["workspace_id"] != preparation["workspace_id"]
+                or session.workspace_id != preparation["workspace_id"]
             ):
                 continue
-            result.append(SummaryTarget(session=thread, label=session["name"]))
+            result.append(SummaryTarget(session=thread, label=session.name))
         return tuple(result)
 
     def read(self, workflow_id: UUID) -> dict[str, object] | None:

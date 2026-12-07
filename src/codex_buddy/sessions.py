@@ -14,6 +14,7 @@ from .errors import RuntimeProtocolError, RuntimeRejected, RuntimeTransportError
 from .jobs import utcnow
 from .models import ModelSelection
 from .store import Store, encode
+from .turns import LiveThread
 from .wire import project
 from .workspaces import WorkspaceCatalog, canonical_root, resolve_workspace
 
@@ -79,6 +80,36 @@ class SessionRecord:
     updated: str
     selection: ModelSelection | None
     recovery_error: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SessionView:
+    """Public session metadata and authorized lifecycle capabilities."""
+
+    id: str
+    name: str
+    workspace_id: str
+    thread_id: str | None
+    selection: dict[str, object]
+    state: str
+    created: str
+    updated: str
+    available: bool
+    configuration_available: bool
+    recovery_error: str | None
+    connected: bool
+    busy: bool
+    can_pause: bool
+    can_resume: bool
+    can_retire: bool
+
+    def permits(self, action: SessionAction) -> bool:
+        """Resolve lifecycle authority without deriving dynamic field names."""
+        return {
+            SessionAction.PAUSE: self.can_pause,
+            SessionAction.RESUME: self.can_resume,
+            SessionAction.RETIRE: self.can_retire,
+        }[action]
 
 
 class SessionRepository:
@@ -257,42 +288,49 @@ class ManagedSessions:
             return False
         return True
 
-    def _project(
-        self, row: SessionRecord, live: dict[str, object] | None = None
-    ) -> dict[str, object]:
+    def _view(self, row: SessionRecord, live: LiveThread | None = None) -> SessionView:
         state, thread = row.state, row.thread_id
         allowed = self._allowed(row)
         recoverable = allowed and not row.recovery_error
-        busy = bool(live and (live["busy"] or live["active_turn"]))
+        busy = bool(live and (live.busy or live.active_turn))
         idle = not busy and self.repository.quiescent(thread)
-        return {
-            "id": row.id,
-            "name": row.name,
-            "workspace_id": row.workspace_id,
-            "thread_id": thread,
-            "selection": project(row.selection) if row.selection is not None else {},
-            "state": state,
-            "created": row.created,
-            "updated": row.updated,
-            "available": state == "ready" and recoverable,
-            "configuration_available": allowed,
-            "recovery_error": row.recovery_error,
-            "connected": live is not None,
-            "busy": busy,
-            "can_pause": state == "ready" and idle,
-            "can_resume": state == "paused" and recoverable and idle,
-            "can_retire": state in ("queued", "ready", "paused") and idle,
-        }
+        return SessionView(
+            id=row.id,
+            name=row.name,
+            workspace_id=row.workspace_id,
+            thread_id=thread,
+            selection=project(row.selection) if row.selection is not None else {},
+            state=state,
+            created=row.created,
+            updated=row.updated,
+            available=state == "ready" and recoverable,
+            configuration_available=allowed,
+            recovery_error=row.recovery_error,
+            connected=live is not None,
+            busy=busy,
+            can_pause=state == "ready" and idle,
+            can_resume=state == "paused" and recoverable and idle,
+            can_retire=state in ("queued", "ready", "paused") and idle,
+        )
 
-    def get(self, key: str, live: dict[str, object] | None = None) -> dict[str, object] | None:
-        """Read metadata without filesystem roots or runtime URLs."""
+    def view(self, key: str, live: LiveThread | None = None) -> SessionView | None:
+        """Read typed session capabilities without projecting a wire dictionary."""
         row = self.repository.get(key)
-        return self._project(row, live) if row else None
+        return self._view(row, live) if row else None
 
-    def list(self, connections: Sequence[dict[str, object]] = ()) -> list[dict[str, object]]:
-        """Project current sessions and their live observation."""
-        live = {item["thread_id"]: item for item in connections}
-        return [self._project(row, live.get(row.thread_id)) for row in self.repository.list()]
+    def views(self, connections: Sequence[LiveThread] = ()) -> tuple[SessionView, ...]:
+        """Combine durable sessions with current owned runtime observations."""
+        live = {item.thread_id: item for item in connections}
+        return tuple(self._view(row, live.get(row.thread_id)) for row in self.repository.list())
+
+    def get(self, key: str, live: LiveThread | None = None) -> dict[str, object] | None:
+        """Project one session at the legacy public boundary."""
+        record = self.view(key, live)
+        return project(record) if record is not None else None
+
+    def list(self, connections: Sequence[LiveThread] = ()) -> list[dict[str, object]]:
+        """Project current sessions for the public API."""
+        return project(self.views(connections))
 
     def owns(self, thread: str) -> bool:
         """Retired threads remain owned and cannot become hook targets."""
@@ -360,7 +398,7 @@ class ManagedSessions:
                     request.selection,
                 ):
                     raise SessionConflict("Session identity conflict")
-                return self._project(old)
+                return project(self._view(old))
             if not capacity_available:
                 raise SessionConflict("Thread capacity exceeded")
             self.repository.insert(request, root, self.runtime_url)
@@ -408,18 +446,18 @@ class ManagedSessions:
         }
 
     def transition(
-        self, session_id: UUID, action: SessionAction, live: dict[str, object] | None = None
+        self, session_id: UUID, action: SessionAction, live: LiveThread | None = None
     ) -> dict[str, object]:
         """Pause, resume or retire local management; never delete runtime history."""
         key = str(session_id)
         with self.transaction():
-            record = self.get(key, live)
+            record = self.view(key, live)
             if record is None:
                 raise SessionConflict("Unknown session")
             target = action.target_state
-            if record["state"] == target:
-                return record
-            if not record["can_" + action.value]:
+            if record.state == target:
+                return project(record)
+            if not record.permits(action):
                 raise SessionConflict(
                     "Lifecycle action blocked by state, configuration or active work"
                 )
