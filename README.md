@@ -77,7 +77,7 @@ and trusted TLS for remote access; do not expose App Server directly.
 
 ## Development
 
-See [engineering instructions](AGENTS.md) and [verification procedures](.github/README.md).
+See [engineering instructions](AGENTS.md) and [verification procedures](.github/GH-Action-README.md).
 This is development software; consult the verification procedures before
 relying on a particular Codex or Bee-ASGI runtime.
 

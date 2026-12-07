@@ -42,6 +42,8 @@ jobs:
           export PIP_INDEX_URL=https://pypi.org/simple
           temp="$(mktemp -d)"
           trap 'rm -rf "$temp"' EXIT
+          python -m pip install build
+          python -m build --wheel --outdir "$temp/buddy"
           diagnose() {
             python - "$temp/pip.log" <<'PY'
           import pathlib, re, sys
@@ -105,7 +107,17 @@ jobs:
               if re.fullmatch(r"[0-9][A-Za-z0-9.+!-]{0,79}", version):
                   print("Downloaded Bee-ASGI version:", version)
           PY
-            if ! python -m pip install "${wheels[0]}[rt-dev]" -e '.[test]' >"$temp/pip.log" 2>&1; then
+            buddy_wheels=("$temp/buddy/"*.whl)
+            if [[ "${#buddy_wheels[@]}" != 1 ]]; then
+              echo 'Expected exactly one Buddy wheel.'
+              exit 1
+            fi
+            if ! python -m pip install "${wheels[0]}[rt-dev]" "${buddy_wheels[0]}[test]" >"$temp/pip.log" 2>&1; then
+              diagnose
+              exit 1
+            fi
+            # Replace any same-version editable install left by a previous runner job.
+            if ! python -m pip install --force-reinstall --no-deps "${buddy_wheels[0]}" >"$temp/pip.log" 2>&1; then
               diagnose
               exit 1
             fi
@@ -120,15 +132,23 @@ jobs:
       - name: Require actual framework and run full strict suite
         run: |
           python - <<'PY'
-          from importlib.metadata import version
+          from importlib.metadata import distribution, version
+          from importlib.resources import files
           import beeapi
           import httpx
           import httpx2
           from mcp import Client
           from mcp.client.streamable_http import streamable_http_client
           from mcp.types import CallToolResult
-          for package in ("bee-asgi", "httpx2", "mcp"):
+          from codex_buddy.domain.roles import load_role_prompts
+          for package in ("bee-asgi", "httpx2", "mcp", "codex-buddy"):
               print(package, version(package), "imports OK")
+          assert files("codex_buddy.domain").joinpath("roles.toml").is_file()
+          assert load_role_prompts()
+          entries = {entry.name: entry for entry in distribution("codex-buddy").entry_points if entry.group == "console_scripts"}
+          for name in ("buddy-server", "buddy-hook", "buddy-stop"):
+              assert callable(entries[name].load())
+          print("Installed Buddy wheel role resource and CLI entry points OK")
           PY
           python -m pytest -q -W error --tb=no tests --junitxml=bee-results.xml
           python - <<'PY'

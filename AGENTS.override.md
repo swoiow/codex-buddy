@@ -38,7 +38,7 @@ Assign each subject one owner. The root README is the user entry;
 [docs/README.md](docs/README.md) is navigation; versionless
 `docs/contracts/*-CONTRACT.md` defines current behavior; `docs/adr/`
 records accepted architectural rationale. Maintainer procedures live in
-[.github/README.md](.github/README.md) and [tests/README.md](tests/README.md).
+[.github/GH-Action-README.md](.github/GH-Action-README.md) and [tests/README.md](tests/README.md).
 Do not put plans, drafts, development reports, CI histories, handoffs, risks
 or external research articles into formal documentation. Record them in
 Plan-X. Link to the authoritative owner instead of copying its rules.

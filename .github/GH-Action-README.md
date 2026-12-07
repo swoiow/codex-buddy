@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | [Ruff](https://github.com/swoiow/codex-buddy/actions/workflows/ruff.yml) | Automatic lint fixes, formatting and commits | Manual / `ruff-*` tag / trusted PR label `ruff-format` |
 | [CI](https://github.com/swoiow/codex-buddy/actions/workflows/ci.yml) | Build, lint and testing | Push to `main`, `v*` tags, PR / Manual |
-| [Bee Integration](https://github.com/swoiow/codex-buddy/actions/workflows/bee-integration.yml) | Automated integration testing with Bee-ASGI | Manual on `main` |
+| [Bee Integration](https://github.com/swoiow/codex-buddy/actions/workflows/bee-integration.yml) | Automated integration testing with Bee-ASGI | Manual on `main` or the authorized development branch; scoped workflow changes |
 
 ## Automation for AI Agents
 
@@ -123,9 +123,9 @@ gh workflow run bee-integration.yml --ref main
 
 No local Bee-ASGI installation is required.
 
-The workflow uses the protected `bee-integration` environment and requires an authorized package index configured through `BEE_PIP_INDEX_URL`.
+The workflow uses the protected `bee-integration` environment and an authorized Bee wheel URI configured through `GH_BEE_ASGI_URI`. Public dependencies are resolved from PyPI. It builds and installs the Buddy wheel before the full integration suite, so the installed package, entry points and packaged resources are exercised rather than the editable source tree.
 
-Execution is restricted to `main` and remains subject to environment authorization policies. Private package credentials and integration resources must remain isolated from public pull requests.
+Execution is restricted to `main` and the explicitly authorized `refactor/super-team-domain` branch and remains subject to environment authorization policies. Private package credentials and integration resources must remain isolated from public pull requests.
 
 ## Workflow Results
 

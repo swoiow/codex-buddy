@@ -19,5 +19,5 @@ decisions without overriding the contracts.
 ## Maintainer references
 
 - [Engineering policy](../AGENTS.override.md)
-- [CI operations](../.github/README.md)
+- [CI operations](../.github/GH-Action-README.md)
 - [Live acceptance procedures](../tests/README.md)

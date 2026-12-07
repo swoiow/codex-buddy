@@ -46,8 +46,12 @@ No tool arguments, tool outputs, environment values, transcript paths or
 working directories are projected from hooks. Prompt/message capture
 requires opt-in at both hook and server. The hook subprocess retains
 undelivered events in a local outbox and retries on later invocations;
-this is not guaranteed delivery. Protect the DB and outbox, and manage
-retention locally. Captured text and queued prompts may contain secrets.
+this is not guaranteed delivery. Failed deliveries remain in the outbox;
+malformed pending records are retained with an `.invalid` suffix rather
+than blocking later replay. Hook diagnostics contain no raw payload or
+credentials and never emit a native control response. Protect the DB and
+outbox, and manage retention locally. Captured text and queued prompts may
+contain secrets.
 
 ## Observer stream
 
