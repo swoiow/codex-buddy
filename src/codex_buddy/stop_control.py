@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Self
 
-from .jobs import Jobs, render_prompt
+from .jobs import JobTransport, Jobs, render_prompt
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -16,6 +16,17 @@ class StopSignal:
     turn_id: str
     already_continued: bool
 
+    def __post_init__(self) -> None:
+        """Reject malformed direct construction before the signal reaches the ledger."""
+        if (
+            type(self.session_id) is not str
+            or type(self.turn_id) is not str
+            or type(self.already_continued) is not bool
+            or not 0 < len(self.session_id) <= 256
+            or not 0 < len(self.turn_id) <= 256
+        ):
+            raise ValueError("Invalid Stop identity or recursion guard")
+
     @classmethod
     def from_native(cls, data: object) -> Self:
         """Decode a Codex Stop hook; reject missing or malformed identities."""
@@ -25,7 +36,7 @@ class StopSignal:
                 "session_id": str(session),
                 "turn_id": str(turn),
                 "stop_hook_active": True | False as active,
-            } if 0 < len(session) <= 256 and 0 < len(turn) <= 256:
+            }:
                 return cls(session_id=session, turn_id=turn, already_continued=active)
             case _:
                 raise ValueError("Invalid Stop signal")
@@ -40,7 +51,7 @@ class StopSignal:
                 "session_id": str(session),
                 "turn_id": str(turn),
                 "stop_hook_active": True | False as active,
-            } if 0 < len(session) <= 256 and 0 < len(turn) <= 256:
+            }:
                 return cls(session_id=session, turn_id=turn, already_continued=active)
             case _:
                 raise ValueError("Invalid Stop event")
@@ -62,8 +73,10 @@ class StopReply:
 
     def __post_init__(self) -> None:
         """Enforce an empty allow or a bounded explicit continuation prompt."""
+        if type(self.disposition) is not StopDisposition:
+            raise ValueError("Invalid Stop disposition")
         if self.disposition is StopDisposition.CONTINUE:
-            if not self.reason or not self.reason.strip() or len(self.reason) > 64000:
+            if type(self.reason) is not str or not self.reason.strip() or len(self.reason) > 64000:
                 raise ValueError("Invalid continuation prompt")
         elif self.reason is not None:
             raise ValueError("Allowing stop cannot supply a continuation prompt")
@@ -96,11 +109,10 @@ def decide_continuation(
     """Use the durable ledger to authorize at most one continuation for this turn."""
     if signal.already_continued or managed:
         return StopReply()
-    job = jobs.claim(signal.session_id, "hook", signal.turn_id)
+    job = jobs.claim(signal.session_id, JobTransport.HOOK, signal.turn_id)
     if job is None:
         return StopReply()
-    # @AI: Native Stop output is not a delivery acknowledgement. Never retry uncertainty.
-    jobs.uncertain(job["id"])
+    # The claim has already durably recorded uncertainty; never retry delivery.
     return StopReply(
         disposition=StopDisposition.CONTINUE,
         reason=render_prompt(job, jobs.handoff(job), role_prompts=role_prompts),

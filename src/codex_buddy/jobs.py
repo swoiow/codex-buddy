@@ -620,7 +620,14 @@ class Jobs:
                     for item in predecessors
                 ):
                     continue
-                self.db.execute("UPDATE jobs SET state='dispatching' WHERE id=?", (row["id"],))
+                # A synchronous native Stop reply has no acknowledgement channel.
+                # Persist uncertainty in the same claim transaction, before returning it.
+                state = (
+                    JobState.UNCERTAIN
+                    if transport == JobTransport.HOOK
+                    else JobState.DISPATCHING
+                )
+                self.db.execute("UPDATE jobs SET state=? WHERE id=?", (state.value, row["id"]))
                 return self.get(row["id"])
         return None
 

@@ -7,7 +7,7 @@ import pytest
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.roles import DEFAULT_ROLE_PROMPTS
 from codex_buddy.stop import continue_once
-from codex_buddy.stop_control import StopSignal, decide_continuation
+from codex_buddy.stop_control import StopDisposition, StopReply, StopSignal, decide_continuation
 from codex_buddy.store import Store
 from codex_buddy.wire import project
 
@@ -73,3 +73,50 @@ def test_stop_claim_is_durable_and_never_replayed():
         )
     finally:
         store.close()
+
+
+def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
+    database = str(tmp_path / "stop.sqlite")
+    signal = StopSignal.from_native(native_stop())
+    store = Store(database)
+    try:
+        jobs = Jobs(store)
+        first, second = (
+            jobs.enqueue(
+                JobRequest.from_payload(
+                    {
+                        "id": str(uuid4()),
+                        "session": "s",
+                        "transport": "hook",
+                        "after_turn": "t",
+                        "prompt": prompt,
+                    }
+                )
+            )
+            for prompt in ("First authorized step", "Second queued step")
+        )
+        assert decide_continuation(
+            signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
+        ).disposition is StopDisposition.CONTINUE
+        # The response is lost before the caller observes it.
+        assert jobs.get(first["id"])["state"] == "uncertain"
+    finally:
+        store.close()
+
+    store = Store(database)
+    try:
+        jobs = Jobs(store)
+        jobs.review(first["id"], "accepted", "Operator reconciled the native turn")
+        assert decide_continuation(
+            signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
+        ).disposition is StopDisposition.ALLOW
+        assert jobs.get(second["id"])["state"] == "queued"
+    finally:
+        store.close()
+
+
+def test_stop_invalid_direct_construction_cannot_authorize_continuation():
+    with pytest.raises(ValueError):
+        StopSignal(session_id="s", turn_id="t", already_continued=0)
+    with pytest.raises(ValueError):
+        StopReply(disposition="block")

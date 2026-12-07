@@ -40,8 +40,8 @@ For a normal TUI session, install `buddy-stop` as a separate synchronous
 Stop hook command and set `BUDDY_STOP_WRITE=1` in Codex's environment.
 A Hook job must name the exact predecessor turn. The same predecessor
 cannot be consumed twice, and an active Stop hook cannot recursively
-continue. A claimed response is marked uncertain because delivery is
-not proven. An idle CLI cannot be awakened by this mechanism. Never use
+continue. A native Stop claim enters uncertain in the same durable claim
+transaction, before a response is emitted, because delivery is not proven. An idle CLI cannot be awakened by this mechanism. Never use
 Hook and App Server dispatch for the same session.
 
 ## Scheduling

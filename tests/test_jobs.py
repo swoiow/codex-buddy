@@ -47,7 +47,7 @@ def test_hook_single_predecessor():
     j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
     assert j.claim("s", "hook", "wrong") is None
     assert j.claim("s", "hook", "t")["id"] == a["id"]
-    j.uncertain(a["id"])
+    assert j.get(a["id"])["state"] == "uncertain"
     j.review(a["id"], "accepted", "verified manually")
     assert j.claim("s", "hook", "t") is None
     s.close()
