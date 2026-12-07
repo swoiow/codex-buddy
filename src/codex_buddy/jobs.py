@@ -1,6 +1,9 @@
 """Durable dispatch ledger. All writes are single-owner SQLite transactions."""
 
 from contextlib import nullcontext
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Self
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -37,6 +40,118 @@ ACTIVE = ("dispatching", "running", "verifying", "uncertain")
 def utcnow():
     """Return an offset-aware UTC timestamp for durable records."""
     return datetime.now(UTC).isoformat()
+
+
+class JobTransport(StrEnum):
+    """Supported dispatch channels."""
+
+    APP_SERVER = "app-server"
+    HOOK = "hook"
+
+
+class JobKind(StrEnum):
+    """Supported creation intents."""
+
+    TASK = "task"
+    SUMMARY = "summary"
+    PLANNER = "planner"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class JobRequest:
+    """Immutable job creation command; SQL and HTTP are separate boundaries."""
+
+    id: UUID
+    session: str
+    prompt: str
+    transport: JobTransport = JobTransport.APP_SERVER
+    role: str = "operator"
+    depends_on: tuple[UUID, ...] = ()
+    after_turn: str | None = None
+    workflow: UUID | None = None
+    due: datetime | None = None
+    completion_policy: CompletionPolicy | None = None
+    kind: JobKind = JobKind.TASK
+    assignment: AssignmentMetadata | None = None
+
+    def __post_init__(self) -> None:
+        """Establish creation invariants before ledger access."""
+        if not 0 < len(self.session) <= 256:
+            raise ValueError("Invalid job target")
+        if self.role not in ROLES or not 0 < len(self.prompt.strip()) <= MAX_PROMPT:
+            raise ValueError("Invalid role or prompt")
+        if len(self.depends_on) > 32 or len(set(self.depends_on)) != len(self.depends_on):
+            raise ValueError("Invalid dependencies")
+        if self.transport is JobTransport.HOOK:
+            if not self.after_turn or len(self.after_turn) > 256:
+                raise ValueError("Hook job needs exact predecessor turn")
+        elif self.transport is not JobTransport.APP_SERVER or self.after_turn is not None:
+            raise ValueError("Use depends_on for App Server")
+        if self.due is not None:
+            if self.due.tzinfo is None or self.due.utcoffset() is None:
+                raise ValueError("Timezone required")
+            object.__setattr__(self, "due", self.due.astimezone(UTC))
+        native_operator = self.role == "operator" and self.transport is JobTransport.APP_SERVER
+        if self.assignment is not None and (
+            self.workflow is None or not native_operator or self.kind is not JobKind.TASK
+            or self.completion_policy is not None
+        ):
+            raise ValueError("Assignment owns completion policy and requires a workflow task")
+        policy = self.effective_completion_policy
+        if self.kind is JobKind.SUMMARY and (
+            self.workflow is None or not native_operator or policy is not CompletionPolicy.MANUAL
+            or not self.depends_on
+        ):
+            raise ValueError("Invalid summary job")
+        if self.kind is JobKind.PLANNER and (
+            self.workflow is not None or self.depends_on or not native_operator
+            or policy is not CompletionPolicy.RUNTIME_COMPLETED
+        ):
+            raise ValueError("Invalid planner job")
+        if policy is CompletionPolicy.RUNTIME_COMPLETED and (
+            not native_operator or (self.workflow is not None and self.assignment is None)
+        ):
+            raise ValueError("Runtime-only completion requires an authorized operator task")
+
+    @property
+    def effective_completion_policy(self) -> CompletionPolicy:
+        """Composed stages have one source of completion authority."""
+        if self.assignment is not None:
+            return self.assignment.completion_policy
+        return self.completion_policy or CompletionPolicy.MANUAL
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Decode a task command at a raw input boundary."""
+        match data:
+            case {"id": str(key), "session": str(session), "prompt": str(prompt), **fields}:
+                pass
+            case _:
+                raise ValueError("Invalid job request")
+        if fields.keys() - {"transport", "role", "depends_on", "after_turn", "due", "completion_policy", "workflow"}:
+            raise ValueError("Unknown job fields")
+        deps = fields.get("depends_on", [])
+        if not isinstance(deps, list) or len(deps) > 32 or any(not isinstance(dep, str) for dep in deps):
+            raise ValueError("Invalid dependencies")
+        role = fields.get("role", "operator")
+        after_turn = fields.get("after_turn")
+        due = fields.get("due")
+        workflow = fields.get("workflow")
+        if (
+            not isinstance(role, str)
+            or (after_turn is not None and not isinstance(after_turn, str))
+            or (due is not None and not isinstance(due, str))
+            or (workflow is not None and not isinstance(workflow, str))
+        ):
+            raise ValueError("Invalid job fields")
+        return cls(
+            id=UUID(key), session=session, prompt=prompt,
+            transport=JobTransport(fields.get("transport", JobTransport.APP_SERVER)),
+            role=role, depends_on=tuple(UUID(dep) for dep in deps), after_turn=after_turn,
+            due=datetime.fromisoformat(due) if due is not None else None,
+            workflow=UUID(workflow) if workflow is not None else None,
+            completion_policy=CompletionPolicy(fields["completion_policy"]) if "completion_policy" in fields else None,
+        )
 
 
 class Jobs:
@@ -104,85 +219,18 @@ class Jobs:
             )
         ]
 
-    def enqueue(
-        self, data, *, commit=True, kind="task", assignment: AssignmentMetadata | None = None
-    ):
-        """Validate and insert an idempotent, dependency-bound job."""
-        key = str(UUID(data["id"]))
-        session, transport = data["session"], data.get("transport", "app-server")
-        role, prompt = data.get("role", "operator"), data["prompt"]
-        deps = data.get("depends_on", [])
-        after_turn = data.get("after_turn")
-        workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
-        if assignment is not None:
-            if (
-                not workflow
-                or role != "operator"
-                or transport != "app-server"
-                or kind != "task"
-                or "completion_policy" in data
-            ):
-                raise ValueError("Assignment owns completion policy and requires a workflow task")
-            policy = assignment.completion_policy
-            metadata = encode(assignment.to_payload())
-        else:
-            policy = CompletionPolicy(data.get("completion_policy", "manual"))
-            metadata = None
-        if kind not in ("task", "summary", "planner") or (
-            kind == "summary"
-            and (
-                not workflow
-                or role != "operator"
-                or transport != "app-server"
-                or policy is not CompletionPolicy.MANUAL
-                or not deps
-            )
-        ):
-            raise ValueError("Invalid summary job")
-        if kind == "planner" and (
-            workflow
-            or deps
-            or role != "operator"
-            or transport != "app-server"
-            or policy is not CompletionPolicy.RUNTIME_COMPLETED
-        ):
-            raise ValueError("Invalid planner job")
-        if policy is CompletionPolicy.RUNTIME_COMPLETED and (
-            role != "operator" or transport != "app-server" or (workflow and assignment is None)
-        ):
-            raise ValueError(
-                "Runtime-only completion is limited to explicitly authorized "
-                "standalone operator jobs and authorized plan stages"
-            )
-        if (
-            not isinstance(session, str)
-            or not 0 < len(session) <= 256
-            or transport not in ("hook", "app-server")
-        ):
-            raise ValueError("invalid target")
-        if (
-            role not in ROLES
-            or not isinstance(prompt, str)
-            or not 0 < len(prompt.strip()) <= MAX_PROMPT
-        ):
-            raise ValueError("invalid role or prompt")
-        if not isinstance(deps, list) or len(deps) > 32 or len(set(deps)) != len(deps):
-            raise ValueError("invalid dependencies")
-        deps = [str(UUID(x)) for x in deps]
-        if transport == "hook" and (
-            not isinstance(after_turn, str) or not after_turn or len(after_turn) > 256
-        ):
-            raise ValueError("Hook job needs exact predecessor turn")
-        if transport == "app-server" and after_turn is not None:
-            raise ValueError("Use depends_on for App Server")
-        due = data.get("due")
-        if due is None:
-            due = utcnow()
-        else:
-            dt = datetime.fromisoformat(due)
-            if dt.tzinfo is None:
-                raise ValueError("timezone required")
-            due = dt.astimezone(UTC).isoformat()
+    def enqueue(self, request: JobRequest, *, commit: bool = True):
+        """Insert a validated, dependency-bound job idempotently."""
+        key = str(request.id)
+        session, transport = request.session, request.transport.value
+        role, prompt = request.role, request.prompt
+        deps = [str(dep) for dep in request.depends_on]
+        after_turn = request.after_turn
+        workflow = str(request.workflow) if request.workflow is not None else None
+        policy = request.effective_completion_policy
+        kind = request.kind.value
+        metadata = encode(request.assignment.to_payload()) if request.assignment is not None else None
+        due = request.due.isoformat() if request.due is not None else utcnow()
         old = self.get(key)
         if old:
             if (
@@ -207,11 +255,9 @@ class Jobs:
                 policy.value,
                 kind,
                 metadata,
-            ) or ("due" in data and old["due"] != due):
+            ) or (request.due is not None and old["due"] != due):
                 raise ValueError("idempotency conflict")
             return old
-        if len(set(deps)) != len(deps):
-            raise ValueError("duplicate normalized dependency")
         for d in deps:
             previous = self.get(d)
             if (
@@ -248,24 +294,22 @@ class Jobs:
             )
         return self.get(key)
 
-    def enqueue_workflow(self, workflow, entries, *, commit=True):
+    def enqueue_workflow(self, workflow: UUID, entries: tuple[JobRequest, ...], *, commit: bool = True):
         """Submit one immutable job set inside the caller's transaction."""
-        entries = tuple(entries)
-        ids = {item["id"] for item, _ in entries}
+        ids = {str(item.id) for item in entries}
+        key = str(workflow)
         with self.db if commit else nullcontext():
             existing = {
                 row["id"]
                 for row in self.db.execute(
-                    "SELECT id FROM jobs WHERE workflow=? AND kind='task'", (workflow,)
+                    "SELECT id FROM jobs WHERE workflow=? AND kind='task'", (key,)
                 )
             }
             if existing and existing != ids:
                 raise ValueError("A submitted workflow cannot change its step set")
-            if len(ids) != len(entries) or any(item["workflow"] != workflow for item, _ in entries):
+            if len(ids) != len(entries) or any(item.workflow != workflow or item.kind is not JobKind.TASK for item in entries):
                 raise ValueError("Invalid workflow job set")
-            return [
-                self.enqueue(item, commit=False, assignment=metadata) for item, metadata in entries
-            ]
+            return [self.enqueue(item, commit=False) for item in entries]
 
     def workflow_jobs(self, workflow):
         """Read one complete bounded workflow, independently of the recent queue."""

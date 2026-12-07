@@ -12,7 +12,7 @@ from .composition import (
     SuperTeam,
     dependency_order,
 )
-from .jobs import ROLES, Jobs
+from .jobs import ROLES, JobRequest, Jobs
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -147,7 +147,7 @@ def submit_team(
     assignments: dict[str, AssignmentMetadata] | None = None,
 ):
     """Enqueue a static-role or explicitly provisioned per-step DAG atomically."""
-    workflow, steps = str(manifest.id), manifest.steps
+    workflow, steps = manifest.id, manifest.steps
     bindings = dict(role_threads)
     if step_threads is None:
         targets = {step.id: bindings.get(step.role) for step in steps}
@@ -176,19 +176,14 @@ def submit_team(
             if agent in previous and previous[agent] not in step.depends_on:
                 raise ValueError("Agent assignments must be acceptance-ordered")
             previous[agent] = key
-    ids = {step.id: workflow_job_id(manifest.id, step.id) for step in steps}
-    entries = []
-    for step in steps:
-        metadata = assignments[step.id] if assignments is not None else None
-        item = {
-            "id": ids[step.id],
-            "workflow": workflow,
-            "session": targets[step.id],
-            "role": step.role,
-            "prompt": step.prompt,
-            "depends_on": [ids[dep] for dep in step.depends_on],
-        }
-        if step.due is not None:
-            item["due"] = step.due.isoformat()
-        entries.append((item, metadata))
+    ids = {step.id: UUID(workflow_job_id(manifest.id, step.id)) for step in steps}
+    entries = tuple(
+        JobRequest(
+            id=ids[step.id], workflow=workflow, session=targets[step.id],
+            role=step.role, prompt=step.prompt,
+            depends_on=tuple(ids[dep] for dep in step.depends_on),
+            due=step.due, assignment=assignments[step.id] if assignments is not None else None,
+        )
+        for step in steps
+    )
     return jobs.enqueue_workflow(workflow, entries, commit=commit)

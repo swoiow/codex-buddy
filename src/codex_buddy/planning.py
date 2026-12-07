@@ -6,8 +6,8 @@ from uuid import UUID
 
 from cells import json
 
-from .composition import MAX_AGENTS, MAX_ASSIGNMENTS, TeamComposition, bounded_text, identity
-from .jobs import utcnow
+from .composition import MAX_AGENTS, MAX_ASSIGNMENTS, CompletionPolicy, TeamComposition, bounded_text, identity
+from .jobs import JobKind, JobRequest, utcnow
 from .profiles import ProfileReference
 from .store import encode, project
 
@@ -180,13 +180,10 @@ class Planning:
             raise ValueError("Planning context exceeds prompt budget")
         with self.db:
             self.jobs.enqueue(
-                {
-                    "id": key,
-                    "session": request.session,
-                    "prompt": prompt,
-                    "completion_policy": "runtime_completed",
-                },
-                kind="planner",
+                JobRequest(
+                    id=request.id, session=request.session, prompt=prompt,
+                    completion_policy=CompletionPolicy.RUNTIME_COMPLETED, kind=JobKind.PLANNER,
+                ),
                 commit=False,
             )
             self.db.execute(

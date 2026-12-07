@@ -16,7 +16,7 @@ from .config import Config
 from .events import validate_hook
 from .evidence import TurnEvidence
 from .facts import prepare_providers, retrieve
-from .jobs import Jobs, render_prompt
+from .jobs import JobRequest, JobTransport, Jobs, render_prompt
 from .model_catalog import ModelCatalog
 from .models import ModelSelection
 from .network import origin_allowed
@@ -240,25 +240,19 @@ def create_app(config=None):
         operator(request)
         data = await request.json()
         try:
-            if not isinstance(data, dict):
-                raise ValueError()
-            if data.get("transport", "app-server") == "app-server":
-                session = data.get("session")
-                if session in cfg.managed_threads:
-                    role_thread = dict(cfg.role_threads).get(data.get("role", "operator"))
-                    if role_thread and session != role_thread:
-                        raise ValueError()
-                elif not provisioning.sessions.eligible(session):
-                    raise ValueError()
-            elif data.get("session") in cfg.managed_threads or provisioning.owns(
-                data.get("session")
-            ):
-                raise ValueError()
-            if {"selection", "model", "provider", "modelProvider"} & data.keys():
-                raise ValueError("Selection belongs to new thread provisioning")
-            if "workflow" in data or "kind" in data:
+            command = JobRequest.from_payload(data)
+            if command.workflow is not None or "workflow" in data:
                 raise ValueError("Use the team endpoint")
-            return jobs.enqueue(data)
+            if command.transport is JobTransport.APP_SERVER:
+                if command.session in cfg.managed_threads:
+                    role_thread = dict(cfg.role_threads).get(command.role)
+                    if role_thread and command.session != role_thread:
+                        raise ValueError("Role binding changed")
+                elif not provisioning.sessions.eligible(command.session):
+                    raise ValueError("Session not available")
+            elif command.session in cfg.managed_threads or provisioning.owns(command.session):
+                raise ValueError("Hook cannot target a managed thread")
+            return jobs.enqueue(command)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid job or target") from None
 

@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
 
-from .jobs import ROLES
+from .jobs import ROLES, JobRequest
 
 
 def prepare(cfg):
@@ -45,19 +45,11 @@ def tick(cfg, jobs, schedules, now):
     for key, cron, zone, role, prompt in schedules:
         if croniter.match(cron, minute.astimezone(zone)):
             session = dict(cfg.role_threads).get(role, cfg.thread_id)
-            occurrence = str(
-                uuid5(NAMESPACE_URL, f"codex-buddy:{session}:{key}:{minute.isoformat()}")
-            )
-            if not jobs.get(occurrence):
-                jobs.enqueue(
-                    {
-                        "id": occurrence,
-                        "session": session,
-                        "role": role,
-                        "prompt": prompt,
-                        "due": minute.isoformat(),
-                    }
-                )
+            occurrence = uuid5(NAMESPACE_URL, f"codex-buddy:{session}:{key}:{minute.isoformat()}")
+            if not jobs.get(str(occurrence)):
+                jobs.enqueue(JobRequest(
+                    id=occurrence, session=session, role=role, prompt=prompt, due=minute
+                ))
 
 
 async def schedule_service(ctx, status, cfg, jobs, schedules):

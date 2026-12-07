@@ -6,7 +6,7 @@ from uuid import UUID
 from cells import json
 
 from .composition import SuperTeam, bounded_text
-from .jobs import utcnow
+from .jobs import JobRequest, utcnow
 from .models import ModelSelection
 from .provisioning import MAX_PENDING_THREADS
 from .store import encode
@@ -236,15 +236,11 @@ class Replanning:
                     )
                 else:
                     self.jobs.enqueue(
-                        {
-                            "id": ids[name],
-                            "session": session,
-                            "workflow": key,
-                            "prompt": step.prompt,
-                            "depends_on": deps,
-                        },
+                        JobRequest(
+                            id=UUID(ids[name]), session=session, workflow=plan.id, prompt=step.prompt,
+                            depends_on=tuple(UUID(dep) for dep in deps), assignment=metadata[name],
+                        ),
                         commit=False,
-                        assignment=metadata[name],
                     )
             if self.provisioning.capacity_used() > MAX_PENDING_THREADS:
                 raise ValueError("Reactivated agent capacity exceeded")

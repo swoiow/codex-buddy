@@ -4,6 +4,7 @@ from uuid import UUID, uuid5
 
 from cells import json
 
+from .jobs import JobKind, JobRequest
 from .store import encode
 
 
@@ -161,13 +162,10 @@ class WorkflowReports:
                 + encode(missing)
             )
         return self.jobs.enqueue(
-            {
-                "id": str(uuid5(UUID(workflow), "codex-buddy:summary")),
-                "workflow": workflow,
-                "session": session,
-                "role": "operator",
-                "prompt": prompt,
-                "depends_on": [item["id"] for item in sources if item["state"] == "accepted"],
-            },
-            kind="summary",
+            JobRequest(
+                id=uuid5(UUID(workflow), "codex-buddy:summary"),
+                workflow=UUID(workflow), session=session, prompt=prompt,
+                depends_on=tuple(UUID(item["id"]) for item in sources if item["state"] == "accepted"),
+                kind=JobKind.SUMMARY,
+            ),
         )
