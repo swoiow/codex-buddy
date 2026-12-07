@@ -244,7 +244,7 @@ class Jobs:
     ) -> JobRecord | None:
         """Authorize and durably claim one dependency-ready job."""
         channel = JobTransport(transport)
-        with self.transaction():
+        with self.transaction(immediate=True):
             if self.job_repository.session_busy(session):
                 return None
             if channel is JobTransport.HOOK and self.job_repository.predecessor_consumed(

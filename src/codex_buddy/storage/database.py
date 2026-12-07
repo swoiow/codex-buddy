@@ -19,14 +19,24 @@ class Database:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=1000")
-        self.events = EventRepository(self.db)
+        self.events = EventRepository(self.db, self.transaction)
 
     @contextmanager
     def transaction(self, *, immediate: bool = False) -> Iterator[None]:
         """Own the atomic write boundary spanning repositories on this connection."""
+        if self.db.in_transaction:
+            # A repository joining a caller's transaction must never commit it.
+            self.db.execute("SAVEPOINT buddy_nested")
+            try:
+                yield
+            except BaseException:
+                self.db.execute("ROLLBACK TO SAVEPOINT buddy_nested")
+                raise
+            finally:
+                self.db.execute("RELEASE SAVEPOINT buddy_nested")
+            return
         with self.db:
-            if immediate:
-                self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
             yield
 
     def close(self) -> None:

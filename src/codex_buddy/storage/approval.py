@@ -14,10 +14,11 @@ from codex_buddy.storage.database import Database
 class ApprovalAuditRepository:
     """Own metadata storage, SQL transitions and restart recovery."""
 
-    def __init__(self, store: Database):
+    def __init__(self, store: Database) -> None:
         """Initialize audit persistence and invalidate non-replayable requests."""
         self.db = store.db
-        with self.db:
+        self.transaction = store.transaction
+        with self.transaction():
             self.db.execute("""
                 CREATE TABLE IF NOT EXISTS approval_requests (
                     id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
@@ -37,7 +38,7 @@ class ApprovalAuditRepository:
 
     def append(self, approval_id: str, request: ApprovalRequest) -> None:
         """Persist only metadata, never raw permission parameters."""
-        with self.db:
+        with self.transaction():
             self.db.execute(
                 "INSERT INTO approval_requests VALUES(?,?,?,?,?,'pending',NULL,?,NULL)",
                 (
@@ -54,7 +55,7 @@ class ApprovalAuditRepository:
         self, approval_id: str, state: ApprovalAuditState, decision: ApprovalDecision | None = None
     ) -> None:
         """Persist the transition requested by the broker."""
-        with self.db:
+        with self.transaction():
             self.db.execute(
                 "UPDATE approval_requests SET state=?,decision=COALESCE(?,decision),"
                 "resolved=? WHERE id=?",

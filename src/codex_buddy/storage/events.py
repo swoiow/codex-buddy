@@ -1,5 +1,7 @@
 """Durable event repository and committed replay cursor."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from sqlite3 import Connection
 
@@ -24,9 +26,12 @@ class StoredEvent:
 class EventRepository:
     """Persist observations without owning the database connection."""
 
-    def __init__(self, db: Connection) -> None:
+    def __init__(
+        self, db: Connection, transaction: Callable[[], AbstractContextManager[None]]
+    ) -> None:
         """Bind the shared connection and initialize the event schema."""
         self.db = db
+        self.transaction = transaction
         self.db.execute("""CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
             session TEXT NOT NULL, body TEXT NOT NULL)""")
@@ -35,7 +40,7 @@ class EventRepository:
     def append(self, event: Event) -> StoredEvent:
         """Commit an event idempotently and return its assigned sequence."""
         body = encode(event)
-        with self.db:
+        with self.transaction():
             self.db.execute(
                 "INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?)",
                 (str(event.id), event.session_id, body),

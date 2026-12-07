@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.domain.events import project_hook
 from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
@@ -190,3 +191,33 @@ def test_profile_command_rejects_invalid_revision(expected):
     data["expected_revision"] = expected
     with pytest.raises(ValueError):
         ProfileSaveRequest.from_payload(data)
+
+
+def test_outer_transaction_rolls_back_profile_and_event(tmp_path):
+    path = str(tmp_path / "shared.db")
+    store = Database(path)
+    command = ProfileSaveRequest.from_payload(
+        request("role", {"name": "Coach", "base_prompt": "Use examples."})
+    )
+    event = project_hook({"hook_event_name": "Stop", "session_id": "owned"})
+    try:
+        profiles = Profiles(store)
+        with pytest.raises(RuntimeError):
+            with store.transaction(immediate=True):
+                profiles.save(command)
+                store.events.append(event)
+                raise RuntimeError("Abort the combined write")
+    finally:
+        store.close()
+    store = Database(path)
+    try:
+        profiles = Profiles(store)
+        assert profiles.get(command.id) is None
+        assert not store.events.read_records()
+        with store.transaction(immediate=True):
+            profiles.save(command)
+            store.events.append(event)
+        assert profiles.get(command.id) is not None
+        assert store.events.read_records()[0].event == event
+    finally:
+        store.close()

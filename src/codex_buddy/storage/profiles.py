@@ -1,7 +1,5 @@
 """SQLite profile revision persistence."""
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from uuid import UUID
 
 from cells import json
@@ -19,7 +17,7 @@ from codex_buddy.wire import encode
 class ProfileRepository:
     """Own SQL, row restoration and the profile write transaction."""
 
-    def __init__(self, store: Database):
+    def __init__(self, store: Database) -> None:
         """Create the profile persistence schema."""
         self.db = store.db
         with self.db:
@@ -30,13 +28,6 @@ class ProfileRepository:
                     PRIMARY KEY(id,revision)
                 )
             """)
-
-    @contextmanager
-    def transaction(self) -> Iterator[None]:
-        """Acquire the write lock before reading the revision head."""
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            yield
 
     def list(self) -> tuple[ProfileHeader, ...]:
         """Read current headers without loading prompt bodies."""

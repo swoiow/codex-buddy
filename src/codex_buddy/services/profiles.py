@@ -19,9 +19,10 @@ from codex_buddy.storage.profiles import ProfileRepository
 class Profiles:
     """Own reusable asset policy and CAS, without issuing SQL."""
 
-    def __init__(self, store: Database):
+    def __init__(self, store: Database) -> None:
         """Bind the profile persistence boundary."""
         self.repository = ProfileRepository(store)
+        self.transaction = store.transaction
 
     def list(self) -> tuple[ProfileHeader, ...]:
         """Read current public asset metadata."""
@@ -34,7 +35,7 @@ class Profiles:
     def save(self, request: ProfileSaveRequest) -> ProfileRevision:
         """Append one compare-and-swap revision; exact retry has no side effect."""
         expected = request.expected_revision
-        with self.repository.transaction():
+        with self.transaction(immediate=True):
             current = self.repository.get(request.id)
             if current is not None:
                 if current.kind is not request.kind:
