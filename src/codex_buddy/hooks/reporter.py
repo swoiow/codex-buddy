@@ -2,12 +2,14 @@
 
 import os
 import sys
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cells import json
 
+from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.network import hook_base_url
 from codex_buddy.wire import encode
@@ -23,29 +25,43 @@ class NoRedirect(HTTPRedirectHandler):
 
 def request(event: Event, endpoint: str) -> object:
     """Do not forward bearer credentials through redirects."""
-    url = hook_base_url()
-    target = urlsplit(url)
-    if target.scheme not in ("http", "https") or (
-        target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")
-    ):
-        raise ValueError("Use HTTPS outside loopback")
-    req = Request(
-        url.rstrip("/") + endpoint,
-        data=encode(event).encode(),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + os.environ["BUDDY_HOOK_TOKEN"],
-        },
-        method="POST",
-    )
-    with build_opener(NoRedirect()).open(req, timeout=0.5) as response:
-        return json.loads(response.read(128001))
+    try:
+        url = hook_base_url()
+        target = urlsplit(url)
+        if target.scheme not in ("http", "https") or (
+            target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")
+        ):
+            raise ValueError("Use HTTPS outside loopback")
+        token = os.environ.get("BUDDY_HOOK_TOKEN", "")
+        if not token:
+            raise ValueError("Hook credential is missing")
+        req = Request(
+            url.rstrip("/") + endpoint,
+            data=encode(event).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
+            method="POST",
+        )
+    except ValueError as exc:
+        raise HookDeliveryError("Invalid hook destination or credential") from exc
+    try:
+        with build_opener(NoRedirect()).open(req, timeout=0.5) as response:
+            raw = response.read(128001)
+    except (OSError, HTTPException) as exc:
+        raise HookDeliveryError("Hook transport unavailable") from exc
+    if len(raw) > 128000:
+        raise HookDeliveryError("Hook response exceeds budget")
+    try:
+        return json.loads(raw)
+    except (ValueError, UnicodeError) as exc:
+        raise HookDeliveryError("Invalid hook response") from exc
 
 
 def send(event: Event) -> bool:
     """Submit an event and check the durable ingress acknowledgment."""
     result = request(event, "/api/v1/hooks")
-    return isinstance(result, dict) and type(result.get("seq")) is int
+    return (
+        isinstance(result, dict) and type(result.get("seq")) is int and result["seq"] > 0
+    )
 
 
 def report(raw: object) -> None:
@@ -59,26 +75,39 @@ def report(raw: object) -> None:
     with tmp.open("x", encoding="utf-8") as f:
         f.write(encode(event))
     tmp.replace(path)
-    try:
-        if send(event):
-            path.unlink(missing_ok=True)
-        else:
-            return
-        for pending in sorted(outbox.glob("*.json"))[:1]:
-            if send(Event.from_record(json.loads(pending.read_text(encoding="utf-8")))):
-                pending.unlink(missing_ok=True)
-    except Exception:
-        # @AI: Delivery failure must never steer Codex or print secrets.
-        return
+    if not send(event):
+        raise HookDeliveryError("Missing durable hook acknowledgment")
+    path.unlink(missing_ok=True)
+    for pending in sorted(outbox.glob("*.json"))[:1]:
+        try:
+            stored = Event.from_record(json.loads(pending.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            continue  # Another short-lived reporter may have delivered it.
+        except (ValueError, TypeError, KeyError):
+            # Preserve corrupt evidence without letting it permanently block replay.
+            try:
+                pending.replace(pending.with_suffix(".invalid"))
+            except FileNotFoundError:
+                continue
+            print("buddy-hook: invalid pending event quarantined", file=sys.stderr)
+            continue
+        if not send(stored):
+            raise HookDeliveryError("Missing durable replay acknowledgment")
+        pending.unlink(missing_ok=True)
 
 
-def main():
-    """Read one hook payload from standard input without steering Codex."""
+def main() -> None:
+    """Read one hook payload without steering Codex or logging sensitive input."""
     try:
-        raw = json.loads(sys.stdin.buffer.read(2_000_001))
-        report(raw)
-    except Exception:
-        pass
+        raw = sys.stdin.buffer.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError("Hook input exceeds budget")
+        report(json.loads(raw))
+    except (ValueError, OSError, HookDeliveryError):
+        print("buddy-hook: observation unavailable", file=sys.stderr)
+    except Exception as exc:
+        # Process boundary: fail open for the native caller, but surface the fault class.
+        print(f"buddy-hook: unexpected {type(exc).__name__}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from urllib.error import URLError
 
 from cells import json
 
+from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.domain.stop import StopReply, StopSignal
 from codex_buddy.hooks.reporter import request
@@ -37,7 +38,7 @@ def main() -> None:
             if len(raw) > 2_000_000:
                 raise ValueError("Stop input exceeds budget")
             reply = continue_once(json.loads(raw), enabled=True)
-        except (ValueError, TypeError, KeyError, OSError, URLError):
+        except (ValueError, TypeError, KeyError, OSError, URLError, HookDeliveryError):
             # Only diagnostic class information; never log raw input, prompt or token.
             print("buddy-stop: continuation unavailable; native stop allowed", file=sys.stderr)
     print(encode(reply))

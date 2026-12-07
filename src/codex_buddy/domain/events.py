@@ -88,7 +88,10 @@ class Event:
 
 def project_hook(raw: object, capture_text: bool = False, event_id: UUID | None = None) -> Event:
     """Project a Codex hook payload onto the permitted event fields."""
-    if not isinstance(raw, dict) or raw.get("hook_event_name") not in HOOKS:
+    if not isinstance(raw, dict):
+        raise ValueError("unsupported hook")
+    kind = raw.get("hook_event_name")
+    if not isinstance(kind, str) or kind not in HOOKS:
         raise ValueError("unsupported hook")
     event = {
         "id": event_id if event_id is not None else uuid7(),

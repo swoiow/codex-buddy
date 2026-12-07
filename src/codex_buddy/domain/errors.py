@@ -95,3 +95,7 @@ class FactRejected(BuddyError, RuntimeError):
 
 class FactTransportError(BuddyError, RuntimeError):
     """The configured fact provider could not be reached or authenticated."""
+
+
+class HookDeliveryError(BuddyError):
+    """The hook transport or its acknowledgment could not be validated."""
