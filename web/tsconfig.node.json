@@ -32,6 +32,7 @@
   },
   "include": [
     "vite.config.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "playwright.integration.config.ts"
   ]
 }

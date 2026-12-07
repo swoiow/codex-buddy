@@ -870,6 +870,11 @@ test('decline-only and expired approvals never send unauthorized acceptance',asy
   await expect(page.getByTestId('operator-error')).toBeVisible()
   expect(model.decisions[0]).toEqual({id:approval.id,digest:approval.digest,decision:'decline'})
   model.rejectApproval=false
+  model.approvals=[{...model.approvals[0],expires_in:0}]
+  await expect(row.getByTestId('decline-approval')).toBeDisabled({timeout:6000})
+  expect(model.decisions).toHaveLength(1)
+  model.approvals=[{...model.approvals[0],expires_in:90}]
+  await expect(row.getByTestId('decline-approval')).toBeEnabled({timeout:6000})
   await row.getByTestId('decline-approval').click()
   await expect(row).toHaveCount(0)
   expect(model.decisions).toHaveLength(2)
@@ -929,6 +934,7 @@ test('CLI continuation uses exact observed turn and respects advertised capabili
   await page.getByTestId('queue-task').click()
   await expect.poll(()=>model.submissions.length).toBe(1)
   expect(model.submissions[0]).toMatchObject({session:'cli-session',transport:'hook',after_turn:'cli-turn'})
+  await page.getByTestId('task-instruction').fill('Must not submit after revocation')
   model.hookEnabled=false
   await page.getByTestId('task-refresh').click()
   await expect(page.getByTestId('mode-hook')).toBeDisabled()

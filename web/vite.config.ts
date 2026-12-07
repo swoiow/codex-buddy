@@ -18,6 +18,11 @@ const webPort = port('BUDDY_WEB_PORT', 32010)
 if (apiPort === webPort) throw new Error('BUDDY_API_PORT and BUDDY_WEB_PORT must be distinct')
 
 const api = 'http://127.0.0.1:' + apiPort
+const proxy = {
+  '/health': api,
+  '/api': api,
+  '/ws': { target: 'ws://127.0.0.1:' + apiPort, ws: true },
+}
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
   resolve: {
@@ -33,10 +38,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: webPort,
     strictPort: true,
-    proxy: {
-      '/health': api,
-      '/api': api,
-      '/ws': { target: 'ws://127.0.0.1:' + apiPort, ws: true },
-    },
+    proxy,
   },
+  preview: { proxy },
 })

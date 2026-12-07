@@ -11,6 +11,22 @@ observer cursor replay, named workspace selection without an existing
 thread, reusable thread lifecycle, provider-scoped model selection and a phone viewport. These tests do not prove
 compatibility with a real Bee-ASGI or Codex runtime.
 
+## Browser contract integration
+
+In the authorized Bee environment, build the web client and install Chromium,
+then run from `web/`:
+
+```sh
+npx playwright test --config playwright.integration.config.ts
+```
+
+The test launches a real Bee-ASGI server on loopback port 32119 and the built
+frontend on 32120 with an isolated temporary database and an ephemeral local
+controlled Codex WebSocket peer. No deployment credentials, existing database
+or real model inference are used. It exercises browser authentication, reusable
+thread allocation, task dispatch, evidence and independent review, and the real
+observer stream. This is not installed Codex or real MCP acceptance.
+
 ## Live acceptance
 
 Use an authorized Bee-ASGI 0.5 wheel, Python 3.14 and the installed Codex CLI.

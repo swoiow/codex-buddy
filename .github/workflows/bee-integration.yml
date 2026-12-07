@@ -163,3 +163,22 @@ jobs:
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
       # Restricted model-selection and immutable profile regression tests also run here.
       # Exercise immutable manifests, typed model bindings and creator-connection regressions.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.19.0'
+      - name: Build browser contract client
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Browser contract against real Bee and controlled native runtime
+        working-directory: web
+        run: npx playwright test --config playwright.integration.config.ts
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: real-backend-browser-failures
+          path: web/test-results/
+          retention-days: 3
+          if-no-files-found: ignore
