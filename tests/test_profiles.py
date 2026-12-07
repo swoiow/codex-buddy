@@ -9,7 +9,8 @@ from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.profiles import ProfileConflict, ProfileSaveRequest, Profiles
 from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store, project
+from codex_buddy.store import Store
+from codex_buddy.wire import project
 
 
 def team_content():
@@ -68,8 +69,8 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
         with pytest.raises(ProfileConflict):
             concurrent.save(ProfileSaveRequest.from_payload(stale))
         assert len(library.list()) == 1
-        assert library.list()[0]["revision"] == second.revision
-        assert "content" not in library.list()[0]
+        assert library.list()[0].revision == second.revision
+        assert "content" not in project(library.list()[0])
     finally:
         other.close()
         store.close()
@@ -77,9 +78,9 @@ def test_revision_compare_and_swap_is_durable(tmp_path):
     store = Store(db)
     try:
         library = Profiles(store)
-        assert library.get(UUID(original["id"])).content.to_payload() == edit["content"]
+        assert project(library.get(UUID(original["id"])).content) == edit["content"]
         assert (
-            library.get(UUID(original["id"]), first.revision).content.to_payload()
+            project(library.get(UUID(original["id"]), first.revision).content)
             == original["content"]
         )
     finally:
@@ -113,7 +114,7 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
             revision["expected_revision"] = saved["revision"]
             revision["content"]["roles"][0]["base_prompt"] = "Use a different method."
             library.save(ProfileSaveRequest.from_payload(revision))
-            assert provision.read_plan(str(team.id))["plan"] == team.to_payload()
+            assert provision.read_plan(str(team.id))["plan"] == project(team)
             allocated = []
 
             async def create(workspace, selection):

@@ -4,6 +4,7 @@ import pytest
 
 from codex_buddy.approval import ApprovalBroker, ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.store import Store
+from codex_buddy.wire import project
 
 
 def test_manual_approval_and_digest():
@@ -105,7 +106,7 @@ def test_unknown_or_malformed_permission_is_decline_only(permissions):
     )
     with pytest.raises(ValueError):
         request.reply(ApprovalDecision.ACCEPT)
-    assert request.reply(ApprovalDecision.DECLINE).to_payload() == {
+    assert project(request.reply(ApprovalDecision.DECLINE)) == {
         "permissions": {},
         "scope": "turn",
     }
@@ -120,12 +121,12 @@ def test_permission_grant_is_detached_and_exactly_turn_scoped():
     )
     permissions["fileSystem"]["write"].append("/other")
     reply = request.reply(ApprovalDecision.ACCEPT)
-    assert reply.to_payload() == {
+    assert project(reply) == {
         "permissions": {"network": {"enabled": True}, "fileSystem": {"write": ["/work"]}},
         "scope": "turn",
     }
-    reply.to_payload()["permissions"]["fileSystem"]["write"].append("/third")
-    assert reply.to_payload()["permissions"]["fileSystem"]["write"] == ["/work"]
+    project(reply)["permissions"]["fileSystem"]["write"].append("/third")
+    assert project(reply)["permissions"]["fileSystem"]["write"] == ["/work"]
 
 
 @pytest.mark.parametrize(
@@ -140,7 +141,7 @@ def test_unsupported_approval_options_remain_decline_only(method, fields):
     request = ApprovalRequest.from_payload(method, {"threadId": "t", "turnId": "u", **fields}, "t")
     with pytest.raises(ValueError):
         request.reply(ApprovalDecision.ACCEPT)
-    assert request.reply(ApprovalDecision.DECLINE).to_payload() == {"decision": "decline"}
+    assert project(request.reply(ApprovalDecision.DECLINE)) == {"decision": "decline"}
 
 
 @pytest.mark.parametrize(

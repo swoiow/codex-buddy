@@ -14,7 +14,8 @@ from codex_buddy.models import ModelSelection, verify_selection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
 from codex_buddy.sessions import SessionCreateRequest
-from codex_buddy.store import Store, encode
+from codex_buddy.store import Store
+from codex_buddy.wire import encode, project
 from codex_buddy.team import WorkflowManifest
 
 
@@ -110,12 +111,12 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url, ("a", "b"))
             provision.enqueue_session(
-                SessionCreateRequest.from_payload({**session, "selection": selected.as_dict()})
+                SessionCreateRequest.from_payload({**session, "selection": project(selected)})
             )
             provision.enqueue(WorkflowManifest.from_payload(workflow), root, other)
             with pytest.raises(ValueError):
                 provision.enqueue_session(
-                    SessionCreateRequest.from_payload({**session, "selection": other.as_dict()})
+                    SessionCreateRequest.from_payload({**session, "selection": project(other)})
                 )
             with pytest.raises(ValueError):
                 provision.enqueue(WorkflowManifest.from_payload(workflow), root, selected)

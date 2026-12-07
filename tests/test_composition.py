@@ -11,6 +11,7 @@ from codex_buddy.jobs import JobRequest, Jobs, render_prompt
 from codex_buddy.models import ModelSelection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
+from codex_buddy.wire import project
 from codex_buddy.team import compile_team
 
 
@@ -84,7 +85,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
             provision = ThreadProvisioning(store, jobs)
             saved = provision.read_plan(authored["id"])["plan"]
             assert saved["roles"] == authored["roles"]
-            assert saved["assignments"] == team.to_payload()["assignments"]
+            assert saved["assignments"] == project(team)["assignments"]
             allocated = []
 
             async def create(workspace, selection):
@@ -322,13 +323,13 @@ def test_domain_snapshot_detaches_inputs_and_resolves_all_three_selection_states
     assert choices == {"coach-a": shared, "coach-b": None}
     authored["roles"][0]["base_prompt"] = "Changed after authorization"
     authored["assignments"][0]["acceptance"].clear()
-    payload = team.to_payload()
+    payload = project(team)
     assert payload["roles"][0]["base_prompt"] != authored["roles"][0]["base_prompt"]
     assert team.composition.assignment("practice").acceptance
     payload["assignments"][0]["depends_on"].append("review")
     assert not team.composition.assignment("practice").depends_on
     assert team.composition.assignment("followup").agent_id == "coach-a"
-    assert team == SuperTeam.from_payload(team.to_payload())
+    assert team == SuperTeam.from_payload(project(team))
 
 
 def test_reusable_structure_needs_no_execution_identity_or_model_authority():
@@ -337,8 +338,8 @@ def test_reusable_structure_needs_no_execution_identity_or_model_authority():
     composition = TeamComposition.from_payload(content, allow_selection=False)
     team = SuperTeam.from_payload(authored)
     assert composition == team.composition
-    assert composition.to_payload() == {
-        key: team.to_payload()[key] for key in ("roles", "agents", "assignments")
+    assert project(composition) == {
+        key: project(team)[key] for key in ("roles", "agents", "assignments")
     }
     content["agents"][0]["selection"] = {}
     with pytest.raises(ValueError):
