@@ -1,5 +1,7 @@
 """Workflow submission through the job ledger."""
 
+from collections.abc import Iterable, Mapping
+
 from codex_buddy.domain.composition import AssignmentMetadata
 from codex_buddy.domain.errors import WorkflowError
 from codex_buddy.domain.jobs import JobRequest
@@ -9,13 +11,13 @@ from codex_buddy.services.jobs import Jobs
 
 def submit_team(
     jobs: Jobs,
-    role_threads,
+    role_threads: Iterable[tuple[str, str]] | Mapping[str, str],
     manifest: WorkflowManifest,
     *,
-    step_threads=None,
-    commit=True,
+    step_threads: Mapping[str, str] | None = None,
+    commit: bool = True,
     assignments: dict[str, AssignmentMetadata] | None = None,
-):
+) -> list[dict[str, object]]:
     """Enqueue a static-role or explicitly provisioned per-step DAG atomically."""
     workflow, steps = manifest.id, manifest.steps
     bindings = dict(role_threads)

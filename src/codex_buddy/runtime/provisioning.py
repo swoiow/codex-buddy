@@ -6,7 +6,12 @@ from functools import partial
 
 from codex_buddy.config import Config
 from codex_buddy.domain.binding import ExecutionMode, RuntimeBinding
-from codex_buddy.domain.errors import SessionConflict
+from codex_buddy.domain.errors import (
+    ProvisioningConflict,
+    RuntimeAuthorityError,
+    SessionConflict,
+    WorkspaceError,
+)
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.workspaces import canonical_root
 from codex_buddy.runtime.rpc import (
@@ -124,7 +129,7 @@ async def provision_teams(
                 try:
                     if canonical_root(root) == root:
                         allowed.add(root)
-                except ValueError:
+                except WorkspaceError:
                     continue
             await provisioning.advance(
                 allowed,
@@ -139,7 +144,7 @@ async def provision_teams(
             for thread in tuple(active):
                 try:
                     bindings[thread] = provisioning.binding_for_thread(thread)
-                except ValueError:
+                except (ProvisioningConflict, SessionConflict, RuntimeAuthorityError, WorkspaceError):
                     active.pop(thread)
             preparing = provisioning.preparing_threads(allowed)
             for thread_id, runtime in tuple(runtimes.items()):

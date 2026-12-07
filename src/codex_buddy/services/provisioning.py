@@ -6,11 +6,14 @@ from functools import partial
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.errors import (
+    DomainError,
     ProvisioningConflict,
+    RuntimeAuthorityError,
     RuntimeProtocolError,
     RuntimeRejected,
     RuntimeTransportError,
     SessionConflict,
+    WorkspaceError,
 )
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import SessionCreateRequest
@@ -238,7 +241,7 @@ class ThreadProvisioning:
                 and workspace in allowed_roots
                 and canonical_root(workspace) == workspace
             )
-        except ValueError:
+        except (ProvisioningConflict, RuntimeAuthorityError, WorkspaceError):
             allowed = False
         if not allowed:
             with self.transaction():
@@ -296,7 +299,7 @@ class ThreadProvisioning:
                     assignments=(team.composition.assignment_metadata() if team else None),
                 )
                 self.repository.state(workflow, "submitted")
-        except ValueError:
+        except DomainError:
             with self.transaction():
                 self.repository.state(workflow, "failed")
 

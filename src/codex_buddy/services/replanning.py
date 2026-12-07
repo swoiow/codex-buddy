@@ -5,7 +5,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from codex_buddy.domain.composition import CompletionPolicy, SuperTeam
-from codex_buddy.domain.errors import RevisionConflict
+from codex_buddy.domain.errors import RevisionConflict, RuntimeAuthorityError, WorkspaceError
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState
 from codex_buddy.domain.revision import (
     MAX_REVISIONS,
@@ -99,7 +99,7 @@ class Replanning:
         authorized = True
         try:
             self._authority(row, plan)
-        except ValueError:
+        except (RevisionConflict, RuntimeAuthorityError, WorkspaceError):
             authorized = False
         return {
             "plan": project(plan),

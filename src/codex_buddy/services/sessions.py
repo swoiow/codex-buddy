@@ -5,10 +5,12 @@ from uuid import UUID
 
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from codex_buddy.domain.errors import (
+    RuntimeAuthorityError,
     RuntimeProtocolError,
     RuntimeRejected,
     RuntimeTransportError,
     SessionConflict,
+    WorkspaceError,
 )
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import (
@@ -52,9 +54,9 @@ class ManagedSessions:
             or self.runtime_url != row.runtime_url
             or (allowed_roots is not None and row.root not in allowed_roots)
         ):
-            raise ValueError("Session workspace or runtime binding unavailable")
+            raise SessionConflict("Session workspace or runtime binding unavailable")
         if canonical_root(row.root) != row.root:
-            raise ValueError("Session workspace binding changed")
+            raise SessionConflict("Session workspace binding changed")
         selection = row.selection
         if selection is not None:
             selection.authorize(self.providers)
@@ -63,7 +65,7 @@ class ManagedSessions:
     def _allowed(self, row: SessionRecord, allowed_roots: Collection[str] | None = None) -> bool:
         try:
             self._resolve_selection(row, allowed_roots)
-        except ValueError:
+        except (SessionConflict, RuntimeAuthorityError, WorkspaceError):
             return False
         return True
 
@@ -133,7 +135,7 @@ class ManagedSessions:
         if row is None:
             return None
         if row.recovery_error:
-            raise ValueError("Session binding unavailable")
+            raise SessionConflict("Session binding unavailable")
         selection = self._resolve_selection(row)
         return RuntimeBinding(
             BindingOwner(OwnerKind.SESSION, row.id),
@@ -192,7 +194,7 @@ class ManagedSessions:
         for row in self.repository.by_state("queued"):
             try:
                 selection = self._resolve_selection(row, allowed_roots)
-            except ValueError:
+            except (SessionConflict, RuntimeAuthorityError, WorkspaceError):
                 continue
             break
         else:

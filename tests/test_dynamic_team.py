@@ -102,3 +102,36 @@ def test_ambiguous_creation_is_not_replayed(tmp_path):
             store.close()
 
     asyncio.run(scenario())
+
+
+def test_unexpected_submission_fault_is_not_a_business_failure(tmp_path, monkeypatch):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        store = Database(":memory:")
+        try:
+            jobs = Jobs(store)
+            TurnEvidence(store)
+            provisioning = ThreadProvisioning(store, jobs)
+            workflow = WorkflowManifest.from_payload({
+                "id": str(uuid4()),
+                "steps": [{"id": "one", "role": "analyst", "prompt": "work"}],
+            })
+            provisioning.enqueue(workflow, root)
+
+            async def allocate(workspace, selection):
+                return "owned"
+
+            await provisioning.advance({root}, allocate)
+
+            def broken(*args, **kwargs):
+                raise ValueError("unexpected internal fault")
+
+            monkeypatch.setattr(jobs, "enqueue_workflow", broken)
+            with pytest.raises(ValueError):
+                await provisioning.advance({root}, allocate)
+            assert provisioning.get(str(workflow.id))["state"] == "queued"
+            assert not jobs.list()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
