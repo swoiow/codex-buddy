@@ -7,7 +7,7 @@ from cells import json
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-from .approval import APPROVAL_METHODS, approval_response
+from .approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from .binding import ExecutionMode
 from .evidence import project_completed_turns
 from .jobs import render_prompt, utcnow
@@ -83,24 +83,27 @@ class Rpc:
         params = msg.get("params")
         if type(key) not in (str, int) or key in self.approval_tasks:
             raise ValueError("Invalid or duplicate server request ID")
-        if (
-            method not in APPROVAL_METHODS
-            or not isinstance(params, dict)
-            or not self.thread
-            or params.get("threadId") != self.thread
-        ):
+        try:
+            approval_method = ApprovalMethod(method)
+        except ValueError:
             await self.ws.send(
                 encode({"id": key, "error": {"code": -32601, "message": "Unsupported request"}})
+            )
+            return
+        try:
+            request = ApprovalRequest.from_payload(approval_method, params, self.thread)
+        except ValueError:
+            await self.ws.send(
+                encode({"id": key, "error": {"code": -32602, "message": "Invalid approval request"}})
             )
             return
         broker = self.approval_broker
         item = None
         if self.write_enabled and broker and len(self.approval_tasks) < 16:
-            item = broker.register(method, params, self.thread)
+            item = broker.register(request)
         if item is None:
-            await self.ws.send(
-                encode({"id": key, "result": approval_response(method, params, "decline")})
-            )
+            reply = request.reply(ApprovalDecision.DECLINE)
+            await self.ws.send(encode({"id": key, "result": reply.to_payload()}))
             return
 
         async def send(result):

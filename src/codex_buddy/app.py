@@ -8,7 +8,7 @@ from dataclasses import replace
 from beeapi import AsyncApp, HTTPError
 from cells import json
 
-from .approval import ApprovalBroker
+from .approval import ApprovalBroker, ApprovalDecision
 from .capabilities import capabilities
 from .composition import SuperTeam
 from .config import Config
@@ -220,7 +220,10 @@ def create_app(config=None):
             raise HTTPError(403, "Manual approval mode disabled")
         try:
             data = await request.json()
-            approvals.decide(data["id"], data["digest"], data["decision"])
+            approval_id, digest = data["id"], data["digest"]
+            if not isinstance(approval_id, str) or not isinstance(digest, str):
+                raise ValueError("Invalid approval identity")
+            approvals.decide(approval_id, digest, ApprovalDecision(data["decision"]))
         except (ValueError, KeyError, TypeError, AttributeError):
             raise HTTPError(409, "Invalid or expired approval") from None
         return {"status": "decision_recorded"}

@@ -2,7 +2,7 @@ import asyncio
 
 from cells import json
 
-from codex_buddy.approval import COMMAND_APPROVAL, ApprovalBroker
+from codex_buddy.approval import ApprovalBroker, ApprovalDecision, ApprovalMethod
 from codex_buddy.rpc import Rpc
 from codex_buddy.store import Store, encode
 
@@ -37,7 +37,7 @@ def test_reader_continues_while_human_decides():
             await socket.incoming.put(
                 {
                     "id": "approval-wire-id",
-                    "method": COMMAND_APPROVAL,
+                    "method": ApprovalMethod.COMMAND.value,
                     "params": {"threadId": "thread", "turnId": "turn", "command": "echo hi"},
                 }
             )
@@ -47,7 +47,7 @@ def test_reader_continues_while_human_decides():
             assert await asyncio.wait_for(request, 1) == {"ok": True}
             pending = broker.list_pending()
             assert len(pending) == 1
-            broker.decide(pending[0]["id"], pending[0]["digest"], "decline")
+            broker.decide(pending[0]["id"], pending[0]["digest"], ApprovalDecision.DECLINE)
             response = await asyncio.wait_for(socket.outgoing.get(), 1)
             assert response == {"id": "approval-wire-id", "result": {"decision": "decline"}}
             await socket.incoming.put(None)

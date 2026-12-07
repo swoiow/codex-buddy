@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from codex_buddy.approval import COMMAND_APPROVAL, PERMISSION_APPROVAL, ApprovalBroker
+from codex_buddy.approval import ApprovalBroker, ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.store import Store
 
 
@@ -12,9 +12,11 @@ def test_manual_approval_and_digest():
         broker = ApprovalBroker(store)
         try:
             item = broker.register(
-                COMMAND_APPROVAL,
-                {"threadId": "t", "turnId": "u", "command": "echo test"},
-                "t",
+                ApprovalRequest.from_payload(
+                    ApprovalMethod.COMMAND,
+                    {"threadId": "t", "turnId": "u", "command": "echo test"},
+                    "t",
+                ),
             )
             sent = []
 
@@ -25,11 +27,11 @@ def test_manual_approval_and_digest():
             await asyncio.sleep(0)
             assert not task.done()
             with pytest.raises(ValueError):
-                broker.decide(item.id, "wrong", "accept")
-            broker.decide(item.id, item.digest, "accept")
+                broker.decide(item.id, "wrong", ApprovalDecision.ACCEPT)
+            broker.decide(item.id, item.request.digest, ApprovalDecision.ACCEPT)
             assert broker.history()[0]["state"] == "decided"
             with pytest.raises(ValueError):
-                broker.decide(item.id, item.digest, "accept")
+                broker.decide(item.id, item.request.digest, ApprovalDecision.ACCEPT)
             await task
             assert sent == [{"decision": "accept"}]
             assert broker.history()[0]["state"] == "responded"
@@ -47,9 +49,11 @@ def test_permission_timeout_and_disconnect():
         broker = ApprovalBroker(store, timeout=0)
         try:
             item = broker.register(
-                PERMISSION_APPROVAL,
-                {"threadId": "t", "turnId": "u", "permissions": {"network": {}}},
-                "t",
+                ApprovalRequest.from_payload(
+                    ApprovalMethod.PERMISSION,
+                    {"threadId": "t", "turnId": "u", "permissions": {"network": {"enabled": True}}},
+                    "t",
+                ),
             )
             sent = []
 
@@ -60,7 +64,11 @@ def test_permission_timeout_and_disconnect():
             assert sent == [{"permissions": {}, "scope": "turn"}]
             assert broker.history()[0]["decision"] == "decline"
             broker.timeout = 60
-            second = broker.register(COMMAND_APPROVAL, {"threadId": "t", "turnId": "u"}, "t")
+            second = broker.register(
+                ApprovalRequest.from_payload(
+                    ApprovalMethod.COMMAND, {"threadId": "t", "turnId": "u"}, "t"
+                )
+            )
             task = asyncio.create_task(broker.respond(second, send))
             await asyncio.sleep(0)
             task.cancel()
@@ -72,3 +80,71 @@ def test_permission_timeout_and_disconnect():
             store.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "permissions",
+    [
+        {"network": {"enabled": "true"}},
+        {"network": {"enabled": 1}},
+        {"network": {"enabled": True, "unknown": True}},
+        {"fileSystem": {"write": "/tmp"}},
+        {"fileSystem": {"write": [123]}},
+        {"fileSystem": {"write": [""]}},
+        {"fileSystem": {"entries": []}},
+        {"unknown": {}},
+        {"network": {}},
+    ],
+)
+def test_unknown_or_malformed_permission_is_decline_only(permissions):
+    request = ApprovalRequest.from_payload(
+        ApprovalMethod.PERMISSION,
+        {"threadId": "t", "turnId": "u", "permissions": permissions},
+        "t",
+    )
+    with pytest.raises(ValueError):
+        request.reply(ApprovalDecision.ACCEPT)
+    assert request.reply(ApprovalDecision.DECLINE).to_payload() == {
+        "permissions": {}, "scope": "turn"
+    }
+
+
+def test_permission_grant_is_detached_and_exactly_turn_scoped():
+    permissions = {"network": {"enabled": True}, "fileSystem": {"write": ["/work"]}}
+    request = ApprovalRequest.from_payload(
+        ApprovalMethod.PERMISSION,
+        {"threadId": "t", "turnId": "u", "permissions": permissions},
+        "t",
+    )
+    permissions["fileSystem"]["write"].append("/other")
+    reply = request.reply(ApprovalDecision.ACCEPT)
+    assert reply.to_payload() == {
+        "permissions": {"network": {"enabled": True}, "fileSystem": {"write": ["/work"]}},
+        "scope": "turn",
+    }
+    reply.to_payload()["permissions"]["fileSystem"]["write"].append("/third")
+    assert reply.to_payload()["permissions"]["fileSystem"]["write"] == ["/work"]
+
+
+@pytest.mark.parametrize(
+    "method, fields",
+    [
+        (ApprovalMethod.FILE, {"grantRoot": "/work"}),
+        (ApprovalMethod.COMMAND, {"availableDecisions": ["acceptForSession", "decline"]}),
+        (ApprovalMethod.COMMAND, {"availableDecisions": "accept"}),
+    ],
+)
+def test_unsupported_approval_options_remain_decline_only(method, fields):
+    request = ApprovalRequest.from_payload(
+        method, {"threadId": "t", "turnId": "u", **fields}, "t"
+    )
+    with pytest.raises(ValueError):
+        request.reply(ApprovalDecision.ACCEPT)
+    assert request.reply(ApprovalDecision.DECLINE).to_payload() == {"decision": "decline"}
+
+
+@pytest.mark.parametrize("params", [None, [], {"threadId": "other", "turnId": "u"},
+                                     {"threadId": "t", "turnId": 42}])
+def test_invalid_request_identity_rejected_at_ingress(params):
+    with pytest.raises(ValueError):
+        ApprovalRequest.from_payload(ApprovalMethod.COMMAND, params, "t")
