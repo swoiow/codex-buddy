@@ -94,7 +94,9 @@ class Rpc:
             request = ApprovalRequest.from_payload(approval_method, params, self.thread)
         except ValueError:
             await self.ws.send(
-                encode({"id": key, "error": {"code": -32602, "message": "Invalid approval request"}})
+                encode(
+                    {"id": key, "error": {"code": -32602, "message": "Invalid approval request"}}
+                )
             )
             return
         broker = self.approval_broker

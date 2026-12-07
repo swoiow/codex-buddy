@@ -105,7 +105,8 @@ def test_unknown_or_malformed_permission_is_decline_only(permissions):
     with pytest.raises(ValueError):
         request.reply(ApprovalDecision.ACCEPT)
     assert request.reply(ApprovalDecision.DECLINE).to_payload() == {
-        "permissions": {}, "scope": "turn"
+        "permissions": {},
+        "scope": "turn",
     }
 
 
@@ -135,16 +136,15 @@ def test_permission_grant_is_detached_and_exactly_turn_scoped():
     ],
 )
 def test_unsupported_approval_options_remain_decline_only(method, fields):
-    request = ApprovalRequest.from_payload(
-        method, {"threadId": "t", "turnId": "u", **fields}, "t"
-    )
+    request = ApprovalRequest.from_payload(method, {"threadId": "t", "turnId": "u", **fields}, "t")
     with pytest.raises(ValueError):
         request.reply(ApprovalDecision.ACCEPT)
     assert request.reply(ApprovalDecision.DECLINE).to_payload() == {"decision": "decline"}
 
 
-@pytest.mark.parametrize("params", [None, [], {"threadId": "other", "turnId": "u"},
-                                     {"threadId": "t", "turnId": 42}])
+@pytest.mark.parametrize(
+    "params", [None, [], {"threadId": "other", "turnId": "u"}, {"threadId": "t", "turnId": 42}]
+)
 def test_invalid_request_identity_rejected_at_ingress(params):
     with pytest.raises(ValueError):
         ApprovalRequest.from_payload(ApprovalMethod.COMMAND, params, "t")

@@ -221,8 +221,14 @@ class ApprovalBroker:
         with self.db:
             self.db.execute(
                 "INSERT INTO approval_requests VALUES(?,?,?,?,?,'pending',NULL,?,NULL)",
-                (item.id, request.thread_id, request.turn_id, request.method.value,
-                 request.digest, utcnow()),
+                (
+                    item.id,
+                    request.thread_id,
+                    request.turn_id,
+                    request.method.value,
+                    request.digest,
+                    utcnow(),
+                ),
             )
         self.pending[item.id] = item
         return item
