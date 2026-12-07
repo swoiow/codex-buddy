@@ -131,6 +131,7 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
 
     async def scenario():
         allocations = {}
+        creators = {}
         turns = {}
         delivered = {}
         responses = {}
@@ -153,8 +154,19 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 if method == "thread/start":
                     thread = "thread-" + str(len(allocations) + 1)
                     allocations[thread] = params
+                    creators[thread] = ws
                 elif method == "thread/resume":
                     thread = params["threadId"]
+                    if creators[thread] is not ws and not any(
+                        value[1] == thread for value in turns.values()
+                    ):
+                        await ws.send(
+                            encode({
+                                "id": message["id"],
+                                "error": {"code": -32600, "message": "no rollout found"},
+                            })
+                        )
+                        continue
                 if method in ("thread/start", "thread/resume"):
                     result = {
                         "thread": {"id": thread, "status": {"type": "idle"}},
@@ -167,6 +179,9 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                         "approvalPolicy": "never" if thread == "thread-1" else "on-request",
                     }
                 elif method == "turn/start":
+                    assert creators[params["threadId"]] is ws or any(
+                        value[1] == params["threadId"] for value in turns.values()
+                    )
                     turn = str(uuid4())
                     turns[turn] = (ws, params["threadId"], params["input"][0]["text"])
                     result = {"turn": {"id": turn}}

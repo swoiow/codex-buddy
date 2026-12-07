@@ -5,6 +5,7 @@ from uuid import UUID
 
 from cells import json
 
+from .binding import BindingOwner, ModelSelection, RuntimeBinding
 from .jobs import utcnow
 from .models import validate_selection
 from .store import encode
@@ -36,6 +37,11 @@ class ManagedSessions:
                 self.db.execute(
                     "ALTER TABLE managed_sessions ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
                 )
+            if not any(
+                row[1] == "recovery_error"
+                for row in self.db.execute("PRAGMA table_info(managed_sessions)")
+            ):
+                self.db.execute("ALTER TABLE managed_sessions ADD COLUMN recovery_error TEXT")
             self.db.execute(
                 "UPDATE managed_sessions SET state='uncertain',updated=? WHERE state='creating'",
                 (utcnow(),),
@@ -51,6 +57,7 @@ class ManagedSessions:
             or item["path"] != row["root"]
             or not self.runtime_url
             or self.runtime_url != row["runtime_url"]
+            or row["recovery_error"]
             or (allowed_roots is not None and row["root"] not in allowed_roots)
         ):
             return False
@@ -90,6 +97,7 @@ class ManagedSessions:
             "updated": row["updated"],
             "available": state == "ready" and allowed,
             "configuration_available": allowed,
+            "recovery_error": row["recovery_error"],
             "connected": live is not None,
             "busy": busy,
             "can_pause": state == "ready" and idle,
@@ -134,6 +142,34 @@ class ManagedSessions:
             "SELECT * FROM managed_sessions WHERE thread_id=? AND state='ready'", (thread,)
         ).fetchone()
         return row is not None and self._allowed(row)
+
+    def binding_for_thread(self, thread):
+        """Read a reusable session binding without exposing credentials or paths to clients."""
+        row = self.db.execute(
+            "SELECT * FROM managed_sessions WHERE thread_id=?", (thread,)
+        ).fetchone()
+        if row is None:
+            return None
+        if not self._allowed(row):
+            raise ValueError("Session binding unavailable")
+        selection = validate_selection(json.loads(row["selection"]), self.providers)
+        return RuntimeBinding(
+            BindingOwner("session", row["id"]),
+            thread,
+            row["runtime_url"],
+            row["workspace_id"],
+            row["root"],
+            "read-only",
+            ModelSelection(**selection) if selection else None,
+        )
+
+    def mark_recovery_blocked(self, thread, reason):
+        """Keep the native identity while disabling new dispatch on this session."""
+        with self.db:
+            self.db.execute(
+                "UPDATE managed_sessions SET recovery_error=?,updated=? WHERE thread_id=?",
+                (reason, utcnow(), thread),
+            )
 
     def capacity(self):
         """Reserve capacity even for paused or uncertain allocations."""

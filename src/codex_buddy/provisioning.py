@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from cells import json
 
+from .binding import BindingOwner, ModelSelection, RuntimeBinding
 from .composition import allocation_map, allocation_selections, assignment_metadata, compile_plan
 from .jobs import utcnow
 from .models import validate_selection
@@ -29,6 +30,7 @@ class ThreadProvisioning:
         self.db = store.db
         self.jobs = jobs
         self.providers = providers
+        self.runtime_url = runtime_url
         self.reserved_threads = frozenset(reserved_threads)
         self.workspace_ids = {item["path"]: key for key, item in (catalog or {}).items()}
         with self.db:
@@ -67,6 +69,17 @@ class ThreadProvisioning:
                     "ALTER TABLE dynamic_workflows ADD COLUMN execution_mode "
                     "TEXT NOT NULL DEFAULT 'read-only'"
                 )
+            # Existing rows have unknown runtime provenance; do not invent it on migration.
+            if not any(
+                row[1] == "runtime_url"
+                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
+            ):
+                self.db.execute("ALTER TABLE dynamic_workflows ADD COLUMN runtime_url TEXT")
+            if not any(
+                row[1] == "recovery_error"
+                for row in self.db.execute("PRAGMA table_info(thread_provisions)")
+            ):
+                self.db.execute("ALTER TABLE thread_provisions ADD COLUMN recovery_error TEXT")
             self.db.execute(
                 "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id IN "
                 "(SELECT workflow FROM thread_provisions WHERE state='creating')",
@@ -97,7 +110,7 @@ class ThreadProvisioning:
     def get(self, workflow):
         """Return preparation state and step assignments without prompt content."""
         row = self.db.execute(
-            "SELECT id,state,created,updated,workspace,selection,plan,execution_mode "
+            "SELECT id,state,created,updated,workspace,selection,plan,execution_mode,runtime_url "
             "FROM dynamic_workflows WHERE id=?",
             (workflow,),
         ).fetchone()
@@ -105,6 +118,8 @@ class ThreadProvisioning:
             return None
         result = dict(row)
         result["workspace_id"] = self.workspace_ids.get(result.pop("workspace"))
+        runtime_url = result.pop("runtime_url")
+        result["runtime_available"] = runtime_url == self.runtime_url
         result["selection"] = json.loads(result["selection"])
         original = json.loads(result.pop("plan")) if row["plan"] else None
         plan, revision = self.effective_plan(workflow, original)
@@ -113,10 +128,15 @@ class ThreadProvisioning:
         result["threads"] = [
             dict(item)
             for item in self.db.execute(
-                "SELECT step,state,thread_id FROM thread_provisions WHERE workflow=?",
+                "SELECT step,state,thread_id,recovery_error FROM thread_provisions WHERE workflow=?",
                 (workflow,),
             )
         ]
+        for thread in result["threads"]:
+            if not result["runtime_available"] and not thread["recovery_error"]:
+                thread["recovery_error"] = (
+                    "runtime_unverified" if runtime_url is None else "runtime_changed"
+                )
         if plan and plan["version"] == 2:
             metadata = assignment_metadata(plan)
             mapping = allocation_map(plan)
@@ -190,11 +210,11 @@ class ThreadProvisioning:
         return {
             row["thread_id"]
             for row in self.db.execute(
-                "SELECT p.thread_id,w.workspace FROM thread_provisions p "
+                "SELECT p.thread_id,w.workspace,w.runtime_url FROM thread_provisions p "
                 "JOIN dynamic_workflows w ON w.id=p.workflow "
                 "WHERE w.state='queued' AND p.state='ready'"
             )
-            if row["workspace"] in allowed_roots
+            if row["workspace"] in allowed_roots and row["runtime_url"] == self.runtime_url
         }
 
     def capacity_used(self):
@@ -247,7 +267,8 @@ class ThreadProvisioning:
         snapshot = encode(plan) if plan is not None else None
         with self.db:
             existing = self.db.execute(
-                "SELECT manifest,workspace,selection,plan FROM dynamic_workflows WHERE id=?",
+                "SELECT manifest,workspace,selection,plan,runtime_url "
+                "FROM dynamic_workflows WHERE id=?",
                 (workflow,),
             ).fetchone()
             if existing:
@@ -256,7 +277,8 @@ class ThreadProvisioning:
                     existing["workspace"],
                     existing["selection"],
                     existing["plan"],
-                ) != (manifest, workspace, selected, snapshot):
+                    existing["runtime_url"],
+                ) != (manifest, workspace, selected, snapshot, self.runtime_url):
                     raise ValueError("Dynamic workflow idempotency conflict")
                 return self.get(workflow)
             if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
@@ -266,8 +288,8 @@ class ThreadProvisioning:
             now = utcnow()
             self.db.execute(
                 "INSERT INTO dynamic_workflows "
-                "(id,manifest,workspace,state,created,updated,selection,plan,execution_mode) "
-                "VALUES(?,?,?,'queued',?,?,?,?,?)",
+                "(id,manifest,workspace,state,created,updated,selection,plan,"
+                "execution_mode,runtime_url) VALUES(?,?,?,'queued',?,?,?,?,?,?)",
                 (
                     workflow,
                     manifest,
@@ -277,10 +299,12 @@ class ThreadProvisioning:
                     selected,
                     snapshot,
                     "native" if plan is not None else "read-only",
+                    self.runtime_url,
                 ),
             )
             self.db.executemany(
-                "INSERT INTO thread_provisions VALUES(?,?,'queued',NULL)",
+                "INSERT INTO thread_provisions(workflow,step,state,thread_id) "
+                "VALUES(?,?,'queued',NULL)",
                 [(workflow, owner) for owner in owners],
             )
         return self.get(workflow)
@@ -313,7 +337,11 @@ class ThreadProvisioning:
         try:
             selection = validate_selection(json.loads(row["selection"]), self.providers)
             bindings = allocation_selections(plan, selection, self.providers)
-            allowed = workspace in allowed_roots and canonical_root(workspace) == workspace
+            allowed = (
+                row["runtime_url"] == self.runtime_url
+                and workspace in allowed_roots
+                and canonical_root(workspace) == workspace
+            )
         except ValueError:
             allowed = False
         if not allowed:
@@ -397,27 +425,58 @@ class ThreadProvisioning:
                     (utcnow(), workflow),
                 )
 
+    def mark_recovery_blocked(self, thread, reason):
+        """Persist a native recovery failure without changing job history."""
+        if self.sessions.owns(thread):
+            self.sessions.mark_recovery_blocked(thread, reason)
+        else:
+            with self.db:
+                self.db.execute(
+                    "UPDATE thread_provisions SET recovery_error=? WHERE thread_id=?",
+                    (reason, thread),
+                )
+
+    def binding_for_thread(self, thread):
+        """Resolve one typed binding from existing durable ownership records."""
+        session = self.sessions.binding_for_thread(thread)
+        if session is not None:
+            return session
+        row = self.db.execute(
+            "SELECT w.*,p.step,p.recovery_error FROM dynamic_workflows w "
+            "JOIN thread_provisions p ON p.workflow=w.id WHERE p.thread_id=?",
+            (thread,),
+        ).fetchone()
+        if (
+            row is None
+            or row["runtime_url"] != self.runtime_url
+            or row["recovery_error"]
+        ):
+            raise ValueError("Runtime binding unavailable")
+        selection = json.loads(row["selection"])
+        plan = json.loads(row["plan"]) if row["plan"] else None
+        owner_id, owner_kind = row["step"], "legacy_stage"
+        if plan:
+            if plan["version"] == 1:
+                owner_id = next(
+                    stage["agent_id"] for stage in plan["assignments"] if stage["id"] == owner_id
+                )
+            owner_kind = "agent"
+            agent = next(item for item in plan["agents"] if item["id"] == owner_id)
+            selection = agent.get("selection", selection)
+        selected = validate_selection(selection, self.providers)
+        return RuntimeBinding(
+            BindingOwner(owner_kind, owner_id, row["id"]),
+            thread,
+            row["runtime_url"],
+            self.workspace_ids.get(row["workspace"]),
+            row["workspace"],
+            row["execution_mode"],
+            ModelSelection(**selected) if selected else None,
+        )
+
     def selection_for_thread(self, thread):
         """Restore the immutable selection for an owned thread."""
-        row = self.db.execute(
-            "SELECT selection FROM managed_sessions WHERE thread_id=?", (thread,)
-        ).fetchone()
-        if row is None:
-            row = self.db.execute(
-                "SELECT w.selection,w.plan,p.step FROM dynamic_workflows w "
-                "JOIN thread_provisions p "
-                "ON p.workflow=w.id WHERE p.thread_id=?",
-                (thread,),
-            ).fetchone()
-            if row and row["plan"]:
-                plan = json.loads(row["plan"])
-                # Check this owner only; revoking one agent must not rebind another.
-                if plan["version"] == 2:
-                    agent = next(item for item in plan["agents"] if item["id"] == row["step"])
-                    return validate_selection(
-                        agent.get("selection", json.loads(row["selection"])), self.providers
-                    )
-        return validate_selection(json.loads(row["selection"]), self.providers) if row else {}
+        return self.binding_for_thread(thread).selection_params()
 
 
 async def provision_teams(
@@ -462,10 +521,10 @@ async def provision_teams(
                 thread: root for root in allowed for thread in provisioning.active_threads(root)
             }
             active.update(provisioning.sessions.active(allowed))
-            selections = {}
+            bindings = {}
             for thread in tuple(active):
                 try:
-                    selections[thread] = provisioning.selection_for_thread(thread)
+                    bindings[thread] = provisioning.binding_for_thread(thread)
                 except ValueError:
                     active.pop(thread)
             preparing = provisioning.preparing_threads(allowed)
@@ -473,17 +532,19 @@ async def provision_teams(
                 if thread_id not in active and thread_id not in preparing:
                     await runtime.close()
                     runtimes.pop(thread_id)
-                elif runtime.task is not None and runtime.task.done():
-                    # A terminated supervisor never becomes a second dispatch owner.
-                    await runtime.close()
             for thread_id in active:
                 runtime = runtimes.setdefault(thread_id, ThreadRuntime())
                 if runtime.task is not None:
                     continue
-                owned = replace(cfg, thread_id=thread_id, dynamic_workspace=active[thread_id])
-                native = provisioning.is_native_thread(thread_id)
+                binding = bindings[thread_id]
+                owned = replace(
+                    cfg, thread_id=binding.thread_id, dynamic_workspace=binding.workspace_root
+                )
+                native = binding.execution_mode == "native"
 
-                def supervisor(connection, owned=owned, native=native, selection=selections[thread_id]):
+                def supervisor(
+                    connection, owned=owned, native=native, selection=binding.selection_params()
+                ):
                     return supervise_connection(
                         ctx,
                         owned,
@@ -496,6 +557,7 @@ async def provision_teams(
                         native_workspace=native,
                         selection=selection,
                         initial_connection=connection,
+                        on_blocked=provisioning.mark_recovery_blocked,
                     )
 
                 runtime.start(supervisor)

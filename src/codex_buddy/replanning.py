@@ -49,7 +49,8 @@ class Replanning:
     def _authority(self, row, plan):
         root = row["workspace"]
         if (
-            self.provisioning.workspace_ids.get(root) != plan["workspace_id"]
+            row["runtime_url"] != self.provisioning.runtime_url
+            or self.provisioning.workspace_ids.get(root) != plan["workspace_id"]
             or canonical_root(root) != root
         ):
             raise ValueError("Workspace authority changed")
