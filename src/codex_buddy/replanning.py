@@ -226,7 +226,7 @@ class Replanning:
                     continue
                 session = allocated[new[name].agent_id]
                 deps = [ids[dep] for dep in step["depends_on"]]
-                policy = new[name].completion_policy.value
+                policy = new[name].effective_completion_policy.value
                 if name in stages:
                     self.jobs.revise_queued(
                         ids[name],

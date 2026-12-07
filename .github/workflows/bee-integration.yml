@@ -4,7 +4,7 @@ name: Authorized Bee integration
 on:
   workflow_dispatch:
   push:
-    branches: [feat/adaptive-composition]
+    branches: [refactor/super-team-domain]
     paths: ['.github/workflows/bee-integration.yml']
 
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   integration:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/adaptive-composition'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/super-team-domain'
     runs-on: self-hosted
     environment: bee-integration
     timeout-minutes: 15

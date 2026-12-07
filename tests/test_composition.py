@@ -5,17 +5,19 @@ from uuid import uuid4
 import pytest
 from cells import json
 
-from codex_buddy.composition import compile_plan
+from codex_buddy.composition import SuperTeam, TeamComposition
+from codex_buddy.models import ModelSelection
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs, render_prompt
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
+from codex_buddy.team import compile_team
 
 
 def plan():
     return {
         "id": str(uuid4()),
-        "version": 1,
+        "version": 2,
         "workspace_id": "learning",
         "objective": "Improve spoken English",
         "roles": [
@@ -55,22 +57,22 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
         root = str(tmp_path.resolve())
         db = str(tmp_path / "plans.db")
         authored = plan()
-        normalized, manifest = compile_plan(authored)
+        team = SuperTeam.from_payload(authored)
         store = Store(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs)
-            provision.enqueue(manifest, root, plan=normalized)
-            provision.enqueue(manifest, root, plan=normalized)
+            provision.enqueue_plan(team, root)
+            provision.enqueue_plan(team, root)
             assert provision.capacity_used() == 2
             changed = deepcopy(authored)
             changed["roles"][0]["base_prompt"] = "Different responsibility"
-            revised, revised_manifest = compile_plan(changed)
+            revised = SuperTeam.from_payload(changed)
             with pytest.raises(ValueError):
-                provision.enqueue(revised_manifest, root, plan=revised)
+                provision.enqueue_plan(revised, root)
             with pytest.raises(ValueError):
-                provision.enqueue(manifest, root)
+                provision.enqueue(compile_team(team), root)
             assert len(provision.list()) == 1
         finally:
             store.close()
@@ -82,7 +84,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
             provision = ThreadProvisioning(store, jobs)
             saved = provision.read_plan(authored["id"])["plan"]
             assert saved["roles"] == authored["roles"]
-            assert saved["assignments"] == authored["assignments"]
+            assert saved["assignments"] == team.to_payload()["assignments"]
             allocated = []
 
             async def create(workspace, selection):
@@ -128,8 +130,9 @@ def test_single_custom_agent_needs_no_registry():
     authored = plan()
     authored["agents"].pop()
     authored["assignments"].pop()
-    normalized, manifest = compile_plan(authored)
-    assert len(manifest["steps"]) == len(normalized["agents"]) == 1
+    team = SuperTeam.from_payload(authored)
+    manifest = compile_team(team)
+    assert len(manifest["steps"]) == len(team.composition.agents) == 1
     assert not manifest["steps"][0]["depends_on"]
 
 
@@ -152,12 +155,11 @@ def test_invalid_plan_cannot_enter_provisioning(change):
     authored = plan()
     change(authored)
     with pytest.raises(ValueError):
-        compile_plan(authored)
+        SuperTeam.from_payload(authored)
 
 
 def multi_stage_plan():
     authored = plan()
-    authored["version"] = 2
     authored["agents"][0]["selection"] = {"model": "a-model", "provider": "a"}
     authored["agents"][1]["selection"] = {"model": "b-model", "provider": "b"}
     authored["assignments"].append(
@@ -176,7 +178,7 @@ def multi_stage_plan():
 def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_path):
     async def scenario():
         authored = multi_stage_plan()
-        normalized, manifest = compile_plan(authored, providers=("a", "b"))
+        team = SuperTeam.from_payload(authored)
         root = str(tmp_path.resolve())
         db = str(tmp_path / "agents.db")
         catalog = {"learning": {"path": root, "label": "Learning"}}
@@ -192,7 +194,7 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog, providers=("a", "b"))
-            provision.enqueue(manifest, root, plan=normalized)
+            provision.enqueue_plan(team, root)
             assert provision.capacity_used() == 2
             await provision.advance({root}, create, create_native=create)
             assert not jobs.list()
@@ -235,9 +237,9 @@ def test_agent_reuses_context_and_distinct_provider_binding_across_restart(tmp_p
             assert len(allocations) == 2
             changed = deepcopy(authored)
             changed["agents"][0]["selection"] = changed["agents"][1]["selection"]
-            revised, revised_manifest = compile_plan(changed, providers=("a", "b"))
+            revised = SuperTeam.from_payload(changed)
             with pytest.raises(ValueError):
-                provision.enqueue(revised_manifest, root, plan=revised)
+                provision.enqueue_plan(revised, root)
         finally:
             store.close()
 
@@ -260,30 +262,30 @@ def test_stage_chain_rejects_cycle_and_agent_budget():
     authored = multi_stage_plan()
     authored["assignments"][0]["depends_on"] = ["followup"]
     with pytest.raises(ValueError):
-        compile_plan(authored, providers=("a", "b"))
+        SuperTeam.from_payload(authored)
     authored = multi_stage_plan()
     authored["assignments"][2]["depends_on"] = []
-    normalized, manifest = compile_plan(authored, providers=("a", "b"))
-    followup = next(item for item in manifest["steps"] if item["id"] == "followup")
-    assert followup["depends_on"] == ["practice"]
-    assert len(normalized["agents"]) == 2
+    team = SuperTeam.from_payload(authored)
+    followup = team.composition.assignment("followup")
+    assert followup.depends_on == ("practice",)
+    assert len(team.composition.agents) == 2
     for i in range(30):
         authored["assignments"].append({**authored["assignments"][2], "id": f"stage-{i}"})
     with pytest.raises(ValueError):
-        compile_plan(authored, providers=("a", "b"))
+        SuperTeam.from_payload(authored)
 
 
 def test_revoked_provider_blocks_preparation_before_allocation(tmp_path):
     async def scenario():
         authored = multi_stage_plan()
-        normalized, manifest = compile_plan(authored, providers=("a", "b"))
+        team = SuperTeam.from_payload(authored)
         root = str(tmp_path.resolve())
         store = Store(str(tmp_path / "revoked.db"))
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, providers=("a", "b"))
-            provision.enqueue(manifest, root, plan=normalized)
+            provision.enqueue_plan(team, root)
         finally:
             store.close()
 
@@ -306,3 +308,42 @@ def test_revoked_provider_blocks_preparation_before_allocation(tmp_path):
             store.close()
 
     asyncio.run(scenario())
+
+
+def test_domain_snapshot_detaches_inputs_and_resolves_all_three_selection_states():
+    authored = multi_stage_plan()
+    authored["agents"][0].pop("selection")
+    authored["agents"][1]["selection"] = {}
+    team = SuperTeam.from_payload(authored)
+    shared = ModelSelection(model="shared", provider="a")
+    choices = team.composition.allocation_selections(shared, providers=("a", "b"))
+    assert choices == {"coach-a": shared, "coach-b": None}
+    authored["roles"][0]["base_prompt"] = "Changed after authorization"
+    authored["assignments"][0]["acceptance"].clear()
+    payload = team.to_payload()
+    assert payload["roles"][0]["base_prompt"] != authored["roles"][0]["base_prompt"]
+    assert team.composition.assignment("practice").acceptance
+    payload["assignments"][0]["depends_on"].append("review")
+    assert not team.composition.assignment("practice").depends_on
+    assert team.composition.assignment("followup").agent_id == "coach-a"
+    assert team == SuperTeam.from_payload(team.to_payload())
+
+
+def test_reusable_structure_needs_no_execution_identity_or_model_authority():
+    authored = plan()
+    content = {key: authored[key] for key in ("roles", "agents", "assignments")}
+    composition = TeamComposition.from_payload(content, allow_selection=False)
+    team = SuperTeam.from_payload(authored)
+    assert composition == team.composition
+    assert composition.to_payload().keys() == content.keys()
+    content["agents"][0]["selection"] = {}
+    with pytest.raises(ValueError):
+        TeamComposition.from_payload(content, allow_selection=False)
+
+
+def test_combined_prompt_budget_rejects_individually_valid_fields():
+    authored = plan()
+    authored["roles"][0]["base_prompt"] = "a" * 8000
+    authored["objective"] = "b" * 8000
+    with pytest.raises(ValueError):
+        SuperTeam.from_payload(authored)

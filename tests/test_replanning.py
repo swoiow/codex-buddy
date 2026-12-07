@@ -5,7 +5,7 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from cells import json
 
-from codex_buddy.composition import compile_plan
+from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
@@ -36,7 +36,7 @@ def assignment(key, agent, dependencies):
 
 
 async def prepare(provision, root):
-    plan, manifest = compile_plan(
+    team = SuperTeam.from_payload(
         {
             "id": str(uuid4()),
             "version": 2,
@@ -54,7 +54,7 @@ async def prepare(provision, root):
             ],
         }
     )
-    provision.enqueue(manifest, root, plan=plan)
+    provision.enqueue_plan(team, root)
     allocated = []
 
     async def create(workspace, selection):
@@ -65,7 +65,7 @@ async def prepare(provision, root):
     for _ in range(3):
         await provision.advance({root}, create, create_native=create)
     assert len(allocated) == 2
-    return plan
+    return team.to_payload()
 
 
 def stage_job(jobs, workflow, stage):

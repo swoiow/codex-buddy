@@ -21,8 +21,7 @@ const selection = ref<ModelSelection>()
 const selectionReady = ref(true)
 const runtimeKey = ref(0)
 const agentReady = ref<Record<string,boolean>>({})
-const lifecycle = computed(()=>Boolean(operator.capabilities?.features.agent_lifecycle))
-const maxAssignments = computed(()=>lifecycle.value?32:8)
+const maxAssignments = 32
 const submitting = ref(false)
 const preview = ref<ExecutionPlan|null>(null)
 const workspaces = computed(()=>operator.capabilities?.workspaces??[])
@@ -34,14 +33,14 @@ function addRole(){
   roles.value.push({id:crypto.randomUUID(),name:'',base_prompt:''})
 }
 function addAgent(roleId:string){
-  if(agents.value.length>=8||assignments.value.length>=maxAssignments.value||!roles.value.some(role=>role.id===roleId))return
+  if(agents.value.length>=8||assignments.value.length>=maxAssignments||!roles.value.some(role=>role.id===roleId))return
   const id=crypto.randomUUID()
   agents.value.push({id,role_id:roleId})
   agentReady.value[id]=true
   addAssignment(id)
 }
 function addAssignment(agentId:string){
-  if(assignments.value.length>=maxAssignments.value||!agents.value.some(item=>item.id===agentId))return
+  if(assignments.value.length>=maxAssignments||!agents.value.some(item=>item.id===agentId))return
   const id=crypto.randomUUID()
   assignments.value.push({id,agent_id:agentId,stage:'',task:'',acceptance:[],depends_on:[],completion_policy:'runtime_completed'})
   criteria.value[id]=''
@@ -80,7 +79,7 @@ function roleOf(agentId:string){
 function lines(id:string){return (criteria.value[id]??'').split(/\r?\n/).map(item=>item.trim()).filter(Boolean)}
 function sizeValid(value:string, max:number){return Boolean(value.trim())&&value.trim().length<=max}
 const validStructure=computed(()=>
-  roles.value.length>0&&agents.value.length>0&&assignments.value.length<=maxAssignments.value&&
+  roles.value.length>0&&agents.value.length>0&&assignments.value.length<=maxAssignments&&
   agents.value.every(agent=>assignments.value.some(item=>item.agent_id===agent.id))&&
   roles.value.every(role=>sizeValid(role.name,100)&&sizeValid(role.base_prompt,8000)&&agents.value.some(agent=>agent.role_id===role.id))&&
   assignments.value.every((item,index)=>sizeValid(item.stage,100)&&sizeValid(item.task,8000)&&
@@ -216,10 +215,10 @@ function importProposal(content:TeamContent){
 function review(){
   if(!valid.value)return
   preview.value={
-    id:crypto.randomUUID(),version:lifecycle.value?2:1,workspace_id:workspace.value,objective:objective.value.trim(),
+    id:crypto.randomUUID(),version:2,workspace_id:workspace.value,objective:objective.value.trim(),
     ...(failurePolicy.value?{failure_policy:failurePolicy.value}:{}),
     roles:roles.value.map(item=>({...item,name:item.name.trim(),base_prompt:item.base_prompt.trim()})),
-    agents:agents.value.map(item=>({id:item.id,role_id:item.role_id,...(lifecycle.value&&item.selection?{selection:{...item.selection}}:{})})),
+    agents:agents.value.map(item=>({id:item.id,role_id:item.role_id,...(item.selection?{selection:{...item.selection}}:{})})),
     assignments:assignments.value.map(item=>({...item,stage:item.stage.trim(),task:item.task.trim(),acceptance:lines(item.id),depends_on:dependencies(item)})),
     ...(selection.value?{selection:{...selection.value}}:{})
   }
@@ -269,7 +268,6 @@ async function submit(){
           <label class="field">Base responsibilities<textarea data-testid="plan-role-base" v-model="role.base_prompt" rows="3" maxlength="8000"/></label>
           <div class="flex flex-wrap gap-2"><button type="button" class="btn" data-testid="plan-add-agent" :disabled="agents.length>=8||assignments.length>=maxAssignments" @click="addAgent(role.id)">Add agent instance</button><button type="button" class="btn btn-danger" data-testid="plan-remove-role" @click="removeRole(role.id)">Remove role and its agents</button></div>
         </article>
-        <template v-if="lifecycle">
           <h4 class="section-title">Agent instances · {{agents.length}} / 8</h4>
           <article v-for="agent in agents" :key="agent.id" data-testid="plan-agent" class="rounded-lg border border-line p-3 grid gap-2">
             <b>{{agentLabel(agent.id)}}</b>
@@ -277,10 +275,9 @@ async function submit(){
             <ModelPicker v-if="operator.capabilities?.features.model_selection" v-model="agent.selection" v-model:ready="agentReady[agent.id]"/>
             <div class="flex flex-wrap gap-2"><button type="button" class="btn" data-testid="plan-add-stage" :disabled="assignments.length>=maxAssignments" @click="addAssignment(agent.id)">Add stage</button><button type="button" class="btn btn-danger" data-testid="plan-remove-agent" @click="removeAgent(agent.id)">Remove agent</button></div>
           </article>
-        </template>
         <h4 class="section-title">Stage assignments · {{assignments.length}} / {{maxAssignments}}</h4>
         <article v-for="(item,index) in assignments" :key="item.id" data-testid="plan-assignment" class="rounded-lg border border-line p-3 grid gap-3">
-          <div class="flex items-center justify-between gap-2"><b>{{agentLabel(item.agent_id)}} · {{index+1}}</b><button v-if="lifecycle" type="button" class="btn btn-danger" data-testid="plan-remove-stage" :disabled="assignments.filter(a=>a.agent_id===item.agent_id).length===1" @click="removeAssignment(item.id)">Remove stage</button><button v-else type="button" class="btn btn-danger" data-testid="plan-remove-agent" @click="removeAgent(item.agent_id)">Remove agent</button></div>
+          <div class="flex items-center justify-between gap-2"><b>{{agentLabel(item.agent_id)}} · {{index+1}}</b><button type="button" class="btn btn-danger" data-testid="plan-remove-stage" :disabled="assignments.filter(a=>a.agent_id===item.agent_id).length===1" @click="removeAssignment(item.id)">Remove stage</button></div>
           <label class="field">Stage<input data-testid="plan-stage" v-model="item.stage" maxlength="100"/></label>
           <label class="field">Completion gate<select data-testid="plan-completion-policy" v-model="item.completion_policy"><option value="runtime_completed">Continue on successful runtime completion</option><option value="manual">Pause for independent operator review</option></select></label>
           <label class="field">Stage task<textarea data-testid="plan-task" v-model="item.task" rows="3" maxlength="8000"/></label>

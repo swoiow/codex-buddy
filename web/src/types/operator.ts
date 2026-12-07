@@ -200,7 +200,7 @@ export interface StageAssignment {
 export type FailurePolicy = 'continue_independent' | 'stop_pending'
 export interface ExecutionPlan {
   id: string
-  version: 1 | 2
+  version: 2
   workspace_id: string
   objective: string
   failure_policy?: FailurePolicy

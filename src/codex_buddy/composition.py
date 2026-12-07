@@ -178,7 +178,7 @@ class Assignment:
     task: str
     acceptance: tuple[str, ...]
     depends_on: tuple[str, ...]
-    completion_policy: CompletionPolicy = CompletionPolicy.MANUAL
+    completion_policy: CompletionPolicy | None = None
 
     def __post_init__(self) -> None:
         """Validate and normalize local work without mutating the source payload."""
@@ -197,7 +197,8 @@ class Assignment:
             or len(set(self.depends_on)) != len(self.depends_on)
         ):
             raise ValueError("Invalid assignment dependencies")
-        object.__setattr__(self, "completion_policy", CompletionPolicy(self.completion_policy))
+        if self.completion_policy is not None:
+            object.__setattr__(self, "completion_policy", CompletionPolicy(self.completion_policy))
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -207,6 +208,8 @@ class Assignment:
             {"id", "agent_id", "stage", "task", "acceptance", "depends_on"},
             ("completion_policy",),
         )
+        if "completion_policy" in item and item["completion_policy"] is None:
+            raise ValueError("Invalid completion policy")
         if not isinstance(item["acceptance"], list) or not isinstance(item["depends_on"], list):
             raise ValueError("Invalid assignment collections")
         return cls(
@@ -216,6 +219,11 @@ class Assignment:
                 "depends_on": tuple(item["depends_on"]),
             }
         )
+
+    @property
+    def effective_completion_policy(self) -> CompletionPolicy:
+        """Resolve the execution default without changing reusable authored content."""
+        return self.completion_policy or CompletionPolicy.MANUAL
 
     def with_predecessor(self, assignment_id: str) -> Self:
         """Add a mandatory predecessor without changing the original object."""
@@ -232,7 +240,11 @@ class Assignment:
             "task": self.task,
             "acceptance": list(self.acceptance),
             "depends_on": list(self.depends_on),
-            "completion_policy": self.completion_policy.value,
+            **(
+                {"completion_policy": self.completion_policy.value}
+                if self.completion_policy is not None
+                else {}
+            ),
         }
 
 
@@ -389,7 +401,7 @@ class TeamComposition:
                 "role_id": role.id,
                 "role_name": role.name,
                 "stage": item.stage,
-                "completion_policy": item.completion_policy.value,
+                "completion_policy": item.effective_completion_policy.value,
             }
         return result
 

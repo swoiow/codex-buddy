@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.composition import compile_plan
+from codex_buddy.composition import SuperTeam
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.profiles import ProfileConflict, Profiles
@@ -103,14 +103,14 @@ def test_profile_edits_do_not_change_authorized_plan(tmp_path):
                 "objective": "Improve a speaking response",
                 **saved["content"],
             }
-            plan, manifest = compile_plan(authored)
+            team = SuperTeam.from_payload(authored)
             root = str(tmp_path.resolve())
-            provision.enqueue(manifest, root, plan=plan)
+            provision.enqueue_plan(team, root)
             revision = deepcopy(asset)
             revision["expected_revision"] = saved["revision"]
             revision["content"]["roles"][0]["base_prompt"] = "Use a different method."
             library.save(revision)
-            assert provision.read_plan(plan["id"])["plan"] == plan
+            assert provision.read_plan(str(team.id))["plan"] == team.to_payload()
             allocated = []
 
             async def create(workspace, selection):
