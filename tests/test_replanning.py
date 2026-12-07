@@ -8,7 +8,7 @@ from cells import json
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.replanning import Replanning
 from codex_buddy.store import Store
@@ -201,7 +201,7 @@ def test_hold_blocks_only_target_workflow_and_uncertain_work_cannot_revise(tmp_p
             with pytest.raises(ValueError):
                 replanning.apply(key, body)
             independent = jobs.enqueue(
-                {"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"}
+                JobRequest.from_payload({"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"})
             )
             assert jobs.claim("unrelated", "app-server")["id"] == independent["id"]
             assert jobs.get(review["id"])["state"] == "uncertain"

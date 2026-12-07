@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.store import Store
 
 
@@ -15,8 +15,8 @@ def job(**kw):
 def test_gate_and_early_completion():
     store = Store(":memory:")
     j = Jobs(store)
-    a = j.enqueue(job(role="backend"))
-    b = j.enqueue(job(role="auditor", depends_on=[a["id"]]))
+    a = j.enqueue(JobRequest.from_payload(job(role="backend")))
+    b = j.enqueue(JobRequest.from_payload(job(role="auditor", depends_on=[a["id"]])))
     assert j.claim("s", "app-server")["id"] == a["id"]
     assert j.claim("s", "app-server") is None
     j.completed("s", "turn", "completed")
@@ -31,11 +31,11 @@ def test_gate_and_early_completion():
 def test_uncertain_restart_blocks():
     s = Store(":memory:")
     j = Jobs(s)
-    a = j.enqueue(job())
+    a = j.enqueue(JobRequest.from_payload(job()))
     j.claim("s", "app-server")
     j = Jobs(s)
     assert j.get(a["id"])["state"] == "uncertain"
-    j.enqueue(job())
+    j.enqueue(JobRequest.from_payload(job()))
     assert j.claim("s", "app-server") is None
     s.close()
 
@@ -43,8 +43,8 @@ def test_uncertain_restart_blocks():
 def test_hook_single_predecessor():
     s = Store(":memory:")
     j = Jobs(s)
-    a = j.enqueue(job(transport="hook", after_turn="t"))
-    j.enqueue(job(transport="hook", after_turn="t"))
+    a = j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
+    j.enqueue(JobRequest.from_payload(job(transport="hook", after_turn="t")))
     assert j.claim("s", "hook", "wrong") is None
     assert j.claim("s", "hook", "t")["id"] == a["id"]
     j.uncertain(a["id"])
@@ -57,13 +57,13 @@ def test_idempotency_and_role():
     s = Store(":memory:")
     j = Jobs(s)
     data = job()
-    first = j.enqueue(data)
-    assert j.enqueue(data)["id"] == first["id"]
+    first = j.enqueue(JobRequest.from_payload(data))
+    assert j.enqueue(JobRequest.from_payload(data))["id"] == first["id"]
     assert len(j.list()) == 1
     with pytest.raises(ValueError):
-        j.enqueue({**data, "prompt": "changed"})
+        j.enqueue(JobRequest.from_payload({**data, "prompt": "changed"}))
     with pytest.raises(ValueError):
-        j.enqueue(job(role="unknown"))
+        j.enqueue(JobRequest.from_payload(job(role="unknown")))
     s.close()
 
 
@@ -74,8 +74,8 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
         jobs = Jobs(store)
         evidence = TurnEvidence(store)
         workflow = str(uuid4())
-        source = jobs.enqueue(job(session="a", workflow=workflow))
-        target = jobs.enqueue(job(session="b", workflow=workflow, depends_on=[source["id"]]))
+        source = jobs.enqueue(JobRequest.from_payload(job(session="a", workflow=workflow)))
+        target = jobs.enqueue(JobRequest.from_payload(job(session="b", workflow=workflow, depends_on=[source["id"]])))
         assert jobs.claim("a", "app-server")["id"] == source["id"]
         jobs.bind(source["id"], "turn")
         jobs.completed("a", "turn", "completed")

@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.planning import Planning, PlanningRequest, parse_proposal
 from codex_buddy.profiles import ProfileSaveRequest, Profiles
 from codex_buddy.provisioning import ThreadProvisioning
@@ -162,12 +162,12 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             assert len(jobs.list()) == 1
             with pytest.raises(ValueError):
                 jobs.enqueue(
-                    {
+                    JobRequest.from_payload({
                         "id": str(uuid4()),
                         "session": job["session"],
                         "prompt": "Execute",
                         "depends_on": [job["id"]],
-                    }
+                    })
                 )
         finally:
             store.close()

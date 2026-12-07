@@ -7,7 +7,7 @@ from cells import json
 
 from codex_buddy.composition import CompletionPolicy, ModelChoice, SuperTeam, TeamComposition
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs, render_prompt
+from codex_buddy.jobs import JobRequest, Jobs, render_prompt
 from codex_buddy.models import ModelSelection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
@@ -369,14 +369,9 @@ def test_selection_modes_and_completion_policy_have_one_authority():
         jobs = Jobs(store)
         with pytest.raises(ValueError):
             jobs.enqueue(
-                {
-                    "id": str(uuid4()),
-                    "session": "owned",
-                    "workflow": str(team.id),
-                    "prompt": "Execute the stage",
-                    "completion_policy": "manual",
-                },
-                assignment=metadata,
+                JobRequest(id=uuid4(), session="owned", workflow=team.id,
+                           prompt="Execute the stage", completion_policy=CompletionPolicy.MANUAL,
+                           assignment=metadata)
             )
         assert jobs.list() == []
     finally:

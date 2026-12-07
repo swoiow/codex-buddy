@@ -8,7 +8,7 @@ from websockets.asyncio.server import serve
 
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
+from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.model_catalog import ModelCatalog, read_models
 from codex_buddy.models import ModelSelection, verify_selection
 from codex_buddy.provisioning import ThreadProvisioning
@@ -197,7 +197,7 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             store = Store(":memory:")
             try:
                 jobs = Jobs(store)
-                job = jobs.enqueue({"id": str(uuid4()), "session": "owned", "prompt": "review"})
+                job = jobs.enqueue(JobRequest.from_payload({"id": str(uuid4()), "session": "owned", "prompt": "review"}))
                 ctx = SimpleNamespace(stopping=False)
                 with pytest.raises(ValueError):
                     await run_connection(
