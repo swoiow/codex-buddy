@@ -1,4 +1,4 @@
-"""Optional MCP fact retrieval with explicit deployment-owned provider allowlist.
+"""MCP fact retrieval with explicit deployment-owned provider allowlist.
 
 Provider tools must be read-only by server policy and credential scope. No
 external result automatically accepts a task or changes a workflow.
@@ -9,16 +9,9 @@ import hashlib
 import os
 from urllib.parse import urlsplit
 
-
-try:
-    import httpx2
-    from mcp import Client
-    from mcp.client.streamable_http import streamable_http_client
-except ImportError as exc:
-    # Optional installation is resolved once; configured adapters fail explicitly.
-    FACT_CLIENT_IMPORT_ERROR = exc
-else:
-    FACT_CLIENT_IMPORT_ERROR = None
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from .jobs import utcnow
 from .store import encode
@@ -85,11 +78,6 @@ async def retrieve(name, provider, arguments):
     """Read one allowlisted MCP tool with bounded arguments and time."""
     if not isinstance(arguments, dict) or len(encode(arguments).encode()) > 16000:
         raise ValueError("Invalid fact arguments")
-    if FACT_CLIENT_IMPORT_ERROR is not None:
-        raise ImportError(
-            "Install codex-buddy[facts] to enable MCP fact retrieval"
-        ) from FACT_CLIENT_IMPORT_ERROR
-
     token = os.environ[provider["token_env"]] if provider["token_env"] else None
     headers = {"Authorization": "Bearer " + token} if token else {}
     async with asyncio.timeout(15):

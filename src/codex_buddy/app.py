@@ -4,9 +4,10 @@ import asyncio
 import hmac
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from uuid import UUID
 
-from beeapi import AsyncApp, HTTPError
+from beeapi import AsyncApp, HTTPError, Request, Resources, ServiceContext, TaskStatus, WebSocket
 from cells import json
 
 from .approval import ApprovalBroker, ApprovalDecision
@@ -35,154 +36,147 @@ from .turns import ThreadConnections, control_turn
 from .workspaces import select_workspace
 
 
-def matches(actual, expected):
+def matches(actual: object, expected: str) -> bool:
     """Compare supplied and expected credentials in constant time."""
     return isinstance(actual, str) and hmac.compare_digest(actual.encode(), expected.encode())
 
 
-def create_app(config=None):
-    """Construct the Bee-ASGI application with configured lifecycle and routes."""
-    cfg = (config or Config.load()).validated()
-    catalog = cfg.workspace_catalog
-    schedules = prepare(cfg)
-    providers = prepare_providers(cfg.fact_providers)
-    fact_slots = asyncio.Semaphore(2)
-    model_catalog = ModelCatalog(
-        cfg.model_providers, lambda provider: discover_models(cfg, provider)
-    )
-    app = AsyncApp(max_body_bytes=128_000)
-    store = None
-    jobs = None
-    approvals = None
-    evidence = None
-    provisioning = None
-    profiles = None
-    planning = None
-    connections = ThreadConnections()
+class BuddyController:
+    """Own one application's configuration and lifespan-bound control-plane services."""
 
-    @app.resource("events")
+    def __init__(self, cfg: Config) -> None:
+        """Build immutable deployment bindings before any resource is started."""
+        self.cfg = cfg
+        self.catalog = cfg.workspace_catalog
+        self.schedules = prepare(cfg)
+        self.providers = prepare_providers(cfg.fact_providers)
+        self.fact_slots = asyncio.Semaphore(2)
+        self.model_catalog = ModelCatalog(cfg.model_providers, self.discover_provider_models)
+        self.connections = ThreadConnections()
+        self.store: Store
+        self.jobs: Jobs
+        self.approvals: ApprovalBroker
+        self.evidence: TurnEvidence
+        self.provisioning: ThreadProvisioning
+        self.profiles: Profiles
+        self.planning: Planning
+
+    async def discover_provider_models(self, provider: str | None) -> object:
+        """Discover only models authorized by the configured runtime."""
+        return await discover_models(self.cfg, provider)
+
     @asynccontextmanager
-    async def events_resource(resources):
-        nonlocal store, jobs, approvals, evidence, provisioning, profiles, planning
-        store = Store(cfg.database)
+    async def events_resource(self, resources: Resources):
+        self.store = Store(self.cfg.database)
         try:
-            jobs = Jobs(store)
-            profiles = Profiles(store)
-            approvals = ApprovalBroker(store, cfg.approval_timeout)
-            evidence = TurnEvidence(store)
-            provisioning = ThreadProvisioning(
-                store, jobs, cfg.managed_threads, catalog, cfg.app_server_url, cfg.model_providers
+            self.jobs = Jobs(self.store)
+            self.profiles = Profiles(self.store)
+            self.approvals = ApprovalBroker(self.store, self.cfg.approval_timeout)
+            self.evidence = TurnEvidence(self.store)
+            self.provisioning = ThreadProvisioning(
+                self.store, self.jobs, self.cfg.managed_threads, self.catalog, self.cfg.app_server_url, self.cfg.model_providers
             )
-            planning = Planning(jobs, evidence, provisioning.sessions, profiles)
-            yield store
+            self.planning = Planning(self.jobs, self.evidence, self.provisioning.sessions, self.profiles)
+            yield self.store
         finally:
-            store.close()
+            self.store.close()
 
-    @app.get("/health")
-    async def health(request):
+    async def health(self, request: Request) -> object:
         return {
             "status": "ok",
-            "mode": "write-enabled" if cfg.enable_write else "read-only",
-            "managed_threads": list(cfg.managed_threads),
+            "mode": "write-enabled" if self.cfg.enable_write else "read-only",
+            "managed_threads": list(self.cfg.managed_threads),
         }
 
-    @app.post("/api/v1/hooks")
-    async def hook(request):
-        if not matches(request.headers.get("authorization"), "Bearer " + cfg.hook_token):
+    async def hook(self, request: Request) -> object:
+        if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
             raise HTTPError(401, "Unauthorized")
         try:
-            event = validate_hook(await request.json(), cfg.capture_text)
+            event = validate_hook(await request.json(), self.cfg.capture_text)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid event") from None
-        return {"seq": store.append(event)["seq"]}
+        return {"seq": self.store.append(event)["seq"]}
 
-    def operator(request):
-        if not cfg.enable_write:
+    def self.operator(self, request: Request) -> None:
+        if not self.cfg.enable_write:
             raise HTTPError(403, "Write mode disabled")
-        if not matches(request.headers.get("authorization"), "Bearer " + cfg.operator_token):
+        if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.operator_token):
             raise HTTPError(401, "Unauthorized")
 
-    @app.get("/api/v1/capabilities")
-    async def product_capabilities(request):
-        operator(request)
-        return capabilities(cfg, catalog, providers)
+    async def product_capabilities(self, request: Request) -> object:
+        self.operator(request)
+        return capabilities(self.cfg, self.catalog, self.providers)
 
-    @app.post("/api/v1/models/discover")
-    async def models(request):
-        operator(request)
-        if not catalog:
+    async def models(self, request: Request) -> object:
+        self.operator(request)
+        if not self.catalog:
             raise HTTPError(403, "Model discovery is not enabled")
         data = await request.json()
         if not isinstance(data, dict) or set(data) != {"provider"}:
             raise HTTPError(400, "Specify provider or null")
         try:
-            return await model_catalog.list(data["provider"])
+            return await self.model_catalog.list(data["provider"])
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid provider or model catalog") from None
         except Exception:
             raise HTTPError(502, "Model discovery failed") from None
 
-    @app.get("/api/v1/threads")
-    async def threads(request):
-        operator(request)
+    async def threads(self, request: Request) -> object:
+        self.operator(request)
         return {
-            "threads": connections.list(),
-            "configured_threads": list(cfg.managed_threads),
-            "role_threads": dict(cfg.role_threads),
-            "default_thread": cfg.thread_id or None,
-            "capture_text": cfg.capture_text,
-            "approvals_enabled": cfg.enable_approvals,
+            "threads": self.connections.list(),
+            "configured_threads": list(self.cfg.managed_threads),
+            "role_threads": dict(self.cfg.role_threads),
+            "default_thread": self.cfg.thread_id or None,
+            "capture_text": self.cfg.capture_text,
+            "approvals_enabled": self.cfg.enable_approvals,
         }
 
-    @app.get("/api/v1/sessions")
-    async def managed_sessions(request):
-        operator(request)
-        return {"sessions": provisioning.sessions.list(connections.list())}
+    async def managed_sessions(self, request: Request) -> object:
+        self.operator(request)
+        return {"sessions": self.provisioning.sessions.list(self.connections.list())}
 
-    @app.post("/api/v1/sessions")
-    async def create_session(request):
-        operator(request)
-        if not catalog:
+    async def create_session(self, request: Request) -> object:
+        self.operator(request)
+        if not self.catalog:
             raise HTTPError(403, "Reusable sessions are not enabled")
         try:
             command = SessionCreateRequest.from_payload(await request.json())
-            model_catalog.authorize(command.selection)
-            return provisioning.enqueue_session(command)
+            self.model_catalog.authorize(command.selection)
+            return self.provisioning.enqueue_session(command)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid session or capacity exceeded") from None
 
-    @app.post("/api/v1/sessions/{session_id}/lifecycle")
-    async def session_lifecycle(request):
-        operator(request)
+    async def session_lifecycle(self, request: Request) -> object:
+        self.operator(request)
         try:
             data = await request.json()
             key = request.params["session_id"]
-            record = provisioning.sessions.get(key)
+            record = self.provisioning.sessions.get(key)
             if not record:
                 raise ValueError()
             live = next(
-                (item for item in connections.list() if item["thread_id"] == record["thread_id"]),
+                (item for item in self.connections.list() if item["thread_id"] == record["thread_id"]),
                 None,
             )
             match data:
                 case {"action": str(action), **unexpected} if not unexpected:
-                    return provisioning.sessions.transition(UUID(key), SessionAction(action), live)
+                    return self.provisioning.sessions.transition(UUID(key), SessionAction(action), live)
                 case _:
                     raise ValueError("Invalid lifecycle action")
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Invalid or blocked session lifecycle action") from None
 
-    @app.post("/api/v1/turns/control")
-    async def turn_control(request):
-        operator(request)
+    async def turn_control(self, request: Request) -> object:
+        self.operator(request)
         try:
             data = await request.json()
-            if provisioning.sessions.owns(data["thread_id"]) and not provisioning.sessions.eligible(
+            if self.provisioning.sessions.owns(data["thread_id"]) and not self.provisioning.sessions.eligible(
                 data["thread_id"]
             ):
                 raise ValueError("Session is not available")
             await control_turn(
-                connections,
+                self.connections,
                 data["thread_id"],
                 data["turn_id"],
                 data["action"],
@@ -194,31 +188,28 @@ def create_app(config=None):
             raise HTTPError(502, "Control outcome not confirmed; refresh before retry") from None
         return {"status": "acknowledged"}
 
-    @app.post("/api/v1/turns/evidence")
-    async def turn_evidence(request):
-        operator(request)
+    async def turn_evidence(self, request: Request) -> object:
+        self.operator(request)
         data = await request.json()
         if not isinstance(data, dict):
             raise HTTPError(400, "Invalid evidence lookup")
         thread_id, turn_id = data.get("thread_id"), data.get("turn_id")
-        if (thread_id not in cfg.managed_threads and not provisioning.owns(thread_id)) or (
+        if (thread_id not in self.cfg.managed_threads and not self.provisioning.owns(thread_id)) or (
             not isinstance(turn_id, str)
         ):
             raise HTTPError(400, "Invalid evidence target")
-        result = evidence.get(thread_id, turn_id, capture_text=cfg.capture_text)
+        result = self.evidence.get(thread_id, turn_id, capture_text=self.cfg.capture_text)
         if result is None:
             raise HTTPError(404, "No observed terminal turn")
         return result
 
-    @app.get("/api/v1/approvals")
-    async def approval_list(request):
-        operator(request)
-        return {"pending": approvals.list_pending(), "history": project(approvals.history())}
+    async def approval_list(self, request: Request) -> object:
+        self.operator(request)
+        return {"pending": self.approvals.list_pending(), "history": project(self.approvals.history())}
 
-    @app.post("/api/v1/approvals/decide")
-    async def approval_decide(request):
-        operator(request)
-        if not cfg.enable_approvals:
+    async def approval_decide(self, request: Request) -> object:
+        self.operator(request)
+        if not self.cfg.enable_approvals:
             raise HTTPError(403, "Manual approval mode disabled")
         try:
             data = await request.json()
@@ -229,170 +220,153 @@ def create_app(config=None):
                     "decision": str(decision),
                     **unexpected,
                 } if not unexpected:
-                    approvals.decide(approval_id, digest, ApprovalDecision(decision))
+                    self.approvals.decide(approval_id, digest, ApprovalDecision(decision))
                 case _:
                     raise ValueError("Invalid approval decision payload")
         except ValueError:
             raise HTTPError(409, "Invalid or expired approval") from None
         return {"status": "decision_recorded"}
 
-    @app.get("/api/v1/jobs")
-    async def list_jobs(request):
-        operator(request)
-        return {"jobs": jobs.list()}
+    async def list_jobs(self, request: Request) -> object:
+        self.operator(request)
+        return {"jobs": self.jobs.list()}
 
-    @app.post("/api/v1/jobs")
-    async def enqueue(request):
-        operator(request)
+    async def enqueue(self, request: Request) -> object:
+        self.operator(request)
         data = await request.json()
         try:
             command = JobRequest.from_payload(data)
             if command.workflow is not None or "workflow" in data:
                 raise ValueError("Use the team endpoint")
             if command.transport is JobTransport.APP_SERVER:
-                if command.session in cfg.managed_threads:
-                    role_thread = dict(cfg.role_threads).get(command.role)
+                if command.session in self.cfg.managed_threads:
+                    role_thread = dict(self.cfg.role_threads).get(command.role)
                     if role_thread and command.session != role_thread:
                         raise ValueError("Role binding changed")
-                elif not provisioning.sessions.eligible(command.session):
+                elif not self.provisioning.sessions.eligible(command.session):
                     raise ValueError("Session not available")
-            elif command.session in cfg.managed_threads or provisioning.owns(command.session):
+            elif command.session in self.cfg.managed_threads or self.provisioning.owns(command.session):
                 raise ValueError("Hook cannot target a managed thread")
-            return jobs.enqueue(command)
+            return self.jobs.enqueue(command)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid job or target") from None
 
-    @app.get("/api/v1/facts")
-    async def facts(request):
-        operator(request)
+    async def facts(self, request: Request) -> object:
+        self.operator(request)
         return {
-            "providers": [{"name": name, "tool": spec["tool"]} for name, spec in providers.items()]
+            "providers": [{"name": name, "tool": spec["tool"]} for name, spec in self.providers.items()]
         }
 
-    @app.post("/api/v1/facts/{provider}")
-    async def fact(request):
-        operator(request)
+    async def fact(self, request: Request) -> object:
+        self.operator(request)
         name = request.params["provider"]
-        spec = providers.get(name)
+        spec = self.providers.get(name)
         if not spec:
             raise HTTPError(404, "Unknown fact provider")
         arguments = await request.json()
         if not isinstance(arguments, dict):
             raise HTTPError(400, "Invalid arguments")
-        if fact_slots.locked():
+        if self.fact_slots.locked():
             raise HTTPError(429, "Fact retrieval busy")
-        async with fact_slots:
+        async with self.fact_slots:
             try:
                 return await retrieve(name, spec, arguments)
-            except ImportError:
-                raise HTTPError(503, "Install the optional facts extra") from None
             except Exception:
                 raise HTTPError(
                     502, "Fact retrieval failed; check local configuration and provider"
                 ) from None
 
-    @app.get("/api/v1/teams/dynamic")
-    async def dynamic_teams(request):
-        operator(request)
-        return {"enabled": bool(catalog), "workflows": provisioning.list()}
+    async def dynamic_teams(self, request: Request) -> object:
+        self.operator(request)
+        return {"enabled": bool(self.catalog), "workflows": self.provisioning.list()}
 
-    @app.post("/api/v1/teams/dynamic")
-    async def dynamic_team(request):
-        operator(request)
-        if not catalog:
+    async def dynamic_team(self, request: Request) -> object:
+        self.operator(request)
+        if not self.catalog:
             raise HTTPError(403, "Dynamic teams are not enabled")
         try:
             data = await request.json()
-            workspace = select_workspace(catalog, data)
+            workspace = select_workspace(self.catalog, data)
             selection = ModelSelection.from_payload(data.pop("selection", {}))
-            model_catalog.authorize(selection)
+            self.model_catalog.authorize(selection)
             manifest = WorkflowManifest.from_payload(data)
-            return provisioning.enqueue(manifest, workspace, selection)
+            return self.provisioning.enqueue(manifest, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
 
-    @app.get("/api/v1/profiles")
-    async def list_profiles(request):
-        operator(request)
-        return {"profiles": project(profiles.list())}
+    async def list_profiles(self, request: Request) -> object:
+        self.operator(request)
+        return {"profiles": project(self.profiles.list())}
 
-    @app.get("/api/v1/profiles/{profile_id}")
-    async def read_profile(request):
-        operator(request)
+    async def read_profile(self, request: Request) -> object:
+        self.operator(request)
         try:
-            result = profiles.get(UUID(request.params["profile_id"]))
+            result = self.profiles.get(UUID(request.params["profile_id"]))
         except (ValueError, TypeError, AttributeError):
             raise HTTPError(400, "Invalid profile identity") from None
         if result is None:
             raise HTTPError(404, "Unknown profile")
         return project(result)
 
-    @app.get("/api/v1/profiles/{profile_id}/revisions/{revision}")
-    async def read_profile_revision(request):
-        operator(request)
+    async def read_profile_revision(self, request: Request) -> object:
+        self.operator(request)
         try:
             revision = int(request.params["revision"])
-            result = profiles.get(UUID(request.params["profile_id"]), revision)
+            result = self.profiles.get(UUID(request.params["profile_id"]), revision)
         except (ValueError, TypeError, AttributeError):
             raise HTTPError(400, "Invalid profile revision") from None
         if result is None:
             raise HTTPError(404, "Unknown profile revision")
         return project(result)
 
-    @app.post("/api/v1/profiles")
-    async def save_profile(request):
-        operator(request)
+    async def save_profile(self, request: Request) -> object:
+        self.operator(request)
         try:
             command = ProfileSaveRequest.from_payload(await request.json())
-            return project(profiles.save(command))
+            return project(self.profiles.save(command))
         except ProfileConflict:
             raise HTTPError(409, "Profile revision conflict; reload before editing") from None
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid profile or capacity exceeded") from None
 
-    def planner_access(request):
-        operator(request)
-        if not catalog or not cfg.capture_text:
+    def self.planner_access(self, request: Request) -> None:
+        self.operator(request)
+        if not self.catalog or not self.cfg.capture_text:
             raise HTTPError(403, "Planning requires an authorized workspace and text capture")
 
-    @app.get("/api/v1/planning")
-    async def list_planning(request):
-        planner_access(request)
-        return {"requests": planning.list()}
+    async def list_planning(self, request: Request) -> object:
+        self.planner_access(request)
+        return {"requests": self.planning.list()}
 
-    @app.post("/api/v1/planning")
-    async def start_planning(request):
-        planner_access(request)
+    async def start_planning(self, request: Request) -> object:
+        self.planner_access(request)
         try:
             command = PlanningRequest.from_payload(await request.json())
-            return planning.enqueue(command, connections.list())
+            return self.planning.enqueue(command, self.connections.list())
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid planning request or session unavailable") from None
 
-    @app.get("/api/v1/planning/{planning_id}")
-    async def read_planning(request):
-        planner_access(request)
+    async def read_planning(self, request: Request) -> object:
+        self.planner_access(request)
         try:
-            result = planning.read(UUID(request.params["planning_id"]))
+            result = self.planning.read(UUID(request.params["planning_id"]))
         except (ValueError, TypeError, AttributeError):
             raise HTTPError(400, "Invalid planning identity") from None
         if result is None:
             raise HTTPError(404, "Unknown planning request")
         return result
 
-    @app.get("/api/v1/plans/{workflow_id}/revision")
-    async def read_revision(request):
-        operator(request)
+    async def read_revision(self, request: Request) -> object:
+        self.operator(request)
         try:
-            return Replanning(provisioning).read(UUID(request.params["workflow_id"]))
+            return Replanning(self.provisioning).read(UUID(request.params["workflow_id"]))
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Revision unavailable for this workflow") from None
 
-    @app.get("/api/v1/plans/{workflow_id}/revisions/{revision}")
-    async def read_revision_history(request):
-        operator(request)
+    async def read_revision_history(self, request: Request) -> object:
+        self.operator(request)
         try:
-            result = Replanning(provisioning).history(
+            result = Replanning(self.provisioning).history(
                 UUID(request.params["workflow_id"]), int(request.params["revision"])
             )
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -401,72 +375,66 @@ def create_app(config=None):
             raise HTTPError(404, "Unknown plan revision")
         return result
 
-    @app.post("/api/v1/plans/{workflow_id}/revision/control")
-    async def control_revision(request):
-        operator(request)
+    async def control_revision(self, request: Request) -> object:
+        self.operator(request)
         try:
-            return Replanning(provisioning).control(
+            return Replanning(self.provisioning).control(
                 UUID(request.params["workflow_id"]),
                 RevisionControl.from_payload(await request.json()),
             )
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Revision control blocked") from None
 
-    @app.post("/api/v1/plans/{workflow_id}/revision")
-    async def apply_revision(request):
-        operator(request)
+    async def apply_revision(self, request: Request) -> object:
+        self.operator(request)
         try:
-            return Replanning(provisioning).apply(
+            return Replanning(self.provisioning).apply(
                 UUID(request.params["workflow_id"]),
                 RevisionRequest.from_payload(await request.json()),
             )
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(409, "Revision blocked by stale boundary or invalid graph") from None
 
-    @app.post("/api/v1/plans")
-    async def submit_plan(request):
-        operator(request)
-        if not catalog:
+    async def submit_plan(self, request: Request) -> object:
+        self.operator(request)
+        if not self.catalog:
             raise HTTPError(403, "Adaptive composition is not enabled")
         try:
             data = await request.json()
-            workspace = select_workspace(catalog, data)
+            workspace = select_workspace(self.catalog, data)
             selection = ModelSelection.from_payload(data.pop("selection", {}))
-            model_catalog.authorize(selection)
+            self.model_catalog.authorize(selection)
             team = SuperTeam.from_payload(data)
             choices = {agent.resolve_selection(selection) for agent in team.composition.agents}
             for choice in choices - {selection, None}:
-                model_catalog.authorize(choice)
-            return provisioning.enqueue_plan(team, workspace, selection)
+                self.model_catalog.authorize(choice)
+            return self.provisioning.enqueue_plan(team, workspace, selection)
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
 
-    @app.get("/api/v1/plans/{workflow_id}")
-    async def read_plan(request):
-        operator(request)
-        result = provisioning.read_plan(request.params["workflow_id"])
+    async def read_plan(self, request: Request) -> object:
+        self.operator(request)
+        result = self.provisioning.read_plan(request.params["workflow_id"])
         if result is None:
             raise HTTPError(404, "Unknown execution plan")
         return result
 
-    @app.post("/api/v1/teams")
-    async def teams(request):
-        operator(request)
+    async def teams(self, request: Request) -> object:
+        self.operator(request)
         try:
             data = await request.json()
             if {"selection", "model", "provider", "modelProvider"} & data.keys():
                 raise ValueError("Configured roles use their existing runtime configuration")
             manifest = WorkflowManifest.from_payload(data)
-            if provisioning.get(str(manifest.id)):
+            if self.provisioning.get(str(manifest.id)):
                 raise ValueError("Workflow ID already used for dynamic provisioning")
-            return {"jobs": submit_team(jobs, cfg.role_threads, manifest)}
+            return {"jobs": submit_team(self.jobs, self.cfg.role_threads, manifest)}
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid team workflow") from None
 
-    @app.get("/api/v1/workflows/{workflow_id}/report")
-    async def workflow_report(request):
-        operator(request)
-        reports = WorkflowReports(jobs, evidence, provisioning, cfg)
+    async def workflow_report(self, request: Request) -> object:
+        self.operator(request)
+        reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
         try:
             result = reports.read(UUID(request.params["workflow_id"]))
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -475,11 +443,10 @@ def create_app(config=None):
             raise HTTPError(404, "Unknown workflow")
         return result
 
-    @app.post("/api/v1/workflows/{workflow_id}/summary")
-    async def queue_summary(request):
-        operator(request)
+    async def queue_summary(self, request: Request) -> object:
+        self.operator(request)
         data = await request.json()
-        reports = WorkflowReports(jobs, evidence, provisioning, cfg)
+        reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
         try:
             if not isinstance(data, dict) or set(data) != {"session"}:
                 raise ValueError()
@@ -489,20 +456,18 @@ def create_app(config=None):
                 409, "Summary blocked by source acceptance or target authority"
             ) from None
 
-    @app.post("/api/v1/jobs/{job_id}/review")
-    async def review(request):
-        operator(request)
+    async def review(self, request: Request) -> object:
+        self.operator(request)
         data = await request.json()
         try:
-            return jobs.review(request.params["job_id"], data["decision"], data["evidence"])
+            return self.jobs.review(request.params["job_id"], data["decision"], data["evidence"])
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid review") from None
 
-    @app.post("/api/v1/stop")
-    async def stop(request):
-        if not cfg.enable_write:
+    async def stop(self, request: Request) -> object:
+        if not self.cfg.enable_write:
             return {}
-        if not matches(request.headers.get("authorization"), "Bearer " + cfg.hook_token):
+        if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
             raise HTTPError(401, "Unauthorized")
         try:
             data = await request.json()
@@ -513,57 +478,15 @@ def create_app(config=None):
         return project(
             decide_continuation(
                 signal,
-                jobs,
-                managed=signal.session_id in cfg.managed_threads
-                or provisioning.owns(signal.session_id),
-                role_prompts=cfg.role_prompts,
+                self.jobs,
+                managed=signal.session_id in self.cfg.managed_threads
+                or self.provisioning.owns(signal.session_id),
+                role_prompts=self.cfg.role_prompts,
             )
         )
 
-    def register_thread(index, thread):
-        owned = replace(cfg, thread_id=thread)
-
-        @app.service(f"codex-{index}", depends_on=("events",))
-        async def codex(ctx, status):
-            await supervise(
-                ctx,
-                status,
-                owned,
-                store,
-                jobs,
-                connections,
-                approvals if cfg.enable_approvals else None,
-                evidence,
-            )
-
-    for index, thread in enumerate(cfg.managed_threads):
-        register_thread(index, thread)
-
-    if catalog:
-
-        @app.service("dynamic-team-provisioning", depends_on=("events",))
-        async def dynamic_team_service(ctx, status):
-            await provision_teams(
-                ctx,
-                status,
-                cfg,
-                store,
-                jobs,
-                connections,
-                evidence,
-                provisioning,
-                approvals=approvals if cfg.enable_approvals else None,
-            )
-
-    if schedules:
-
-        @app.service("scheduler", depends_on=("events",))
-        async def scheduler(ctx, status):
-            await schedule_service(ctx, status, cfg, jobs, schedules)
-
-    @app.websocket("/ws/v1/events")
-    async def stream(ws):
-        if not origin_allowed(ws.scope.get("headers", []), cfg.origins):
+    async def stream(self, ws: WebSocket) -> None:
+        if not origin_allowed(ws.scope.get("headers", []), self.cfg.origins):
             await ws.close(code=1008)
             return
         await ws.accept()
@@ -573,7 +496,7 @@ def create_app(config=None):
                 await ws.close(code=1008)
                 return
             auth = json.loads(first)
-            if not isinstance(auth, dict) or not matches(auth.get("token"), cfg.read_token):
+            if not isinstance(auth, dict) or not matches(auth.get("token"), self.cfg.read_token):
                 await ws.close(code=1008)
                 return
             after = auth.get("after", 0)
@@ -586,11 +509,87 @@ def create_app(config=None):
         # Read committed rows directly, so replay and live delivery share one cursor.
         # Bounded batches and send timeout isolate slow clients.
         while True:
-            batch = store.read(after)
+            batch = self.store.read(after)
             await asyncio.wait_for(ws.send_text(encode({"events": batch})), 5)
             if batch:
                 after = batch[-1]["seq"]
             else:
                 await asyncio.sleep(0.5)
 
+
+    async def codex_service(
+        self, ctx: ServiceContext, status: TaskStatus[None], *, owned: Config
+    ) -> None:
+        """Supervise one explicitly bound native thread."""
+        await supervise(
+            ctx, status, owned, self.store, self.jobs, self.connections,
+            self.approvals if self.cfg.enable_approvals else None, self.evidence,
+        )
+
+    async def dynamic_team_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
+        """Supervise allocation through the shared job ledger."""
+        await provision_teams(
+            ctx, status, self.cfg, self.store, self.jobs, self.connections,
+            self.evidence, self.provisioning,
+            approvals=self.approvals if self.cfg.enable_approvals else None,
+        )
+
+    async def scheduler(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
+        """Drive configured schedules through the existing ledger."""
+        await schedule_service(ctx, status, self.cfg, self.jobs, self.schedules)
+
+
+def create_app(config: Config | None = None) -> AsyncApp:
+    """Register explicit bound handlers on a fresh Bee-ASGI application."""
+    cfg = (config or Config.load()).validated()
+    controller = BuddyController(cfg)
+    app = AsyncApp(max_body_bytes=128_000)
+    app.resource("events")(controller.events_resource)
+    app.get("/health")(controller.health)
+    app.post("/api/v1/hooks")(controller.hook)
+    app.get("/api/v1/capabilities")(controller.product_capabilities)
+    app.post("/api/v1/models/discover")(controller.models)
+    app.get("/api/v1/threads")(controller.threads)
+    app.get("/api/v1/sessions")(controller.managed_sessions)
+    app.post("/api/v1/sessions")(controller.create_session)
+    app.post("/api/v1/sessions/{session_id}/lifecycle")(controller.session_lifecycle)
+    app.post("/api/v1/turns/control")(controller.turn_control)
+    app.post("/api/v1/turns/evidence")(controller.turn_evidence)
+    app.get("/api/v1/approvals")(controller.approval_list)
+    app.post("/api/v1/approvals/decide")(controller.approval_decide)
+    app.get("/api/v1/jobs")(controller.list_jobs)
+    app.post("/api/v1/jobs")(controller.enqueue)
+    app.get("/api/v1/facts")(controller.facts)
+    app.post("/api/v1/facts/{provider}")(controller.fact)
+    app.get("/api/v1/teams/dynamic")(controller.dynamic_teams)
+    app.post("/api/v1/teams/dynamic")(controller.dynamic_team)
+    app.get("/api/v1/profiles")(controller.list_profiles)
+    app.get("/api/v1/profiles/{profile_id}")(controller.read_profile)
+    app.get("/api/v1/profiles/{profile_id}/revisions/{revision}")(controller.read_profile_revision)
+    app.post("/api/v1/profiles")(controller.save_profile)
+    app.get("/api/v1/planning")(controller.list_planning)
+    app.post("/api/v1/planning")(controller.start_planning)
+    app.get("/api/v1/planning/{planning_id}")(controller.read_planning)
+    app.get("/api/v1/plans/{workflow_id}/revision")(controller.read_revision)
+    app.get("/api/v1/plans/{workflow_id}/revisions/{revision}")(controller.read_revision_history)
+    app.post("/api/v1/plans/{workflow_id}/revision/control")(controller.control_revision)
+    app.post("/api/v1/plans/{workflow_id}/revision")(controller.apply_revision)
+    app.post("/api/v1/plans")(controller.submit_plan)
+    app.get("/api/v1/plans/{workflow_id}")(controller.read_plan)
+    app.post("/api/v1/teams")(controller.teams)
+    app.get("/api/v1/workflows/{workflow_id}/report")(controller.workflow_report)
+    app.post("/api/v1/workflows/{workflow_id}/summary")(controller.queue_summary)
+    app.post("/api/v1/jobs/{job_id}/review")(controller.review)
+    app.post("/api/v1/stop")(controller.stop)
+    app.websocket("/ws/v1/events")(controller.stream)
+    for index, thread in enumerate(cfg.managed_threads):
+        app.service(f"codex-{index}", depends_on=("events",))(
+            partial(controller.codex_service, owned=replace(cfg, thread_id=thread))
+        )
+    if controller.catalog:
+        app.service("dynamic-team-provisioning", depends_on=("events",))(
+            controller.dynamic_team_service
+        )
+    if controller.schedules:
+        app.service("scheduler", depends_on=("events",))(controller.scheduler)
     return app
