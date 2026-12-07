@@ -30,6 +30,8 @@ class RevisionAction(StrEnum):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RevisionControl:
+    """A revision-bound dispatch control command."""
+
     action: RevisionAction
     expected_revision: int
 
@@ -53,6 +55,8 @@ class RevisionControl:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RevisionRequest:
+    """An immutable revision command containing replacement assignments."""
+
     id: UUID
     expected_revision: int
     boundary: str
