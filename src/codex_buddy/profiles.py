@@ -1,5 +1,7 @@
 """Explicit, non-executable role and team assets with immutable revisions."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Self
@@ -9,6 +11,7 @@ from cells import json
 
 from .composition import ModelChoice, RoleContent, TeamComposition, bounded_text
 from .jobs import utcnow
+from .store import Store
 from .wire import construct_record, encode
 
 
@@ -125,11 +128,22 @@ class ProfileRevision:
     content: ProfileContent
     updated: str
 
-class Profiles:
-    """Store explicitly saved assets; never enqueue or allocate runtime work."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProfileHeader:
+    """Public asset metadata without the saved prompt content."""
 
-    def __init__(self, store):
-        """Create an independent, additive revision table."""
+    id: UUID
+    revision: int
+    kind: ProfileKind
+    name: str
+    updated: str
+
+
+class ProfileRepository:
+    """Own SQL, row restoration and the profile write transaction."""
+
+    def __init__(self, store: Store):
+        """Create the profile persistence schema."""
         self.db = store.db
         with self.db:
             self.db.execute("""
@@ -140,10 +154,20 @@ class Profiles:
                 )
             """)
 
-    def list(self):
-        """Return bounded current metadata without all prompt bodies."""
-        return [
-            dict(row)
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Acquire the write lock before reading the revision head."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            yield
+
+    def list(self) -> tuple[ProfileHeader, ...]:
+        """Read current headers without loading prompt bodies."""
+        return tuple(
+            ProfileHeader(
+                id=UUID(row["id"]), revision=row["revision"],
+                kind=ProfileKind(row["kind"]), name=row["name"], updated=row["updated"],
+            )
             for row in self.db.execute("""
                 SELECT p.id,p.revision,p.kind,p.name,p.updated
                 FROM profile_revisions p
@@ -152,10 +176,10 @@ class Profiles:
                 )
                 ORDER BY p.updated DESC,p.id
             """)
-        ]
+        )
 
     def get(self, profile_id: UUID, revision: int | None = None) -> ProfileRevision | None:
-        """Restore the latest or an exact immutable revision at the SQL boundary."""
+        """Restore exactly one revision from the persistence boundary."""
         key = str(profile_id)
         if revision is None:
             row = self.db.execute(
@@ -171,22 +195,43 @@ class Profiles:
             return None
         kind = ProfileKind(row["kind"])
         return ProfileRevision(
-            id=UUID(row["id"]),
-            revision=row["revision"],
-            kind=kind,
-            name=row["name"],
-            content=_decode_content(kind, json.loads(row["content"])),
-            updated=row["updated"],
+            id=UUID(row["id"]), revision=row["revision"], kind=kind, name=row["name"],
+            content=_decode_content(kind, json.loads(row["content"])), updated=row["updated"],
         )
+
+    def count(self) -> int:
+        """Count distinct assets rather than revisions."""
+        return self.db.execute("SELECT COUNT(DISTINCT id) FROM profile_revisions").fetchone()[0]
+
+    def append(self, revision: ProfileRevision) -> None:
+        """Write an authorized revision within the caller's transaction."""
+        self.db.execute(
+            "INSERT INTO profile_revisions VALUES(?,?,?,?,?,?)",
+            (str(revision.id), revision.revision, revision.kind.value, revision.name,
+             encode(revision.content), revision.updated),
+        )
+
+
+class Profiles:
+    """Own reusable asset policy and CAS, without issuing SQL."""
+
+    def __init__(self, store: Store):
+        """Bind the profile persistence boundary."""
+        self.repository = ProfileRepository(store)
+
+    def list(self) -> tuple[ProfileHeader, ...]:
+        """Read current public asset metadata."""
+        return self.repository.list()
+
+    def get(self, profile_id: UUID, revision: int | None = None) -> ProfileRevision | None:
+        """Read the latest or an immutable revision."""
+        return self.repository.get(profile_id, revision)
 
     def save(self, request: ProfileSaveRequest) -> ProfileRevision:
         """Append one compare-and-swap revision; exact retry has no side effect."""
-        key = str(request.id)
         expected = request.expected_revision
-        with self.db:
-            # @AI: Acquire the write lock before reading the CAS head.
-            self.db.execute("BEGIN IMMEDIATE")
-            current = self.get(request.id)
+        with self.repository.transaction():
+            current = self.repository.get(request.id)
             if current is not None:
                 if current.kind is not request.kind:
                     raise ProfileConflict("Profile kind is immutable")
@@ -197,31 +242,13 @@ class Profiles:
                     raise ProfileConflict("Profile revision changed")
             elif expected:
                 raise ProfileConflict("Profile does not exist")
-            else:
-                count = self.db.execute(
-                    "SELECT COUNT(DISTINCT id) FROM profile_revisions"
-                ).fetchone()[0]
-                if count >= MAX_PROFILES:
-                    raise ValueError("Profile capacity exceeded")
+            elif self.repository.count() >= MAX_PROFILES:
+                raise ValueError("Profile capacity exceeded")
             if expected >= MAX_REVISIONS:
                 raise ValueError("Profile revision capacity exceeded")
             revision = ProfileRevision(
-                id=request.id,
-                revision=expected + 1,
-                kind=request.kind,
-                name=request.name,
-                content=request.content,
-                updated=utcnow(),
+                id=request.id, revision=expected + 1, kind=request.kind, name=request.name,
+                content=request.content, updated=utcnow(),
             )
-            self.db.execute(
-                "INSERT INTO profile_revisions VALUES(?,?,?,?,?,?)",
-                (
-                    key,
-                    revision.revision,
-                    revision.kind.value,
-                    revision.name,
-                    encode(revision.content),
-                    revision.updated,
-                ),
-            )
+            self.repository.append(revision)
             return revision

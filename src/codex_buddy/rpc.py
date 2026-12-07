@@ -14,7 +14,7 @@ from .jobs import render_prompt, utcnow
 from .model_catalog import read_models
 from .models import ModelSelection, runtime_params, verify_selection
 from .protocol import ThreadSnapshot, require_request, verify_native_thread, verify_readonly_thread
-from .store import encode
+from .wire import encode, project
 
 
 class RpcError(RuntimeError):
@@ -105,7 +105,7 @@ class Rpc:
             item = broker.register(request)
         if item is None:
             reply = request.reply(ApprovalDecision.DECLINE)
-            await self.ws.send(encode({"id": key, "result": reply.to_payload()}))
+            await self.ws.send(encode({"id": key, "result": project(reply)}))
             return
 
         async def send(result):

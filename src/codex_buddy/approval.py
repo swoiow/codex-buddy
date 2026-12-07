@@ -10,7 +10,7 @@ from uuid import uuid7
 from cells import json
 
 from .jobs import utcnow
-from .store import encode
+from .wire import construct_record, encode, project
 
 
 class ApprovalMethod(StrEnum):
@@ -28,60 +28,94 @@ class ApprovalDecision(StrEnum):
     DECLINE = "decline"
 
 
-def _paths(value: object) -> tuple[str, ...] | None:
-    """Decode an optional native read/write path list without rewriting paths."""
-    if value is None:
-        return None
-    if not isinstance(value, list) or any(
-        not isinstance(path, str) or not path or "\x00" in path for path in value
-    ):
-        raise ValueError("Unsupported filesystem permission paths")
-    return tuple(value)
+def decode_path_list(value: object) -> tuple[str, ...] | None:
+    """Decode a native JSON path array at ingress without coercing scalar values."""
+    match value:
+        case None:
+            return None
+        case list() as values:
+            result: list[str] = []
+            for path in values:
+                match path:
+                    case str(text) if text and "\x00" not in text:
+                        result.append(text)
+                    case _:
+                        raise ValueError("Unsupported filesystem permission path")
+            return tuple(result)
+        case _:
+            raise ValueError("Filesystem permission paths must be an array")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class PermissionGrant:
-    """Supported turn-scoped permission subset, detached from the wire payload."""
+class NetworkGrant:
+    """The supported native network grant."""
 
-    network_enabled: bool | None = None
+    enabled: bool
+
+    @classmethod
+    def decode(cls, *, enabled: object = None) -> Self | None:
+        """Decode the one supported network field, without truthiness coercion."""
+        match enabled:
+            case None:
+                return None
+            case True | False:
+                return cls(enabled=enabled)
+            case _:
+                raise ValueError("Network permission requires a boolean")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FilesystemGrant:
+    """Exact requested paths; never widen or rewrite an authorization."""
+
     read: tuple[str, ...] | None = None
     write: tuple[str, ...] | None = None
 
     @classmethod
-    def from_payload(cls, data: object) -> Self:
-        """Decode supported fields; never echo unknown permission structures."""
-        if not isinstance(data, dict) or not data or data.keys() - {"network", "fileSystem"}:
-            raise ValueError("Unsupported permission profile; decline instead")
-        network = data.get("network")
-        filesystem = data.get("fileSystem")
-        enabled = None
-        read = write = None
-        if network is not None:
-            if not isinstance(network, dict) or network.keys() - {"enabled"}:
-                raise ValueError("Unsupported network permissions")
-            enabled = network.get("enabled")
-            if enabled is not None and type(enabled) is not bool:
-                raise ValueError("Network permission requires a boolean")
-        if filesystem is not None:
-            if not isinstance(filesystem, dict) or filesystem.keys() - {"read", "write"}:
-                raise ValueError("Unsupported filesystem permissions")
-            read, write = _paths(filesystem.get("read")), _paths(filesystem.get("write"))
-        if enabled is not True and not read and not write:
-            raise ValueError("No supported permission grant; decline instead")
-        return cls(network_enabled=enabled, read=read, write=write)
+    def decode(cls, *, read: object = None, write: object = None) -> Self:
+        """Decode the supported filesystem fields at the native boundary."""
+        return cls(read=decode_path_list(read), write=decode_path_list(write))
 
-    def to_payload(self) -> dict[str, object]:
-        """Serialize only the validated permission fields without adding privileges."""
+    def to_dict(self) -> dict[str, object]:
+        """Omit absent native fields; Cells serializes the path tuples."""
         result = {}
-        if self.network_enabled is not None:
-            result["network"] = {"enabled": self.network_enabled}
-        if self.read is not None or self.write is not None:
-            filesystem = {}
-            if self.read is not None:
-                filesystem["read"] = list(self.read)
-            if self.write is not None:
-                filesystem["write"] = list(self.write)
-            result["fileSystem"] = filesystem
+        if self.read is not None:
+            result["read"] = self.read
+        if self.write is not None:
+            result["write"] = self.write
+        return result
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PermissionGrant:
+    """An explicit turn-scoped permission grant, independent of raw parameters."""
+
+    network: NetworkGrant | None = None
+    filesystem: FilesystemGrant | None = None
+
+    @classmethod
+    def from_payload(cls, data: object) -> Self:
+        """Bind native permission fields by name; unknown fields are rejected."""
+        return construct_record(cls.decode, data)
+
+    @classmethod
+    def decode(cls, *, network: object = None, fileSystem: object = None) -> Self:
+        """Decode the supported native permission variants exactly once."""
+        net = construct_record(NetworkGrant.decode, network) if network is not None else None
+        fs = construct_record(FilesystemGrant.decode, fileSystem) if fileSystem is not None else None
+        if not (net and net.enabled) and not (fs and (fs.read or fs.write)):
+            raise ValueError("No supported permission grant; decline instead")
+        return cls(network=net, filesystem=fs)
+
+    def to_dict(self) -> dict[str, object]:
+        """Map native field names and omit absent grants; Cells encodes the values."""
+        result = {}
+        if self.network is not None:
+            result["network"] = self.network
+        if self.filesystem is not None and (
+            self.filesystem.read is not None or self.filesystem.write is not None
+        ):
+            result["fileSystem"] = self.filesystem
         return result
 
 
@@ -93,18 +127,18 @@ class ApprovalReply:
     decision: ApprovalDecision
     grant: PermissionGrant | None = None
 
-    def to_payload(self) -> dict[str, object]:
+    def to_dict(self) -> dict[str, object]:
         """Encode the native response without session-wide grants."""
         if self.method is ApprovalMethod.PERMISSION:
             return {
                 "permissions": (
-                    self.grant.to_payload()
+                    self.grant
                     if self.decision is ApprovalDecision.ACCEPT and self.grant is not None
                     else {}
                 ),
                 "scope": "turn",
             }
-        return {"decision": self.decision.value}
+        return {"decision": self.decision}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -289,7 +323,7 @@ class ApprovalBroker:
                 reply = item.request.reply(ApprovalDecision.DECLINE)
                 self._record(item, "expired", reply.decision.value)
             decision = reply.decision.value
-            result = reply.to_payload()
+            result = project(reply)
             self._record(item, "sending", decision)
             sending = True
             await send(result)

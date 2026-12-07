@@ -308,7 +308,7 @@ def create_app(config=None):
     @app.get("/api/v1/profiles")
     async def list_profiles(request):
         operator(request)
-        return {"profiles": profiles.list()}
+        return {"profiles": project(profiles.list())}
 
     @app.get("/api/v1/profiles/{profile_id}")
     async def read_profile(request):
