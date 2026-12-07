@@ -35,3 +35,7 @@ class EvidenceUnavailable(BuddyError, ValueError):
 
 class JobConflict(BuddyError, ValueError):
     """Job state, dependency or immutable identity conflicts with the command."""
+
+
+class SessionConflict(BuddyError, ValueError):
+    """The requested session action conflicts with current ownership or state."""

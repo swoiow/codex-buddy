@@ -7,6 +7,7 @@ from cells import json
 
 from .binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from .composition import SuperTeam
+from .errors import SessionConflict
 from .jobs import utcnow
 from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
@@ -87,7 +88,7 @@ class ThreadProvisioning:
             )
             self.db.execute("UPDATE thread_provisions SET state='uncertain' WHERE state='creating'")
 
-        self.sessions = ManagedSessions(self.db, catalog or {}, runtime_url, providers)
+        self.sessions = ManagedSessions(store, catalog or {}, runtime_url, providers)
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
             raise ValueError("Static and provisioned thread ownership overlap")
 
@@ -234,7 +235,7 @@ class ThreadProvisioning:
             or thread_id in self.reserved_threads
             or self.owns(thread_id)
         ):
-            raise ValueError("Invalid or duplicate provisioned thread")
+            raise SessionConflict("Invalid or duplicate provisioned thread")
         return thread_id
 
     def enqueue_plan(

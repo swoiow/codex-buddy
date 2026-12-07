@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.errors import EvidenceUnavailable
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.store import Store
@@ -92,7 +93,7 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
 
             async def request(self, method, params):
                 if not available:
-                    raise ValueError("History unavailable")
+                    raise EvidenceUnavailable("History unavailable")
                 return {
                     "data": [
                         {
