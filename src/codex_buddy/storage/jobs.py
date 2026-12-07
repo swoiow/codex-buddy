@@ -1,6 +1,6 @@
 """SQLite dispatch ledger and row restoration."""
 
-from sqlite3 import Connection, Row
+from sqlite3 import Row
 from uuid import UUID
 
 from cells import json
@@ -9,15 +9,16 @@ from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import AssignmentMetadata, CompletionPolicy, FailurePolicy
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState, JobTransport
+from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
 
 class JobRepository:
     """Own all job ledger SQL and restore canonical records; never decide business policy."""
 
-    def __init__(self, db: Connection) -> None:
+    def __init__(self, store: Database) -> None:
         """Bind the existing ledger connection without a second transaction owner."""
-        self.db = db
+        self.db = store.db
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs(
           id TEXT PRIMARY KEY, session TEXT NOT NULL, transport TEXT NOT NULL,

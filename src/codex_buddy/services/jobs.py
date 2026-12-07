@@ -28,7 +28,7 @@ class Jobs:
         """Bind the ledger repository and recover ambiguous dispatches."""
         self.store = store
         self.transaction = store.transaction
-        self.job_repository = JobRepository(store.db)
+        self.job_repository = JobRepository(store)
         self.recover()
 
     def recover(self, transport: JobTransport | None = None, session: str | None = None) -> None:

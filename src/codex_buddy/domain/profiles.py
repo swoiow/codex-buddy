@@ -30,7 +30,6 @@ type ProfileContent = RoleContent | TeamComposition
 
 
 def decode_profile_content(kind: ProfileKind, data: object) -> ProfileContent:
-    """Decode profile content according to its declared kind."""
     """Restore only the declared asset variant, never an executable team."""
     if kind is ProfileKind.ROLE:
         return construct_record(RoleContent, data)
