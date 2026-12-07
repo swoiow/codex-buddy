@@ -72,7 +72,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
             with pytest.raises(ValueError):
                 provision.enqueue_plan(revised, root)
             with pytest.raises(ValueError):
-                provision.enqueue(compile_team(team), root)
+                provision.enqueue(compile_team(team).to_payload(), root)
             assert len(provision.list()) == 1
         finally:
             store.close()
@@ -132,8 +132,8 @@ def test_single_custom_agent_needs_no_registry():
     authored["assignments"].pop()
     team = SuperTeam.from_payload(authored)
     manifest = compile_team(team)
-    assert len(manifest["steps"]) == len(team.composition.agents) == 1
-    assert not manifest["steps"][0]["depends_on"]
+    assert len(manifest.steps) == len(team.composition.agents) == 1
+    assert not manifest.steps[0].depends_on
 
 
 @pytest.mark.parametrize(

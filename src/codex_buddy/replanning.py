@@ -219,23 +219,20 @@ class Replanning:
                 raise ValueError("A removed stage identity cannot be reused")
             metadata = revised.composition.assignment_metadata()
             for name in set(old) - set(new):
-                self.jobs.revise_queued(stages[name]["id"], revision=revision + 1)
-            for step in manifest["steps"]:
-                name = step["id"]
+                self.jobs.supersede_queued(stages[name]["id"], revision=revision + 1)
+            for step in manifest.steps:
+                name = step.id
                 if name in accepted:
                     continue
                 session = allocated[new[name].agent_id]
-                deps = [ids[dep] for dep in step["depends_on"]]
-                policy = new[name].effective_completion_policy.value
+                deps = [ids[dep] for dep in step.depends_on]
                 if name in stages:
                     self.jobs.revise_queued(
                         ids[name],
-                        revision=revision + 1,
                         session=session,
-                        prompt=step["prompt"],
+                        prompt=step.prompt,
                         dependencies=deps,
                         assignment=metadata[name],
-                        completion_policy=policy,
                     )
                 else:
                     self.jobs.enqueue(
@@ -243,9 +240,8 @@ class Replanning:
                             "id": ids[name],
                             "session": session,
                             "workflow": key,
-                            "prompt": step["prompt"],
+                            "prompt": step.prompt,
                             "depends_on": deps,
-                            "completion_policy": policy,
                         },
                         commit=False,
                         assignment=metadata[name],

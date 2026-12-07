@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum, StrEnum, auto
-from typing import Self, TypedDict
+from typing import Self
 from uuid import UUID
 
 from .models import ModelSelection
@@ -39,15 +39,27 @@ class ModelChoice(Enum):
 type AgentSelection = ModelSelection | ModelChoice
 
 
-class AssignmentMetadata(TypedDict):
-    """Stable execution projection of a domain assignment."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AssignmentMetadata:
+    """Stable typed execution projection of one domain assignment."""
 
     assignment_id: str
     agent_id: str
     role_id: str
     role_name: str
     stage: str
-    completion_policy: str
+    completion_policy: CompletionPolicy
+
+    def to_payload(self) -> dict[str, str]:
+        """Serialize the execution evidence reference at the ledger boundary."""
+        return {
+            "assignment_id": self.assignment_id,
+            "agent_id": self.agent_id,
+            "role_id": self.role_id,
+            "role_name": self.role_name,
+            "stage": self.stage,
+            "completion_policy": self.completion_policy.value,
+        }
 
 
 def identity(value: object) -> str:
@@ -401,14 +413,14 @@ class TeamComposition:
         result = {}
         for item in self.assignments:
             role = self.role_for(item.agent_id)
-            result[item.id] = {
-                "assignment_id": item.id,
-                "agent_id": item.agent_id,
-                "role_id": role.id,
-                "role_name": role.name,
-                "stage": item.stage,
-                "completion_policy": item.effective_completion_policy.value,
-            }
+            result[item.id] = AssignmentMetadata(
+                assignment_id=item.id,
+                agent_id=item.agent_id,
+                role_id=role.id,
+                role_name=role.name,
+                stage=item.stage,
+                completion_policy=item.effective_completion_policy,
+            )
         return result
 
 

@@ -27,7 +27,7 @@ from .rpc import discover_models, supervise
 from .scheduler import prepare, schedule_service
 from .store import Store, encode
 from .summary import WorkflowReports
-from .team import submit_team, validate_workflow
+from .team import WorkflowManifest, submit_team
 from .turns import ThreadConnections, control_turn
 from .workspaces import select_workspace, workspace_catalog
 
@@ -446,10 +446,10 @@ def create_app(config=None):
             data = await request.json()
             if {"selection", "model", "provider", "modelProvider"} & data.keys():
                 raise ValueError("Configured roles use their existing runtime configuration")
-            workflow, _ = validate_workflow(data)
-            if provisioning.get(workflow):
+            manifest = WorkflowManifest.from_payload(data)
+            if provisioning.get(str(manifest.id)):
                 raise ValueError("Workflow ID already used for dynamic provisioning")
-            return {"jobs": submit_team(jobs, cfg.role_threads, data)}
+            return {"jobs": submit_team(jobs, cfg.role_threads, manifest)}
         except (ValueError, TypeError, KeyError, AttributeError):
             raise HTTPError(400, "Invalid team workflow") from None
 

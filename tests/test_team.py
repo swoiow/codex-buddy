@@ -4,7 +4,7 @@ import pytest
 
 from codex_buddy.jobs import Jobs
 from codex_buddy.store import Store
-from codex_buddy.team import submit_team
+from codex_buddy.team import WorkflowManifest, submit_team, workflow_job_id
 
 
 def test_independent_threads_and_join():
@@ -20,8 +20,9 @@ def test_independent_threads_and_join():
             {"id": "q", "role": "auditor", "prompt": "audit", "depends_on": ["b", "f"]},
         ],
     }
-    a, b, f, q = submit_team(jobs, bindings, workflow)
-    assert len(submit_team(jobs, bindings, workflow)) == 4
+    manifest = WorkflowManifest.from_payload(workflow)
+    a, b, f, q = submit_team(jobs, bindings, manifest)
+    assert len(submit_team(jobs, bindings, manifest)) == 4
     assert jobs.claim("b", "app-server") is None
 
     def accept(item, turn):
@@ -42,17 +43,24 @@ def test_independent_threads_and_join():
 def test_atomic_rollback():
     store = Store(":memory:")
     jobs = Jobs(store)
+    manifest = WorkflowManifest.from_payload(
+        {
+            "id": str(uuid4()),
+            "steps": [
+                {"id": "first", "role": "backend", "prompt": "valid"},
+                {"id": "second", "role": "backend", "prompt": "valid", "depends_on": ["first"]},
+            ],
+        }
+    )
+    existing = jobs.enqueue(
+        {
+            "id": workflow_job_id(manifest.id, "second"),
+            "session": "unrelated",
+            "prompt": "Unrelated task",
+        }
+    )
     with pytest.raises(ValueError):
-        submit_team(
-            jobs,
-            (("backend", "b"),),
-            {
-                "id": str(uuid4()),
-                "steps": [
-                    {"id": "first", "role": "backend", "prompt": "valid"},
-                    {"id": "second", "role": "backend", "prompt": "", "depends_on": ["first"]},
-                ],
-            },
-        )
-    assert jobs.list() == []
+        submit_team(jobs, (("backend", "b"),), manifest)
+    assert [job["id"] for job in jobs.list()] == [existing["id"]]
+    assert jobs.get(workflow_job_id(manifest.id, "first")) is None
     store.close()

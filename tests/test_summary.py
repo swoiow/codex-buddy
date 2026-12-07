@@ -11,7 +11,7 @@ from codex_buddy.jobs import Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
 from codex_buddy.summary import WorkflowReports
-from codex_buddy.team import submit_team
+from codex_buddy.team import WorkflowManifest, submit_team
 
 
 def config(database=":memory:"):
@@ -62,7 +62,7 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
     data = manifest()
     store, jobs, evidence, _, reports = context(cfg)
     try:
-        a, b = submit_team(jobs, cfg.role_threads, data)
+        a, b = submit_team(jobs, cfg.role_threads, WorkflowManifest.from_payload(data))
         key = data["id"]
         complete(jobs, a, "analysis-turn")
         assert reports.read(key)["source_counts"] == {"verifying": 1, "queued": 1}
@@ -88,7 +88,7 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
                 reports.enqueue(key, invalid)
         summary = reports.enqueue(key, cfg.thread_id)
         assert reports.enqueue(key, cfg.thread_id)["id"] == summary["id"]
-        assert len(submit_team(jobs, cfg.role_threads, data)) == 2
+        assert len(submit_team(jobs, cfg.role_threads, WorkflowManifest.from_payload(data))) == 2
         assert len(jobs.workflow_jobs(key)) == 3
         assert {item["job_id"] for item in jobs.handoff(summary)} == {a["id"], b["id"]}
         assert {item["evidence"] for item in jobs.handoff(summary)} == {
@@ -120,7 +120,7 @@ def test_failed_source_and_capture_policy():
     store, jobs, evidence, provision, reports = context(config())
     try:
         data = manifest()
-        a, b = submit_team(jobs, reports.cfg.role_threads, data)
+        a, b = submit_team(jobs, reports.cfg.role_threads, WorkflowManifest.from_payload(data))
         complete(jobs, a, "analysis-turn")
         assert evidence.register(a["session"], "analysis-turn", "completed", True)
 

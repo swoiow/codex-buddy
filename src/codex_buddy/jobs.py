@@ -6,7 +6,7 @@ from uuid import UUID
 
 from cells import json
 
-from .composition import MAX_PROMPT, CompletionPolicy, FailurePolicy
+from .composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy, FailurePolicy
 from .store import encode
 
 
@@ -104,7 +104,9 @@ class Jobs:
             )
         ]
 
-    def enqueue(self, data, *, commit=True, kind="task", assignment=None):
+    def enqueue(
+        self, data, *, commit=True, kind="task", assignment: AssignmentMetadata | None = None
+    ):
         """Validate and insert an idempotent, dependency-bound job."""
         key = str(UUID(data["id"]))
         session, transport = data["session"], data.get("transport", "app-server")
@@ -112,19 +114,24 @@ class Jobs:
         deps = data.get("depends_on", [])
         after_turn = data.get("after_turn")
         workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
-        policy = data.get("completion_policy", "manual")
-        if assignment is not None and (
-            not workflow or role != "operator" or transport != "app-server" or kind != "task"
-        ):
-            raise ValueError("Plan assignments require a workflow task")
-        metadata = encode(assignment) if assignment is not None else None
+        if assignment is not None:
+            if (
+                not workflow or role != "operator" or transport != "app-server" or kind != "task"
+                or "completion_policy" in data
+            ):
+                raise ValueError("Plan assignments own their completion policy and require a workflow task")
+            policy = assignment.completion_policy
+            metadata = encode(assignment.to_payload())
+        else:
+            policy = CompletionPolicy(data.get("completion_policy", "manual"))
+            metadata = None
         if kind not in ("task", "summary", "planner") or (
             kind == "summary"
             and (
                 not workflow
                 or role != "operator"
                 or transport != "app-server"
-                or policy != "manual"
+                or policy is not CompletionPolicy.MANUAL
                 or not deps
             )
         ):
@@ -134,11 +141,11 @@ class Jobs:
             or deps
             or role != "operator"
             or transport != "app-server"
-            or policy != "runtime_completed"
+            or policy is not CompletionPolicy.RUNTIME_COMPLETED
         ):
             raise ValueError("Invalid planner job")
-        if policy not in CompletionPolicy or (
-            policy == "runtime_completed"
+        if (
+            policy is CompletionPolicy.RUNTIME_COMPLETED
             and (
                 role != "operator" or transport != "app-server" or (workflow and assignment is None)
             )
@@ -367,18 +374,8 @@ class Jobs:
         else:
             self.db.execute("DELETE FROM workflow_holds WHERE workflow=?", (workflow,))
 
-    def revise_queued(
-        self,
-        key,
-        *,
-        revision,
-        session=None,
-        prompt=None,
-        dependencies=None,
-        assignment=None,
-        completion_policy=None,
-    ):
-        """Change only a never-dispatched job inside the existing revision transaction."""
+    def _require_queued_revision(self, key: str) -> None:
+        """Only a held, never-dispatched workflow task can change."""
         row = self.get(key)
         if (
             not row
@@ -389,27 +386,37 @@ class Jobs:
             or row["evidence"] is not None
         ):
             raise ValueError("Revision requires an untouched queued job")
-        if session is None:
-            result = self.db.execute(
-                "UPDATE jobs SET kind='superseded',state='cancelled',evidence=? "
-                "WHERE id=? AND state='queued' AND turn IS NULL",
-                ("Superseded by plan revision " + str(revision), key),
-            )
-        else:
-            if completion_policy not in CompletionPolicy:
-                raise ValueError("Invalid completion policy")
-            result = self.db.execute(
-                "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"
-                "completion_policy=? WHERE id=? AND state='queued' AND turn IS NULL",
-                (
-                    session,
-                    prompt,
-                    encode(dependencies),
-                    encode(assignment),
-                    completion_policy,
-                    key,
-                ),
-            )
+
+    def supersede_queued(self, key: str, *, revision: int) -> None:
+        """Cancel a replaced assignment inside the existing revision transaction."""
+        self._require_queued_revision(key)
+        result = self.db.execute(
+            "UPDATE jobs SET kind='superseded',state='cancelled',evidence=? "
+            "WHERE id=? AND state='queued' AND turn IS NULL",
+            ("Superseded by plan revision " + str(revision), key),
+        )
+        if result.rowcount != 1:
+            raise ValueError("Queued job changed during revision")
+
+    def revise_queued(
+        self,
+        key: str,
+        *,
+        session: str,
+        prompt: str,
+        dependencies: list[str],
+        assignment: AssignmentMetadata,
+    ) -> None:
+        """Replace future work with a precise typed assignment, never executed history."""
+        self._require_queued_revision(key)
+        result = self.db.execute(
+            "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"
+            "completion_policy=? WHERE id=? AND state='queued' AND turn IS NULL",
+            (
+                session, prompt, encode(dependencies), encode(assignment.to_payload()),
+                assignment.completion_policy.value, key,
+            ),
+        )
         if result.rowcount != 1:
             raise ValueError("Queued job changed during revision")
 

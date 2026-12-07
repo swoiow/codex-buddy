@@ -12,7 +12,7 @@ from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions
 from .store import encode
-from .team import WorkflowManifest, compile_team, submit_team, validate_workflow
+from .team import WorkflowManifest, compile_team, submit_team
 from .workspaces import canonical_root
 
 
@@ -247,21 +247,19 @@ class ThreadProvisioning:
 
     def enqueue(self, data, workspace, selection: ModelSelection | None = None):
         """Persist an explicit legacy workflow with independent per-step threads."""
-        workflow, steps = validate_workflow(data, max_steps=MAX_DYNAMIC_STEPS)
-        return self._enqueue_prepared(
-            {"id": workflow, "steps": steps}, workspace, selection, team=None
-        )
+        manifest = WorkflowManifest.from_payload(data, max_steps=MAX_DYNAMIC_STEPS)
+        return self._enqueue_prepared(manifest, workspace, selection, team=None)
 
     def _enqueue_prepared(
         self,
-        data: WorkflowManifest,
+        manifest: WorkflowManifest,
         workspace: str,
         selection: ModelSelection | None,
         *,
         team: SuperTeam | None,
     ):
         """Own allocation capacity and the immutable authorization transaction."""
-        workflow = data["id"]
+        workflow = str(manifest.id)
         shared = selection
         if team is not None:
             if self.workspace_ids and self.workspace_ids.get(workspace) != team.workspace_id:
@@ -271,8 +269,9 @@ class ThreadProvisioning:
         else:
             if shared is not None:
                 shared.authorize(self.providers)
-            owners = [step["id"] for step in data["steps"]]
-        manifest = encode(data)
+            owners = [step.id for step in manifest.steps]
+        payload = manifest.to_payload()
+        serialized_manifest = encode(payload)
         selected = encode(shared.as_dict() if shared else {})
         snapshot = encode(team.to_payload()) if team is not None else None
         with self.db:
@@ -289,7 +288,7 @@ class ThreadProvisioning:
                     json.loads(existing["plan"]) if existing["plan"] else None,
                     existing["runtime_url"],
                 ) != (
-                    data,
+                    payload,
                     workspace,
                     shared.as_dict() if shared else {},
                     team.to_payload() if team is not None else None,
@@ -308,7 +307,7 @@ class ThreadProvisioning:
                 "execution_mode,runtime_url) VALUES(?,?,?,'queued',?,?,?,?,?,?)",
                 (
                     workflow,
-                    manifest,
+                    serialized_manifest,
                     workspace,
                     now,
                     now,
@@ -352,6 +351,9 @@ class ThreadProvisioning:
         try:
             team = SuperTeam.from_payload(json.loads(row["plan"])) if row["plan"] else None
             mode = ExecutionMode(row["execution_mode"])
+            manifest = WorkflowManifest.from_payload(json.loads(row["manifest"]))
+            if str(manifest.id) != workflow:
+                raise ValueError("Stored manifest identity mismatch")
             shared = ModelSelection.from_payload(json.loads(row["selection"]))
             if team is not None:
                 bindings = team.composition.allocation_selections(shared, providers=self.providers)
@@ -364,7 +366,7 @@ class ThreadProvisioning:
                 and workspace in allowed_roots
                 and canonical_root(workspace) == workspace
             )
-        except ValueError:
+        except (ValueError, TypeError, KeyError, AttributeError):
             allowed = False
         if not allowed:
             with self.db:
@@ -380,11 +382,10 @@ class ThreadProvisioning:
                 (workflow,),
             )
         }
-        manifest = json.loads(row["manifest"])
         mapping = (
             team.composition.allocation_map()
             if team is not None
-            else {item["id"]: item["id"] for item in manifest["steps"]}
+            else {item.id: item.id for item in manifest.steps}
         )
         step = next((owner for owner in mapping.values() if owner in queued), None)
         if step is not None:
