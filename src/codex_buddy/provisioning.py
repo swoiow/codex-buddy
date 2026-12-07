@@ -1,39 +1,75 @@
 """Persist dynamic team thread allocation; execution stays in Jobs and Team."""
 
 import asyncio
-from dataclasses import replace
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, replace
+from functools import partial
+from sqlite3 import Row
+from uuid import UUID
 
 from cells import json
 
 from .binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from .composition import SuperTeam
-from .errors import SessionConflict
-from .jobs import utcnow
+from .errors import (
+    ProvisioningConflict, RuntimeProtocolError, RuntimeRejected, RuntimeTransportError,
+    SessionConflict,
+)
+from .jobs import Jobs, utcnow
 from .models import ModelSelection
 from .rpc import RpcConnection, ThreadRuntime, create_workspace_thread, supervise_connection
 from .sessions import ManagedSessions, SessionCreateRequest
 from .team import WorkflowManifest, compile_team, submit_team
+from .store import Store
 from .wire import encode, project
-from .workspaces import canonical_root
+from .workspaces import WorkspaceCatalog, canonical_root
 
 
 MAX_DYNAMIC_STEPS = 8
 MAX_PENDING_THREADS = 16
 
 
-class ThreadProvisioning:
-    """Persist workflow preparation and never replay ambiguous thread creation."""
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WorkflowRecord:
+    """Restored workflow authorization and preparation state."""
 
-    def __init__(
-        self, store, jobs, reserved_threads=(), catalog=None, runtime_url="", providers=()
-    ):
-        """Recover durable allocations without repeating external side effects."""
+    id: UUID
+    manifest: WorkflowManifest
+    workspace: str
+    state: str
+    created: str
+    updated: str
+    selection: ModelSelection | None
+    plan: SuperTeam | None
+    execution_mode: ExecutionMode
+    runtime_url: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProvisionRecord:
+    """One persisted native thread allocation."""
+
+    step: str
+    state: str
+    thread_id: str | None
+    recovery_error: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PreparingThread:
+    """Read-only preparation ownership projection."""
+
+    thread_id: str
+    workspace: str
+    runtime_url: str | None
+
+
+class WorkflowRepository:
+    """Own workflow and allocation SQL, including cross-domain read projections."""
+
+    def __init__(self, store: Store) -> None:
+        """Initialize and recover preparation storage."""
         self.db = store.db
-        self.jobs = jobs
-        self.providers = providers
-        self.runtime_url = runtime_url
-        self.reserved_threads = frozenset(reserved_threads)
-        self.workspace_ids = {item.path: key for key, item in (catalog or {}).items()}
         with self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS dynamic_workflows (
@@ -88,275 +124,334 @@ class ThreadProvisioning:
             )
             self.db.execute("UPDATE thread_provisions SET state='uncertain' WHERE state='creating'")
 
+
+    @staticmethod
+    def restore(row: Row) -> WorkflowRecord:
+        """Restore authorization objects at the persistence boundary."""
+        return WorkflowRecord(
+            id=UUID(row["id"]),
+            manifest=WorkflowManifest.from_payload(json.loads(row["manifest"])),
+            workspace=row["workspace"], state=row["state"], created=row["created"],
+            updated=row["updated"],
+            selection=ModelSelection.from_payload(json.loads(row["selection"])),
+            plan=SuperTeam.from_payload(json.loads(row["plan"])) if row["plan"] else None,
+            execution_mode=ExecutionMode(row["execution_mode"]), runtime_url=row["runtime_url"],
+        )
+
+    def get(self, key: str) -> WorkflowRecord | None:
+        """Restore an exact workflow by its external key."""
+        row = self.db.execute("SELECT * FROM dynamic_workflows WHERE id=?", (key,)).fetchone()
+        return self.restore(row) if row is not None else None
+
+    def next_queued(self) -> WorkflowRecord | None:
+        """Restore the next queued allocation authorization."""
+        row = self.db.execute(
+            "SELECT * FROM dynamic_workflows WHERE state='queued' ORDER BY created LIMIT 1"
+        ).fetchone()
+        return self.restore(row) if row is not None else None
+
+    def recent_ids(self) -> tuple[str, ...]:
+        """Read the bounded workflow projection identities."""
+        return tuple(row["id"] for row in self.db.execute(
+            "SELECT id FROM dynamic_workflows ORDER BY created DESC LIMIT 50"
+        ))
+
+    def latest_team(self, key: str, original: SuperTeam | None) -> tuple[SuperTeam | None, int]:
+        """Restore the latest authorized revision snapshot."""
+        row = self.db.execute(
+            "SELECT revision,plan FROM plan_revisions WHERE workflow=? ORDER BY revision DESC LIMIT 1",
+            (key,),
+        ).fetchone()
+        return (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"]) if row else (original, 1)
+
+    def allocations(self, key: str) -> tuple[ProvisionRecord, ...]:
+        """Restore all native allocation records of one workflow."""
+        return tuple(ProvisionRecord(**dict(row)) for row in self.db.execute(
+            "SELECT step,state,thread_id,recovery_error FROM thread_provisions WHERE workflow=?",
+            (key,),
+        ))
+
+    def owns(self, thread: str) -> bool:
+        """Read persistent thread ownership regardless of workflow state."""
+        return self.db.execute(
+            "SELECT 1 FROM thread_provisions WHERE thread_id=?", (thread,)
+        ).fetchone() is not None
+
+    def active_threads(self, workspace: str | None) -> list[str]:
+        """Read the active workflow dispatch/evidence projection without changing other domains."""
+        return [row["thread_id"] for row in self.db.execute("""
+            SELECT DISTINCT p.thread_id FROM thread_provisions p
+            JOIN dynamic_workflows w ON w.id=p.workflow
+            JOIN jobs j ON j.workflow=w.id AND j.session=p.thread_id
+            WHERE w.state='submitted' AND p.state='ready'
+            AND (? IS NULL OR w.workspace=?)
+            AND (
+                j.state NOT IN ('accepted','failed','cancelled')
+                OR EXISTS (
+                    SELECT 1 FROM turn_evidence e WHERE e.thread_id=p.thread_id
+                    AND e.state='queued'
+                )
+            )
+        """, (workspace, workspace))]
+
+    def preparing_threads(self) -> tuple[PreparingThread, ...]:
+        """Restore ready-but-not-submitted allocation bindings."""
+        return tuple(PreparingThread(**dict(row)) for row in self.db.execute(
+            "SELECT p.thread_id,w.workspace,w.runtime_url FROM thread_provisions p "
+            "JOIN dynamic_workflows w ON w.id=p.workflow "
+            "WHERE w.state='queued' AND p.state='ready'"
+        ))
+
+    def preparing_count(self) -> int:
+        """Count allocated/reserved records awaiting workflow submission."""
+        return self.db.execute("""
+            SELECT COUNT(*) FROM thread_provisions p
+            JOIN dynamic_workflows w ON w.id=p.workflow
+            WHERE w.state IN ('queued','uncertain')
+        """).fetchone()[0]
+
+    def insert(
+        self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None,
+        team: SuperTeam | None, runtime_url: str, owners: list[str],
+    ) -> None:
+        """Persist the already-authorized immutable plan and allocation reservations."""
+        key = str(manifest.id)
+        now = utcnow()
+        self.db.execute(
+            "INSERT INTO dynamic_workflows "
+            "(id,manifest,workspace,state,created,updated,selection,plan,"
+            "execution_mode,runtime_url) VALUES(?,?,?,'queued',?,?,?,?,?,?)",
+            (
+                key, encode(manifest), workspace, now, now,
+                encode(selection if selection is not None else {}),
+                encode(team) if team is not None else None,
+                (ExecutionMode.NATIVE if team is not None else ExecutionMode.READ_ONLY).value,
+                runtime_url,
+            ),
+        )
+        self.db.executemany(
+            "INSERT INTO thread_provisions(workflow,step,state,thread_id) VALUES(?,?,'queued',NULL)",
+            [(key, owner) for owner in owners],
+        )
+
+    def state(self, key: str, state: str) -> None:
+        """Persist the service-selected preparation state."""
+        self.db.execute(
+            "UPDATE dynamic_workflows SET state=?,updated=? WHERE id=?", (state, utcnow(), key)
+        )
+
+    def allocation_state(self, key: str, step: str, state: str) -> None:
+        """Persist the durable allocation transition before an external call."""
+        self.db.execute(
+            "UPDATE thread_provisions SET state=? WHERE workflow=? AND step=?", (state, key, step)
+        )
+
+    def bind(self, key: str, step: str, thread: str) -> None:
+        """Persist the successful native thread allocation."""
+        self.db.execute(
+            "UPDATE thread_provisions SET state='ready',thread_id=? WHERE workflow=? AND step=?",
+            (thread, key, step),
+        )
+
+    def block(self, thread: str, reason: str) -> None:
+        """Persist native recovery failure without altering ledger history."""
+        self.db.execute(
+            "UPDATE thread_provisions SET recovery_error=? WHERE thread_id=?", (reason, thread)
+        )
+
+    def binding(self, thread: str) -> tuple[WorkflowRecord, ProvisionRecord] | None:
+        """Restore workflow authorization and exact allocation owner."""
+        row = self.db.execute(
+            "SELECT workflow,step,state,thread_id,recovery_error FROM thread_provisions WHERE thread_id=?",
+            (thread,),
+        ).fetchone()
+        if row is None:
+            return None
+        workflow = self.get(row["workflow"])
+        if workflow is None:
+            raise RuntimeError("Allocation has no persisted workflow")
+        return workflow, ProvisionRecord(
+            step=row["step"], state=row["state"], thread_id=row["thread_id"],
+            recovery_error=row["recovery_error"],
+        )
+
+
+type ThreadAllocator = Callable[[str, ModelSelection | None], Awaitable[str]]
+
+
+class ThreadProvisioning:
+    """Authorize and coordinate thread allocation without accessing raw SQL."""
+
+    def __init__(
+        self, store: Store, jobs: Jobs, reserved_threads: Collection[str] = (),
+        catalog: WorkspaceCatalog | None = None, runtime_url: str = "",
+        providers: Collection[str] = (),
+    ) -> None:
+        """Bind shared persistence and explicit deployment authority."""
+        self.repository = WorkflowRepository(store)
+        self.transaction = store.transaction
+        self.jobs = jobs
+        self.providers = providers
+        self.runtime_url = runtime_url
+        self.reserved_threads = frozenset(reserved_threads)
+        self.workspace_ids = {item.path: key for key, item in (catalog or {}).items()}
         self.sessions = ManagedSessions(store, catalog or {}, runtime_url, providers)
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
-            raise ValueError("Static and provisioned thread ownership overlap")
+            raise ProvisioningConflict("Static and provisioned thread ownership overlap")
 
     def load_effective_team(
         self, workflow: str, original: SuperTeam | None
     ) -> tuple[SuperTeam | None, int]:
         """Restore the latest authorized domain snapshot without mutating history."""
-        row = self.db.execute(
-            "SELECT revision,plan FROM plan_revisions WHERE workflow=? "
-            "ORDER BY revision DESC LIMIT 1",
-            (workflow,),
-        ).fetchone()
-        return (
-            (SuperTeam.from_payload(json.loads(row["plan"])), row["revision"])
-            if row
-            else (original, 1)
-        )
+        return self.repository.latest_team(workflow, original)
 
-    def held(self, workflow):
+    def held(self, workflow: str) -> bool:
         """Report the durable claim gate for a workflow."""
         return self.jobs.workflow_held(workflow)
 
-    def get(self, workflow):
-        """Return preparation state and step assignments without prompt content."""
-        row = self.db.execute(
-            "SELECT id,state,created,updated,workspace,selection,plan,execution_mode,runtime_url "
-            "FROM dynamic_workflows WHERE id=?",
-            (workflow,),
-        ).fetchone()
+    def get(self, workflow: str) -> dict[str, object] | None:
+        """Project preparation state without leaking prompts or runtime paths."""
+        row = self.repository.get(workflow)
         if row is None:
             return None
-        result = dict(row)
-        result["workspace_id"] = self.workspace_ids.get(result.pop("workspace"))
-        runtime_url = result.pop("runtime_url")
-        result["runtime_available"] = runtime_url == self.runtime_url
-        result["selection"] = json.loads(result["selection"])
-        snapshot = result.pop("plan")
-        original = SuperTeam.from_payload(json.loads(snapshot)) if snapshot else None
-        team, revision = self.load_effective_team(workflow, original)
+        result = {
+            "id": str(row.id), "state": row.state, "created": row.created, "updated": row.updated,
+            "workspace_id": self.workspace_ids.get(row.workspace),
+            "runtime_available": row.runtime_url == self.runtime_url,
+            "selection": project(row.selection) if row.selection is not None else {},
+            "execution_mode": row.execution_mode.value,
+        }
+        team, revision = self.load_effective_team(workflow, row.plan)
         if team is not None:
             result.update(plan_revision=revision, held=self.held(workflow))
-        result["threads"] = [
-            dict(item)
-            for item in self.db.execute(
-                "SELECT step,state,thread_id,recovery_error FROM thread_provisions "
-                "WHERE workflow=?",
-                (workflow,),
-            )
-        ]
-        for thread in result["threads"]:
+        threads = project(self.repository.allocations(workflow))
+        for thread in threads:
             if not result["runtime_available"] and not thread["recovery_error"]:
                 thread["recovery_error"] = (
-                    "runtime_unverified" if runtime_url is None else "runtime_changed"
+                    "runtime_unverified" if row.runtime_url is None else "runtime_changed"
                 )
-        if team is not None:
-            composition = team.composition
-            shared = ModelSelection.from_payload(result["selection"])
-            for thread in result["threads"]:
+            if team is not None:
+                composition = team.composition
                 owner = thread["step"]
-                selected = composition.agent(owner).resolve_selection(shared)
+                selected = composition.agent(owner).resolve_selection(row.selection)
                 thread.update(
-                    agent_id=owner,
-                    role_name=composition.role_for(owner).name,
+                    agent_id=owner, role_name=composition.role_for(owner).name,
                     assignments=[item.id for item in composition.assignments_for(owner)],
                     selection=project(selected) if selected is not None else {},
                 )
+        result["threads"] = threads
         return result
 
-    def list(self):
+    def list(self) -> list[dict[str, object]]:
         """Return a bounded list of dynamic workflows."""
-        return [
-            self.get(row["id"])
-            for row in self.db.execute(
-                "SELECT id FROM dynamic_workflows ORDER BY created DESC LIMIT 50"
-            )
-        ]
+        return [self.get(key) for key in self.repository.recent_ids()]
 
-    def owns(self, thread_id):
-        """Identify persistently allocated threads, including inactive workflows."""
+    def owns(self, thread_id: str) -> bool:
+        """Identify owned threads, including inactive workflows."""
         return self.sessions.owns(thread_id) or (
-            isinstance(thread_id, str)
-            and self.db.execute(
-                "SELECT 1 FROM thread_provisions WHERE thread_id=?", (thread_id,)
-            ).fetchone()
-            is not None
+            isinstance(thread_id, str) and self.repository.owns(thread_id)
         )
 
-    def active_threads(self, workspace=None):
-        """Find submitted allocations still requiring the existing job supervisor."""
-        return [
-            row["thread_id"]
-            for row in self.db.execute(
-                """
-                SELECT DISTINCT p.thread_id FROM thread_provisions p
-                JOIN dynamic_workflows w ON w.id=p.workflow
-                JOIN jobs j ON j.workflow=w.id AND j.session=p.thread_id
-                WHERE w.state='submitted' AND p.state='ready'
-                AND (? IS NULL OR w.workspace=?)
-                AND (
-                    j.state NOT IN ('accepted','failed','cancelled')
-                    OR EXISTS (
-                        SELECT 1 FROM turn_evidence e WHERE e.thread_id=p.thread_id
-                        AND e.state='queued'
-                    )
-                )
-            """,
-                (workspace, workspace),
-            )
-        ]
+    def active_threads(self, workspace: str | None = None) -> list[str]:
+        """Find submitted allocations requiring a supervisor."""
+        return self.repository.active_threads(workspace)
 
-    def preparing_threads(self, allowed_roots):
-        """Keep fresh threads attached until their jobs are submitted atomically."""
+    def preparing_threads(self, allowed_roots: Collection[str]) -> set[str]:
+        """Keep fresh threads attached until the jobs are atomically submitted."""
         return {
-            row["thread_id"]
-            for row in self.db.execute(
-                "SELECT p.thread_id,w.workspace,w.runtime_url FROM thread_provisions p "
-                "JOIN dynamic_workflows w ON w.id=p.workflow "
-                "WHERE w.state='queued' AND p.state='ready'"
-            )
-            if row["workspace"] in allowed_roots and row["runtime_url"] == self.runtime_url
+            row.thread_id for row in self.repository.preparing_threads()
+            if row.workspace in allowed_roots and row.runtime_url == self.runtime_url
         }
 
-    def capacity_used(self):
-        """Count workflow allocations and reusable reservations against one limit."""
-        preparing = self.db.execute("""
-            SELECT COUNT(*) FROM thread_provisions p
-            JOIN dynamic_workflows w ON w.id=p.workflow
-            WHERE w.state IN ('queued','uncertain')
-        """).fetchone()[0]
-        return preparing + len(self.active_threads()) + self.sessions.capacity()
+    def capacity_used(self) -> int:
+        """Count workflow and reusable allocations against the one shared capacity."""
+        return self.repository.preparing_count() + len(self.active_threads()) + self.sessions.capacity()
 
-    def enqueue_session(self, request: SessionCreateRequest):
-        """Reserve a reusable thread within the same provisioning capacity."""
+    def enqueue_session(self, request: SessionCreateRequest) -> dict[str, object]:
+        """Reserve a reusable thread inside the same provisioning capacity."""
         return self.sessions.enqueue(
             request, capacity_available=self.capacity_used() < MAX_PENDING_THREADS
         )
 
-    async def allocate(self, workspace, create, selection: ModelSelection | None):
-        """Validate identity once for either allocation purpose."""
+    async def allocate(
+        self, workspace: str, selection: ModelSelection | None, *, create: ThreadAllocator
+    ) -> str:
+        """Validate the exact native identity returned by the authorized allocator."""
         thread_id = await create(workspace, selection)
         if (
-            not isinstance(thread_id, str)
-            or not 0 < len(thread_id) <= 256
-            or thread_id in self.reserved_threads
-            or self.owns(thread_id)
+            not isinstance(thread_id, str) or not 0 < len(thread_id) <= 256
+            or thread_id in self.reserved_threads or self.owns(thread_id)
         ):
             raise SessionConflict("Invalid or duplicate provisioned thread")
         return thread_id
 
     def enqueue_plan(
         self, team: SuperTeam, workspace: str, selection: ModelSelection | None = None
-    ):
-        """Persist a validated team and its execution projection together."""
+    ) -> dict[str, object]:
+        """Persist a validated team and execution projection together."""
         return self._enqueue_prepared(compile_team(team), workspace, selection, team=team)
 
     def enqueue(
         self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None = None
-    ):
+    ) -> dict[str, object]:
         """Persist an explicit workflow with independent per-step threads."""
         if len(manifest.steps) > MAX_DYNAMIC_STEPS:
-            raise ValueError("Dynamic workflow exceeds step capacity")
+            raise ProvisioningConflict("Dynamic workflow exceeds step capacity")
         return self._enqueue_prepared(manifest, workspace, selection, team=None)
 
     def _enqueue_prepared(
-        self,
-        manifest: WorkflowManifest,
-        workspace: str,
-        selection: ModelSelection | None,
-        *,
-        team: SuperTeam | None,
-    ):
-        """Own allocation capacity and the immutable authorization transaction."""
+        self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None,
+        *, team: SuperTeam | None,
+    ) -> dict[str, object]:
         workflow = str(manifest.id)
-        shared = selection
         if team is not None:
             if self.workspace_ids and self.workspace_ids.get(workspace) != team.workspace_id:
-                raise ValueError("Plan workspace binding changed")
-            team.composition.allocation_selections(shared, providers=self.providers)
+                raise ProvisioningConflict("Plan workspace binding changed")
+            team.composition.allocation_selections(selection, providers=self.providers)
             owners = list(dict.fromkeys(team.composition.allocation_map().values()))
         else:
-            if shared is not None:
-                shared.authorize(self.providers)
+            if selection is not None:
+                selection.authorize(self.providers)
             owners = [step.id for step in manifest.steps]
-        payload = project(manifest)
-        serialized_manifest = encode(payload)
-        selected = encode(project(shared) if shared is not None else {})
-        snapshot = encode(team) if team is not None else None
-        with self.db:
-            existing = self.db.execute(
-                "SELECT manifest,workspace,selection,plan,runtime_url "
-                "FROM dynamic_workflows WHERE id=?",
-                (workflow,),
-            ).fetchone()
-            if existing:
-                if (
-                    json.loads(existing["manifest"]),
-                    existing["workspace"],
-                    json.loads(existing["selection"]),
-                    json.loads(existing["plan"]) if existing["plan"] else None,
-                    existing["runtime_url"],
-                ) != (
-                    payload,
-                    workspace,
-                    project(shared) if shared is not None else {},
-                    project(team) if team is not None else None,
-                    self.runtime_url,
-                ):
-                    raise ValueError("Dynamic workflow idempotency conflict")
+        with self.transaction():
+            existing = self.repository.get(workflow)
+            if existing is not None:
+                if (existing.manifest, existing.workspace, existing.selection, existing.plan,
+                    existing.runtime_url) != (manifest, workspace, selection, team, self.runtime_url):
+                    raise ProvisioningConflict("Dynamic workflow idempotency conflict")
                 return self.get(workflow)
-            if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
-                raise ValueError("Workflow ID already used by a submitted team")
+            if self.jobs.workflow_count(manifest.id):
+                raise ProvisioningConflict("Workflow ID already used by a submitted team")
             if self.capacity_used() + len(owners) > MAX_PENDING_THREADS:
-                raise ValueError("Dynamic thread capacity exceeded")
-            now = utcnow()
-            self.db.execute(
-                "INSERT INTO dynamic_workflows "
-                "(id,manifest,workspace,state,created,updated,selection,plan,"
-                "execution_mode,runtime_url) VALUES(?,?,?,'queued',?,?,?,?,?,?)",
-                (
-                    workflow,
-                    serialized_manifest,
-                    workspace,
-                    now,
-                    now,
-                    selected,
-                    snapshot,
-                    (ExecutionMode.NATIVE if team is not None else ExecutionMode.READ_ONLY).value,
-                    self.runtime_url,
-                ),
-            )
-            self.db.executemany(
-                "INSERT INTO thread_provisions(workflow,step,state,thread_id) "
-                "VALUES(?,?,'queued',NULL)",
-                [(workflow, owner) for owner in owners],
-            )
+                raise ProvisioningConflict("Dynamic thread capacity exceeded")
+            self.repository.insert(manifest, workspace, selection, team, self.runtime_url, owners)
         return self.get(workflow)
 
-    def read_plan(self, workflow):
-        """Read the immutable authored plan without exposing local roots."""
-        row = self.db.execute(
-            "SELECT plan,selection FROM dynamic_workflows WHERE id=?", (workflow,)
-        ).fetchone()
-        if row is None or row["plan"] is None:
+    def read_plan(self, workflow: str) -> dict[str, object] | None:
+        """Read the immutable authorized plan without exposing local roots."""
+        row = self.repository.get(workflow)
+        if row is None or row.plan is None:
             return None
-        return {"plan": json.loads(row["plan"]), "selection": json.loads(row["selection"])}
+        return {
+            "plan": project(row.plan),
+            "selection": project(row.selection) if row.selection is not None else {},
+        }
 
-    async def advance(self, allowed_roots, create, *, create_native=None):
-        """Advance reusable or workflow provisioning through one allocator."""
-
-        async def allocate(workspace, selection):
-            return await self.allocate(workspace, create, selection)
-
-        if await self.sessions.advance(allowed_roots, allocate):
+    async def advance(
+        self, allowed_roots: Collection[str], create: ThreadAllocator, *,
+        create_native: ThreadAllocator | None = None,
+    ) -> None:
+        """Advance reusable or workflow preparation with durable uncertainty on failure."""
+        if await self.sessions.advance(allowed_roots, partial(self.allocate, create=create)):
             return
-        row = self.db.execute(
-            "SELECT * FROM dynamic_workflows WHERE state='queued' ORDER BY created LIMIT 1"
-        ).fetchone()
+        row = self.repository.next_queued()
         if row is None:
             return
-        workflow = row["id"]
-        workspace = row["workspace"]
+        workflow, workspace = str(row.id), row.workspace
+        team, mode, manifest, shared = row.plan, row.execution_mode, row.manifest, row.selection
         try:
-            team = SuperTeam.from_payload(json.loads(row["plan"])) if row["plan"] else None
-            mode = ExecutionMode(row["execution_mode"])
-            manifest = WorkflowManifest.from_payload(json.loads(row["manifest"]))
-            if str(manifest.id) != workflow:
-                raise ValueError("Stored manifest identity mismatch")
-            shared = ModelSelection.from_payload(json.loads(row["selection"]))
+            if manifest.id != row.id:
+                raise ProvisioningConflict("Stored manifest identity mismatch")
             if team is not None:
                 bindings = team.composition.allocation_selections(shared, providers=self.providers)
             else:
@@ -364,136 +459,98 @@ class ThreadProvisioning:
                     shared.authorize(self.providers)
                 bindings = {}
             allowed = (
-                row["runtime_url"] == self.runtime_url
-                and workspace in allowed_roots
+                row.runtime_url == self.runtime_url and workspace in allowed_roots
                 and canonical_root(workspace) == workspace
             )
-        except (ValueError, TypeError, KeyError, AttributeError):
+        except ValueError:
             allowed = False
         if not allowed:
-            with self.db:
-                self.db.execute(
-                    "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id=?",
-                    (utcnow(), workflow),
-                )
+            with self.transaction():
+                self.repository.state(workflow, "uncertain")
             return
-        queued = {
-            item["step"]
-            for item in self.db.execute(
-                "SELECT step FROM thread_provisions WHERE workflow=? AND state='queued'",
-                (workflow,),
-            )
-        }
+        allocations = self.repository.allocations(workflow)
+        queued = {item.step for item in allocations if item.state == "queued"}
         mapping = (
             team.composition.allocation_map()
-            if team is not None
-            else {item.id: item.id for item in manifest.steps}
+            if team is not None else {item.id: item.id for item in manifest.steps}
         )
         step = next((owner for owner in mapping.values() if owner in queued), None)
         if step is not None:
-            with self.db:
-                self.db.execute(
-                    "UPDATE thread_provisions SET state='creating' WHERE workflow=? AND step=?",
-                    (workflow, step),
-                )
+            with self.transaction():
+                self.repository.allocation_state(workflow, step, "creating")
             try:
                 allocator = create_native if mode is ExecutionMode.NATIVE else create
                 if allocator is None:
-                    raise ValueError("Native allocation is not configured")
+                    raise ProvisioningConflict("Native allocation is not configured")
                 selected = bindings.get(step, shared)
-                thread_id = await self.allocate(workspace, allocator, selected)
-                with self.db:
-                    self.db.execute(
-                        "UPDATE thread_provisions SET state='ready',thread_id=? "
-                        "WHERE workflow=? AND step=?",
-                        (thread_id, workflow, step),
-                    )
-            except (asyncio.CancelledError, Exception) as exc:
-                with self.db:
-                    self.db.execute(
-                        "UPDATE thread_provisions SET state='uncertain' "
-                        "WHERE workflow=? AND step=?",
-                        (workflow, step),
-                    )
-                    self.db.execute(
-                        "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id=?",
-                        (utcnow(), workflow),
-                    )
-                if isinstance(exc, asyncio.CancelledError):
-                    raise
+                thread_id = await self.allocate(workspace, selected, create=allocator)
+                with self.transaction():
+                    self.repository.bind(workflow, step, thread_id)
+            except (RuntimeTransportError, RuntimeRejected, RuntimeProtocolError,
+                    SessionConflict, ProvisioningConflict):
+                self._mark_uncertain(workflow, step)
+            except BaseException:
+                self._mark_uncertain(workflow, step)
+                raise
             return
         assignments = {
-            entry["step"]: entry["thread_id"]
-            for entry in self.db.execute(
-                "SELECT step,thread_id FROM thread_provisions WHERE workflow=? AND state='ready'",
-                (workflow,),
-            )
+            item.step: item.thread_id for item in allocations
+            if item.state == "ready" and item.thread_id is not None
         }
         try:
-            with self.db:
+            with self.transaction():
+                if any(owner not in assignments for owner in mapping.values()):
+                    raise ProvisioningConflict("Missing ready allocation")
                 self.jobs.authorize_failure_policy(
                     workflow, team.failure_policy if team is not None else None
                 )
                 submit_team(
-                    self.jobs,
-                    (),
-                    manifest,
+                    self.jobs, (), manifest,
                     step_threads={key: assignments[owner] for key, owner in mapping.items()},
-                    commit=False,
-                    assignments=(team.composition.assignment_metadata() if team else None),
+                    commit=False, assignments=(team.composition.assignment_metadata() if team else None),
                 )
-                self.db.execute(
-                    "UPDATE dynamic_workflows SET state='submitted',updated=? WHERE id=?",
-                    (utcnow(), workflow),
-                )
-        except (ValueError, TypeError, KeyError):
-            with self.db:
-                self.db.execute(
-                    "UPDATE dynamic_workflows SET state='failed',updated=? WHERE id=?",
-                    (utcnow(), workflow),
-                )
+                self.repository.state(workflow, "submitted")
+        except ValueError:
+            with self.transaction():
+                self.repository.state(workflow, "failed")
 
-    def mark_recovery_blocked(self, thread, reason):
-        """Persist a native recovery failure without changing job history."""
+    def _mark_uncertain(self, workflow: str, step: str) -> None:
+        with self.transaction():
+            self.repository.allocation_state(workflow, step, "uncertain")
+            self.repository.state(workflow, "uncertain")
+
+    def mark_recovery_blocked(self, thread: str, reason: str) -> None:
+        """Persist recovery failure without changing job history."""
         if self.sessions.owns(thread):
             self.sessions.mark_recovery_blocked(thread, reason)
         else:
-            with self.db:
-                self.db.execute(
-                    "UPDATE thread_provisions SET recovery_error=? WHERE thread_id=?",
-                    (reason, thread),
-                )
+            with self.transaction():
+                self.repository.block(thread, reason)
 
-    def binding_for_thread(self, thread):
-        """Resolve one typed binding from existing durable ownership records."""
+    def binding_for_thread(self, thread: str) -> RuntimeBinding:
+        """Resolve a typed native binding from its existing durable ownership."""
         session = self.sessions.binding_for_thread(thread)
         if session is not None:
             return session
-        row = self.db.execute(
-            "SELECT w.*,p.step,p.recovery_error FROM dynamic_workflows w "
-            "JOIN thread_provisions p ON p.workflow=w.id WHERE p.thread_id=?",
-            (thread,),
-        ).fetchone()
-        if row is None or row["runtime_url"] != self.runtime_url or row["recovery_error"]:
-            raise ValueError("Runtime binding unavailable")
-        selection = ModelSelection.from_payload(json.loads(row["selection"]))
-        owner_id, owner_kind = row["step"], OwnerKind.LEGACY_STAGE
-        if row["plan"]:
-            team = SuperTeam.from_payload(json.loads(row["plan"]))
-            if self.workspace_ids.get(row["workspace"]) != team.workspace_id:
-                raise ValueError("Plan workspace binding changed")
+        binding = self.repository.binding(thread)
+        if binding is None:
+            raise ProvisioningConflict("Runtime binding unavailable")
+        row, allocation = binding
+        if row.runtime_url != self.runtime_url or allocation.recovery_error:
+            raise ProvisioningConflict("Runtime binding unavailable")
+        selection = row.selection
+        owner_id, owner_kind = allocation.step, OwnerKind.LEGACY_STAGE
+        if row.plan is not None:
+            team = row.plan
+            if self.workspace_ids.get(row.workspace) != team.workspace_id:
+                raise ProvisioningConflict("Plan workspace binding changed")
             owner_kind = OwnerKind.AGENT
             selection = team.composition.agent(owner_id).resolve_selection(selection)
         if selection is not None:
             selection.authorize(self.providers)
         return RuntimeBinding(
-            BindingOwner(owner_kind, owner_id, row["id"]),
-            thread,
-            row["runtime_url"],
-            self.workspace_ids.get(row["workspace"]),
-            row["workspace"],
-            ExecutionMode(row["execution_mode"]),
-            selection,
+            BindingOwner(owner_kind, owner_id, str(row.id)), thread, row.runtime_url,
+            self.workspace_ids.get(row.workspace), row.workspace, row.execution_mode, selection,
         )
 
 

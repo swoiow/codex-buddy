@@ -39,3 +39,7 @@ class JobConflict(BuddyError, ValueError):
 
 class SessionConflict(BuddyError, ValueError):
     """The requested session action conflicts with current ownership or state."""
+
+
+class ProvisioningConflict(BuddyError, ValueError):
+    """Workflow preparation conflicts with authorization, binding or capacity."""

@@ -276,6 +276,10 @@ class JobRepository:
             raise RuntimeError("Inserted job is missing")
         return record
 
+    def workflow_count(self, workflow: UUID) -> int:
+        """Count all historical job identities for the workflow."""
+        return self.db.execute("SELECT COUNT(*) FROM jobs WHERE workflow=?", (str(workflow),)).fetchone()[0]
+
     def task_ids(self, workflow: UUID) -> set[UUID]:
         """Read the exact submitted task identity set."""
         return {
@@ -638,6 +642,10 @@ class Jobs:
             ):
                 raise JobConflict("Invalid workflow job set")
             return [self.enqueue(item, commit=False) for item in entries]
+
+    def workflow_count(self, workflow: UUID) -> int:
+        """Return the durable historical identity count."""
+        return self.job_repository.workflow_count(workflow)
 
     def workflow_records(self, workflow: UUID) -> tuple[JobRecord, ...]:
         """Return domain job records with restored UUIDs and state."""
