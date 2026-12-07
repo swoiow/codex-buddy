@@ -465,3 +465,52 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 await app.stop()
 
     asyncio.run(scenario())
+
+
+def test_independent_application_lifespans_keep_credentials_and_events_isolated():
+    async def scenario():
+        first = create_app(Config(":memory:", "a" * 32, "b" * 32, ()))
+        second = create_app(Config(":memory:", "c" * 32, "d" * 32, ()))
+        await first.start()
+        try:
+            await second.start()
+            try:
+                async with (
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=first), base_url="http://first"
+                    ) as left,
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=second), base_url="http://second"
+                    ) as right,
+                ):
+                    for index in range(2):
+                        event = {
+                            "id": str(uuid4()),
+                            "source": "hook",
+                            "kind": "Stop",
+                            "session_id": "left",
+                        }
+                        left_auth = {"Authorization": "Bearer " + "a" * 32}
+                        right_auth = {"Authorization": "Bearer " + "c" * 32}
+                        rejected = await right.post(
+                            "/api/v1/hooks", json=event, headers=left_auth
+                        )
+                        assert rejected.status_code == 401
+                        accepted = await left.post(
+                            "/api/v1/hooks", json=event, headers=left_auth
+                        )
+                        assert accepted.status_code == 200
+                        assert accepted.json()["seq"] == index + 1
+                        if index == 1:
+                            accepted = await right.post(
+                                "/api/v1/hooks", json=event, headers=right_auth
+                            )
+                            assert accepted.status_code == 200
+                            assert accepted.json()["seq"] == 1
+            finally:
+                await second.stop()
+            assert first is not second
+        finally:
+            await first.stop()
+
+    asyncio.run(scenario())

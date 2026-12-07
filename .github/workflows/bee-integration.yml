@@ -119,7 +119,16 @@ jobs:
           fi
       - name: Require actual framework and run full strict suite
         run: |
-          python -c 'from importlib.metadata import version; import beeapi, httpx; print("Bee-ASGI", version("bee-asgi"), "imports OK")'
+          python - <<'PY'
+          from importlib.metadata import version
+          import beeapi
+          import httpx
+          import httpx2
+          from mcp import Client
+          from mcp.client.streamable_http import streamable_http_client
+          for package in ("bee-asgi", "httpx2", "mcp"):
+              print(package, version(package), "imports OK")
+          PY
           python -m pytest -q -W error --tb=no tests
       # Parallel audit scenarios exercise native policy inheritance and human approval
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
