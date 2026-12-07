@@ -126,6 +126,7 @@ jobs:
           import httpx2
           from mcp import Client
           from mcp.client.streamable_http import streamable_http_client
+          from mcp.types import CallToolResult
           for package in ("bee-asgi", "httpx2", "mcp"):
               print(package, version(package), "imports OK")
           PY

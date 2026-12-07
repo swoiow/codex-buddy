@@ -7,14 +7,13 @@ external result automatically accepts a task or changes a workflow.
 import asyncio
 import hashlib
 import os
-from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult
 
 from .jobs import utcnow
 from .store import encode
@@ -54,20 +53,6 @@ class FactProvider:
             raise ValueError("Remote fact provider requires explicit read credential")
 
 
-class FactContent(Protocol):
-    """A discriminated MCP content block consumed at the transport boundary."""
-
-    type: str
-
-
-class FactToolResult(Protocol):
-    """The MCP call-result fields required for the bounded evidence projection."""
-
-    is_error: bool
-    structured_content: object | None
-    content: Sequence[FactContent]
-
-
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FactEvidence:
     """Bounded externally retrieved data and its independently computed digest."""
@@ -91,7 +76,7 @@ def prepare_providers(
     return providers
 
 
-def normalize(name: str, tool: str, result: FactToolResult) -> FactEvidence:
+def normalize(name: str, tool: str, result: CallToolResult) -> FactEvidence:
     """Normalize bounded provider data and compute its evidence digest."""
     if result.is_error:
         raise RuntimeError("Fact provider returned an error")

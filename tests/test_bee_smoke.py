@@ -509,7 +509,21 @@ def test_independent_application_lifespans_keep_credentials_and_events_isolated(
                             assert accepted.json()["seq"] == 1
             finally:
                 await second.stop()
-            assert first is not second
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=first), base_url="http://first"
+            ) as left:
+                accepted = await left.post(
+                    "/api/v1/hooks",
+                    json={
+                        "id": str(uuid4()),
+                        "source": "hook",
+                        "kind": "Stop",
+                        "session_id": "left",
+                    },
+                    headers={"Authorization": "Bearer " + "a" * 32},
+                )
+                assert accepted.status_code == 200
+                assert accepted.json()["seq"] == 3
         finally:
             await first.stop()
 
