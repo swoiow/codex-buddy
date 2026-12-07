@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.sessions import SessionCreateRequest, SessionAction
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
@@ -171,7 +172,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
         store, jobs, _, provision, reports = context(cfg, catalog)
         try:
             data = manifest()
-            provision.enqueue(data, root)
+            provision.enqueue(WorkflowManifest.from_payload(data), root)
             assert not reports.read(data["id"])["can_summarize"]
             calls = []
 
@@ -189,7 +190,7 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             assert not reports.read(data["id"])["can_summarize"]
             for workspace in ("one", "two"):
                 provision.enqueue_session(
-                    {"id": str(uuid4()), "name": workspace, "workspace_id": workspace}
+                    SessionCreateRequest.from_payload({"id": str(uuid4()), "name": workspace, "workspace_id": workspace})
                 )
                 await provision.advance({root, str(two.resolve())}, create)
             targets = reports.read(data["id"])["summary_targets"]
@@ -201,13 +202,13 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             assert selected == same["thread_id"]
             with pytest.raises(ValueError):
                 reports.enqueue(data["id"], other["thread_id"])
-            provision.sessions.transition(same["id"], "pause")
+            provision.sessions.transition(same["id"], SessionAction.PAUSE)
             with pytest.raises(ValueError):
                 reports.enqueue(data["id"], selected)
-            provision.sessions.transition(same["id"], "resume")
+            provision.sessions.transition(same["id"], SessionAction.RESUME)
             summary = reports.enqueue(data["id"], selected)
             with pytest.raises(ValueError):
-                provision.sessions.transition(same["id"], "retire")
+                provision.sessions.transition(same["id"], SessionAction.RETIRE)
             assert jobs.claim(selected, "app-server")["id"] == summary["id"]
         finally:
             store.close()
@@ -272,7 +273,7 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
             jobs.review(b["id"], "accepted", "Successful evidence")
             assert provision.capacity_used() == 0
             provision.enqueue_session(
-                {"id": str(uuid4()), "name": "Summary", "workspace_id": "one"}
+                SessionCreateRequest.from_payload({"id": str(uuid4()), "name": "Summary", "workspace_id": "one"})
             )
             await provision.advance({root}, create, create_native=create)
             report = reports.read(data["id"])

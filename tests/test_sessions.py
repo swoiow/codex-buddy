@@ -3,6 +3,8 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.team import WorkflowManifest
+from codex_buddy.sessions import SessionCreateRequest, SessionAction
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
@@ -34,9 +36,9 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
             return "owned-thread"
 
         try:
-            initial = provision.enqueue_session(data)
+            initial = provision.enqueue_session(SessionCreateRequest.from_payload(data))
             assert initial["state"] == "queued"
-            assert provision.enqueue_session(data)["id"] == initial["id"]
+            assert provision.enqueue_session(SessionCreateRequest.from_payload(data))["id"] == initial["id"]
             assert provision.sessions.capacity() == 1
             await provision.advance({root}, create)
             ready = provision.sessions.get(data["id"])
@@ -55,19 +57,19 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                     })
                 )
                 with pytest.raises(ValueError):
-                    provision.sessions.transition(data["id"], "pause")
+                    provision.sessions.transition(data["id"], SessionAction.PAUSE)
                 assert jobs.claim("owned-thread", "app-server")["id"] == job["id"]
                 jobs.bind(job["id"], f"turn-{index}")
                 jobs.completed("owned-thread", f"turn-{index}", "completed")
                 assert jobs.get(job["id"])["state"] == "verifying"
                 with pytest.raises(ValueError):
-                    provision.sessions.transition(data["id"], "retire")
+                    provision.sessions.transition(data["id"], SessionAction.RETIRE)
                 jobs.review(job["id"], "accepted", "verified")
             with pytest.raises(ValueError):
                 provision.sessions.transition(
-                    data["id"], "pause", {"busy": True, "active_turn": "external"}
+                    data["id"], SessionAction.PAUSE, {"busy": True, "active_turn": "external"}
                 )
-            assert provision.sessions.transition(data["id"], "pause")["state"] == "paused"
+            assert provision.sessions.transition(data["id"], SessionAction.PAUSE)["state"] == "paused"
             assert not provision.sessions.eligible("owned-thread")
             assert not provision.sessions.active({root})
         finally:
@@ -77,15 +79,15 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         try:
             assert provision.sessions.get(data["id"])["state"] == "paused"
             assert (
-                provision.sessions.transition(data["id"], "resume")["thread_id"] == "owned-thread"
+                provision.sessions.transition(data["id"], SessionAction.RESUME)["thread_id"] == "owned-thread"
             )
             await provision.advance({root}, create)
             assert calls == [root]
-            assert provision.sessions.transition(data["id"], "retire")["state"] == "retired"
+            assert provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"] == "retired"
             assert provision.owns("owned-thread")
             assert not provision.sessions.eligible("owned-thread")
             with pytest.raises(ValueError):
-                provision.sessions.transition(data["id"], "resume")
+                provision.sessions.transition(data["id"], SessionAction.RESUME)
         finally:
             store.close()
 
@@ -99,14 +101,14 @@ def test_session_uncertain_and_runtime_binding(tmp_path):
         data = request()
         store, _, provision = setup(database, root)
         try:
-            provision.enqueue_session(data)
+            provision.enqueue_session(SessionCreateRequest.from_payload(data))
 
             async def create(_, selection):
                 return "owned-thread"
 
             await provision.advance({root}, create)
             second = request()
-            provision.enqueue_session(second)
+            provision.enqueue_session(SessionCreateRequest.from_payload(second))
 
             async def duplicate(_, selection):
                 return "owned-thread"
@@ -114,7 +116,7 @@ def test_session_uncertain_and_runtime_binding(tmp_path):
             await provision.advance({root}, duplicate)
             assert provision.sessions.get(second["id"])["state"] == "uncertain"
             third = request()
-            provision.enqueue_session(third)
+            provision.enqueue_session(SessionCreateRequest.from_payload(third))
             with store.db:
                 store.db.execute(
                     "UPDATE managed_sessions SET state='creating' WHERE id=?", (third["id"],)
@@ -128,9 +130,9 @@ def test_session_uncertain_and_runtime_binding(tmp_path):
             assert not provision.sessions.eligible("owned-thread")
             assert not provision.sessions.active({root})
             with pytest.raises(ValueError):
-                provision.enqueue_session(data)
+                provision.enqueue_session(SessionCreateRequest.from_payload(data))
             with pytest.raises(ValueError):
-                provision.sessions.transition(second["id"], "retire")
+                provision.sessions.transition(second["id"], SessionAction.RETIRE)
             assert provision.owns("owned-thread")
         finally:
             store.close()
@@ -143,17 +145,17 @@ def test_capacity_shared_with_dynamic_workflows(tmp_path):
     store, _, provision = setup(":memory:", root)
     try:
         for _ in range(MAX_PENDING_THREADS - 1):
-            provision.enqueue_session(request())
+            provision.enqueue_session(SessionCreateRequest.from_payload(request()))
         workflow = {
             "id": str(uuid4()),
             "steps": [{"id": "one", "role": "analyst", "prompt": "review"}],
         }
-        provision.enqueue(workflow, root)
+        provision.enqueue(WorkflowManifest.from_payload(workflow), root)
         assert provision.capacity_used() == MAX_PENDING_THREADS
         with pytest.raises(ValueError):
-            provision.enqueue_session(request())
+            provision.enqueue_session(SessionCreateRequest.from_payload(request()))
         with pytest.raises(ValueError):
-            provision.enqueue({**workflow, "id": str(uuid4())}, root)
+            provision.enqueue(WorkflowManifest.from_payload({**workflow, "id": str(uuid4())}), root)
     finally:
         store.close()
 
@@ -169,7 +171,7 @@ def test_recovery_block_preserves_reusable_identity_and_prevents_new_work(tmp_pa
             return "blocked-thread"
 
         try:
-            provision.enqueue_session(data)
+            provision.enqueue_session(SessionCreateRequest.from_payload(data))
             await provision.advance({root}, create)
             provision.mark_recovery_blocked("blocked-thread", "history_unavailable")
             assert not provision.sessions.eligible("blocked-thread")
@@ -184,7 +186,7 @@ def test_recovery_block_preserves_reusable_identity_and_prevents_new_work(tmp_pa
             assert record["configuration_available"]
             assert not record["available"]
             assert record["recovery_error"] == "history_unavailable"
-            assert provision.sessions.transition(data["id"], "retire")["state"] == "retired"
+            assert provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"] == "retired"
             assert provision.sessions.capacity() == 0
             assert provision.owns("blocked-thread")
         finally:

@@ -6,6 +6,8 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
+from codex_buddy.team import WorkflowManifest
+from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
@@ -107,12 +109,12 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url, ("a", "b"))
-            provision.enqueue_session(session, selected)
-            provision.enqueue(workflow, root, other)
+            provision.enqueue_session(SessionCreateRequest.from_payload({**session, 'selection': selected.as_dict()}))
+            provision.enqueue(WorkflowManifest.from_payload(workflow), root, other)
             with pytest.raises(ValueError):
-                provision.enqueue_session(session, other)
+                provision.enqueue_session(SessionCreateRequest.from_payload({**session, 'selection': other.as_dict()}))
             with pytest.raises(ValueError):
-                provision.enqueue(workflow, root, selected)
+                provision.enqueue(WorkflowManifest.from_payload(workflow), root, selected)
         finally:
             store.close()
 

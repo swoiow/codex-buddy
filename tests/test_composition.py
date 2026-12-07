@@ -72,7 +72,7 @@ def test_open_role_plan_persists_and_runs_through_existing_acceptance_gate(tmp_p
             with pytest.raises(ValueError):
                 provision.enqueue_plan(revised, root)
             with pytest.raises(ValueError):
-                provision.enqueue(compile_team(team).to_payload(), root)
+                provision.enqueue(compile_team(team), root)
             assert len(provision.list()) == 1
         finally:
             store.close()

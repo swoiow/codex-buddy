@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.planning import Planning, PlanningRequest, parse_proposal
@@ -95,7 +96,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             planning = Planning(jobs, evidence, provision.sessions, profiles)
             data = request()
             provision.enqueue_session(
-                {"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"}
+                SessionCreateRequest.from_payload({"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"})
             )
 
             async def create(workspace, selection):
@@ -211,7 +212,7 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
             )
             data = request()
             provision.enqueue_session(
-                {"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"}
+                SessionCreateRequest.from_payload({"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"})
             )
 
             async def create(workspace, selection):
