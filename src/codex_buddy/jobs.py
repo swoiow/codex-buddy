@@ -2,9 +2,9 @@
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Self
-from datetime import UTC, datetime
 from uuid import UUID
 
 from cells import json
@@ -93,18 +93,24 @@ class JobRequest:
             object.__setattr__(self, "due", self.due.astimezone(UTC))
         native_operator = self.role == "operator" and self.transport is JobTransport.APP_SERVER
         if self.assignment is not None and (
-            self.workflow is None or not native_operator or self.kind is not JobKind.TASK
+            self.workflow is None
+            or not native_operator
+            or self.kind is not JobKind.TASK
             or self.completion_policy is not None
         ):
             raise ValueError("Assignment owns completion policy and requires a workflow task")
         policy = self.effective_completion_policy
         if self.kind is JobKind.SUMMARY and (
-            self.workflow is None or not native_operator or policy is not CompletionPolicy.MANUAL
+            self.workflow is None
+            or not native_operator
+            or policy is not CompletionPolicy.MANUAL
             or not self.depends_on
         ):
             raise ValueError("Invalid summary job")
         if self.kind is JobKind.PLANNER and (
-            self.workflow is not None or self.depends_on or not native_operator
+            self.workflow is not None
+            or self.depends_on
+            or not native_operator
             or policy is not CompletionPolicy.RUNTIME_COMPLETED
         ):
             raise ValueError("Invalid planner job")
@@ -128,10 +134,22 @@ class JobRequest:
                 pass
             case _:
                 raise ValueError("Invalid job request")
-        if fields.keys() - {"transport", "role", "depends_on", "after_turn", "due", "completion_policy", "workflow"}:
+        if fields.keys() - {
+            "transport",
+            "role",
+            "depends_on",
+            "after_turn",
+            "due",
+            "completion_policy",
+            "workflow",
+        }:
             raise ValueError("Unknown job fields")
         deps = fields.get("depends_on", [])
-        if not isinstance(deps, list) or len(deps) > 32 or any(not isinstance(dep, str) for dep in deps):
+        if (
+            not isinstance(deps, list)
+            or len(deps) > 32
+            or any(not isinstance(dep, str) for dep in deps)
+        ):
             raise ValueError("Invalid dependencies")
         role = fields.get("role", "operator")
         after_turn = fields.get("after_turn")
@@ -145,12 +163,18 @@ class JobRequest:
         ):
             raise ValueError("Invalid job fields")
         return cls(
-            id=UUID(key), session=session, prompt=prompt,
+            id=UUID(key),
+            session=session,
+            prompt=prompt,
             transport=JobTransport(fields.get("transport", JobTransport.APP_SERVER)),
-            role=role, depends_on=tuple(UUID(dep) for dep in deps), after_turn=after_turn,
+            role=role,
+            depends_on=tuple(UUID(dep) for dep in deps),
+            after_turn=after_turn,
             due=datetime.fromisoformat(due) if due is not None else None,
             workflow=UUID(workflow) if workflow is not None else None,
-            completion_policy=CompletionPolicy(fields["completion_policy"]) if "completion_policy" in fields else None,
+            completion_policy=CompletionPolicy(fields["completion_policy"])
+            if "completion_policy" in fields
+            else None,
         )
 
 
@@ -229,7 +253,9 @@ class Jobs:
         workflow = str(request.workflow) if request.workflow is not None else None
         policy = request.effective_completion_policy
         kind = request.kind.value
-        metadata = encode(request.assignment.to_payload()) if request.assignment is not None else None
+        metadata = (
+            encode(request.assignment.to_payload()) if request.assignment is not None else None
+        )
         due = request.due.isoformat() if request.due is not None else utcnow()
         old = self.get(key)
         if old:
@@ -294,7 +320,9 @@ class Jobs:
             )
         return self.get(key)
 
-    def enqueue_workflow(self, workflow: UUID, entries: tuple[JobRequest, ...], *, commit: bool = True):
+    def enqueue_workflow(
+        self, workflow: UUID, entries: tuple[JobRequest, ...], *, commit: bool = True
+    ):
         """Submit one immutable job set inside the caller's transaction."""
         ids = {str(item.id) for item in entries}
         key = str(workflow)
@@ -307,7 +335,9 @@ class Jobs:
             }
             if existing and existing != ids:
                 raise ValueError("A submitted workflow cannot change its step set")
-            if len(ids) != len(entries) or any(item.workflow != workflow or item.kind is not JobKind.TASK for item in entries):
+            if len(ids) != len(entries) or any(
+                item.workflow != workflow or item.kind is not JobKind.TASK for item in entries
+            ):
                 raise ValueError("Invalid workflow job set")
             return [self.enqueue(item, commit=False) for item in entries]
 

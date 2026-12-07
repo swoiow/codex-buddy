@@ -6,7 +6,14 @@ from uuid import UUID
 
 from cells import json
 
-from .composition import MAX_AGENTS, MAX_ASSIGNMENTS, CompletionPolicy, TeamComposition, bounded_text, identity
+from .composition import (
+    MAX_AGENTS,
+    MAX_ASSIGNMENTS,
+    CompletionPolicy,
+    TeamComposition,
+    bounded_text,
+    identity,
+)
 from .jobs import JobKind, JobRequest, utcnow
 from .profiles import ProfileReference
 from .store import encode, project
@@ -181,8 +188,11 @@ class Planning:
         with self.db:
             self.jobs.enqueue(
                 JobRequest(
-                    id=request.id, session=request.session, prompt=prompt,
-                    completion_policy=CompletionPolicy.RUNTIME_COMPLETED, kind=JobKind.PLANNER,
+                    id=request.id,
+                    session=request.session,
+                    prompt=prompt,
+                    completion_policy=CompletionPolicy.RUNTIME_COMPLETED,
+                    kind=JobKind.PLANNER,
                 ),
                 commit=False,
             )

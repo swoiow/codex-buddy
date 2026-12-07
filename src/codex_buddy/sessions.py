@@ -34,9 +34,13 @@ class SessionCreateRequest:
     def from_payload(cls, data: object) -> Self:
         """Decode the session request and its optional model choice once."""
         match data:
-            case {"id": str(key), "name": str(name), "workspace_id": str(workspace), **extra} if not extra.keys() - {"selection"}:
+            case {"id": str(key), "name": str(name), "workspace_id": str(workspace), **extra} if (
+                not extra.keys() - {"selection"}
+            ):
                 return cls(
-                    id=UUID(key), name=name, workspace_id=workspace,
+                    id=UUID(key),
+                    name=name,
+                    workspace_id=workspace,
                     selection=ModelSelection.from_payload(extra.get("selection", {})),
                 )
             case _:

@@ -3,12 +3,12 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.team import WorkflowManifest
-from codex_buddy.sessions import SessionCreateRequest, SessionAction
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import MAX_PENDING_THREADS, ThreadProvisioning
+from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store
+from codex_buddy.team import WorkflowManifest
 
 
 def setup(path, root, url="ws://127.0.0.1:32008"):
@@ -38,7 +38,10 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         try:
             initial = provision.enqueue_session(SessionCreateRequest.from_payload(data))
             assert initial["state"] == "queued"
-            assert provision.enqueue_session(SessionCreateRequest.from_payload(data))["id"] == initial["id"]
+            assert (
+                provision.enqueue_session(SessionCreateRequest.from_payload(data))["id"]
+                == initial["id"]
+            )
             assert provision.sessions.capacity() == 1
             await provision.advance({root}, create)
             ready = provision.sessions.get(data["id"])
@@ -50,11 +53,13 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
             assert provision.sessions.eligible("owned-thread")
             for index in range(2):
                 job = jobs.enqueue(
-                    JobRequest.from_payload({
-                        "id": str(uuid4()),
-                        "session": "owned-thread",
-                        "prompt": f"Work {index}",
-                    })
+                    JobRequest.from_payload(
+                        {
+                            "id": str(uuid4()),
+                            "session": "owned-thread",
+                            "prompt": f"Work {index}",
+                        }
+                    )
                 )
                 with pytest.raises(ValueError):
                     provision.sessions.transition(data["id"], SessionAction.PAUSE)
@@ -69,7 +74,9 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
                 provision.sessions.transition(
                     data["id"], SessionAction.PAUSE, {"busy": True, "active_turn": "external"}
                 )
-            assert provision.sessions.transition(data["id"], SessionAction.PAUSE)["state"] == "paused"
+            assert (
+                provision.sessions.transition(data["id"], SessionAction.PAUSE)["state"] == "paused"
+            )
             assert not provision.sessions.eligible("owned-thread")
             assert not provision.sessions.active({root})
         finally:
@@ -79,11 +86,15 @@ def test_session_lifecycle_preserves_thread_and_acceptance(tmp_path):
         try:
             assert provision.sessions.get(data["id"])["state"] == "paused"
             assert (
-                provision.sessions.transition(data["id"], SessionAction.RESUME)["thread_id"] == "owned-thread"
+                provision.sessions.transition(data["id"], SessionAction.RESUME)["thread_id"]
+                == "owned-thread"
             )
             await provision.advance({root}, create)
             assert calls == [root]
-            assert provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"] == "retired"
+            assert (
+                provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"]
+                == "retired"
+            )
             assert provision.owns("owned-thread")
             assert not provision.sessions.eligible("owned-thread")
             with pytest.raises(ValueError):
@@ -186,7 +197,10 @@ def test_recovery_block_preserves_reusable_identity_and_prevents_new_work(tmp_pa
             assert record["configuration_available"]
             assert not record["available"]
             assert record["recovery_error"] == "history_unavailable"
-            assert provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"] == "retired"
+            assert (
+                provision.sessions.transition(data["id"], SessionAction.RETIRE)["state"]
+                == "retired"
+            )
             assert provision.sessions.capacity() == 0
             assert provision.owns("blocked-thread")
         finally:

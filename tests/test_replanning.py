@@ -101,7 +101,9 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             removed = stage_job(jobs, key, "obsolete")
             assert jobs.claim(first["session"], "app-server")["id"] == first["id"]
             jobs.bind(first["id"], "turn-first")
-            held = replanning.control(UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1}))
+            held = replanning.control(
+                UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1})
+            )
             assert held["held"] and not held["can_revise"]
             jobs.completed(first["session"], "turn-first", "completed")
             jobs.review(first["id"], "accepted", "Verified speaking exercise.")
@@ -142,7 +144,9 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             assert provision.get(key)["plan_revision"] == 2
             assert provision.get(key)["held"]
             with pytest.raises(ValueError):
-                replanning.apply(UUID(key), RevisionRequest.from_payload({**body, "id": str(uuid4())}))
+                replanning.apply(
+                    UUID(key), RevisionRequest.from_payload({**body, "id": str(uuid4())})
+                )
         finally:
             store.close()
 
@@ -157,8 +161,14 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             with pytest.raises(ValueError):
                 replanning.apply(UUID(key), RevisionRequest.from_payload(revision(state, restored)))
             with pytest.raises(ValueError):
-                replanning.control(UUID(key), RevisionControl.from_payload({"action": "resume", "expected_revision": 1}))
-            replanning.control(UUID(key), RevisionControl.from_payload({"action": "resume", "expected_revision": 2}))
+                replanning.control(
+                    UUID(key),
+                    RevisionControl.from_payload({"action": "resume", "expected_revision": 1}),
+                )
+            replanning.control(
+                UUID(key),
+                RevisionControl.from_payload({"action": "resume", "expected_revision": 2}),
+            )
             assert jobs.claim(first["session"], "app-server") is None
             claimed = jobs.claim(review["session"], "app-server")
             assert claimed["id"] == review["id"]
@@ -195,13 +205,17 @@ def test_hold_blocks_only_target_workflow_and_uncertain_work_cannot_revise(tmp_p
             review = stage_job(jobs, key, "review")
             assert jobs.claim(review["session"], "app-server")
             jobs.uncertain(review["id"])
-            state = replanning.control(UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1}))
+            state = replanning.control(
+                UUID(key), RevisionControl.from_payload({"action": "hold", "expected_revision": 1})
+            )
             assert not state["can_revise"]
             body = revision(state, original["assignments"])
             with pytest.raises(ValueError):
                 replanning.apply(UUID(key), RevisionRequest.from_payload(body))
             independent = jobs.enqueue(
-                JobRequest.from_payload({"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"})
+                JobRequest.from_payload(
+                    {"id": str(uuid4()), "session": "unrelated", "prompt": "Independent"}
+                )
             )
             assert jobs.claim("unrelated", "app-server")["id"] == independent["id"]
             assert jobs.get(review["id"])["state"] == "uncertain"

@@ -243,7 +243,9 @@ class ThreadProvisioning:
         """Persist a validated team and its execution projection together."""
         return self._enqueue_prepared(compile_team(team), workspace, selection, team=team)
 
-    def enqueue(self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None = None):
+    def enqueue(
+        self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None = None
+    ):
         """Persist an explicit workflow with independent per-step threads."""
         if len(manifest.steps) > MAX_DYNAMIC_STEPS:
             raise ValueError("Dynamic workflow exceeds step capacity")

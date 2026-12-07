@@ -4,12 +4,12 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.planning import Planning, PlanningRequest, parse_proposal
 from codex_buddy.profiles import ProfileSaveRequest, Profiles
 from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.store import Store, encode, project
 
 
@@ -96,7 +96,9 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             planning = Planning(jobs, evidence, provision.sessions, profiles)
             data = request()
             provision.enqueue_session(
-                SessionCreateRequest.from_payload({"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"})
+                SessionCreateRequest.from_payload(
+                    {"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"}
+                )
             )
 
             async def create(workspace, selection):
@@ -163,12 +165,14 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             assert len(jobs.list()) == 1
             with pytest.raises(ValueError):
                 jobs.enqueue(
-                    JobRequest.from_payload({
-                        "id": str(uuid4()),
-                        "session": job["session"],
-                        "prompt": "Execute",
-                        "depends_on": [job["id"]],
-                    })
+                    JobRequest.from_payload(
+                        {
+                            "id": str(uuid4()),
+                            "session": job["session"],
+                            "prompt": "Execute",
+                            "depends_on": [job["id"]],
+                        }
+                    )
                 )
         finally:
             store.close()
@@ -212,7 +216,9 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
             )
             data = request()
             provision.enqueue_session(
-                SessionCreateRequest.from_payload({"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"})
+                SessionCreateRequest.from_payload(
+                    {"id": str(uuid4()), "name": "Planner", "workspace_id": "learning"}
+                )
             )
 
             async def create(workspace, selection):

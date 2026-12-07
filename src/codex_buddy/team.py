@@ -179,10 +179,14 @@ def submit_team(
     ids = {step.id: UUID(workflow_job_id(manifest.id, step.id)) for step in steps}
     entries = tuple(
         JobRequest(
-            id=ids[step.id], workflow=workflow, session=targets[step.id],
-            role=step.role, prompt=step.prompt,
+            id=ids[step.id],
+            workflow=workflow,
+            session=targets[step.id],
+            role=step.role,
+            prompt=step.prompt,
             depends_on=tuple(ids[dep] for dep in step.depends_on),
-            due=step.due, assignment=assignments[step.id] if assignments is not None else None,
+            due=step.due,
+            assignment=assignments[step.id] if assignments is not None else None,
         )
         for step in steps
     )

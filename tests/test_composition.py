@@ -369,9 +369,14 @@ def test_selection_modes_and_completion_policy_have_one_authority():
         jobs = Jobs(store)
         with pytest.raises(ValueError):
             jobs.enqueue(
-                JobRequest(id=uuid4(), session="owned", workflow=team.id,
-                           prompt="Execute the stage", completion_policy=CompletionPolicy.MANUAL,
-                           assignment=metadata)
+                JobRequest(
+                    id=uuid4(),
+                    session="owned",
+                    workflow=team.id,
+                    prompt="Execute the stage",
+                    completion_policy=CompletionPolicy.MANUAL,
+                    assignment=metadata,
+                )
             )
         assert jobs.list() == []
     finally:

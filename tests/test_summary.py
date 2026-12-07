@@ -4,12 +4,12 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.sessions import SessionCreateRequest, SessionAction
 from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
 from codex_buddy.provisioning import ThreadProvisioning
+from codex_buddy.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.store import Store
 from codex_buddy.summary import WorkflowReports
 from codex_buddy.team import WorkflowManifest, submit_team
@@ -78,7 +78,11 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
 
         # A bounded recent-jobs snapshot cannot establish workflow completeness.
         for _ in range(201):
-            jobs.enqueue(JobRequest.from_payload({"id": str(uuid4()), "session": "unrelated", "prompt": "Other"}))
+            jobs.enqueue(
+                JobRequest.from_payload(
+                    {"id": str(uuid4()), "session": "unrelated", "prompt": "Other"}
+                )
+            )
         assert not any(job["workflow"] == key for job in jobs.list())
         report = reports.read(key)
         assert report["source_total"] == 2
@@ -190,7 +194,9 @@ def test_dynamic_summary_workspace_and_session_lifecycle(tmp_path):
             assert not reports.read(data["id"])["can_summarize"]
             for workspace in ("one", "two"):
                 provision.enqueue_session(
-                    SessionCreateRequest.from_payload({"id": str(uuid4()), "name": workspace, "workspace_id": workspace})
+                    SessionCreateRequest.from_payload(
+                        {"id": str(uuid4()), "name": workspace, "workspace_id": workspace}
+                    )
                 )
                 await provision.advance({root, str(two.resolve())}, create)
             targets = reports.read(data["id"])["summary_targets"]
@@ -273,7 +279,9 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
             jobs.review(b["id"], "accepted", "Successful evidence")
             assert provision.capacity_used() == 0
             provision.enqueue_session(
-                SessionCreateRequest.from_payload({"id": str(uuid4()), "name": "Summary", "workspace_id": "one"})
+                SessionCreateRequest.from_payload(
+                    {"id": str(uuid4()), "name": "Summary", "workspace_id": "one"}
+                )
             )
             await provision.advance({root}, create, create_native=create)
             report = reports.read(data["id"])

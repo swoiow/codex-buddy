@@ -6,8 +6,6 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
-from codex_buddy.team import WorkflowManifest
-from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.binding import ExecutionMode
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import JobRequest, Jobs
@@ -15,7 +13,9 @@ from codex_buddy.model_catalog import ModelCatalog, read_models
 from codex_buddy.models import ModelSelection, verify_selection
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
+from codex_buddy.sessions import SessionCreateRequest
 from codex_buddy.store import Store, encode
+from codex_buddy.team import WorkflowManifest
 
 
 def test_provider_catalog_isolation_expiration_and_no_partial_publish():
@@ -109,10 +109,14 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url, ("a", "b"))
-            provision.enqueue_session(SessionCreateRequest.from_payload({**session, 'selection': selected.as_dict()}))
+            provision.enqueue_session(
+                SessionCreateRequest.from_payload({**session, "selection": selected.as_dict()})
+            )
             provision.enqueue(WorkflowManifest.from_payload(workflow), root, other)
             with pytest.raises(ValueError):
-                provision.enqueue_session(SessionCreateRequest.from_payload({**session, 'selection': other.as_dict()}))
+                provision.enqueue_session(
+                    SessionCreateRequest.from_payload({**session, "selection": other.as_dict()})
+                )
             with pytest.raises(ValueError):
                 provision.enqueue(WorkflowManifest.from_payload(workflow), root, selected)
         finally:
@@ -199,7 +203,11 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             store = Store(":memory:")
             try:
                 jobs = Jobs(store)
-                job = jobs.enqueue(JobRequest.from_payload({"id": str(uuid4()), "session": "owned", "prompt": "review"}))
+                job = jobs.enqueue(
+                    JobRequest.from_payload(
+                        {"id": str(uuid4()), "session": "owned", "prompt": "review"}
+                    )
+                )
                 ctx = SimpleNamespace(stopping=False)
                 with pytest.raises(ValueError):
                     await run_connection(

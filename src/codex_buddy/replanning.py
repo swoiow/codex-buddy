@@ -35,7 +35,10 @@ class RevisionControl:
 
     def __post_init__(self) -> None:
         """Reject invalid revision numbers before the transaction."""
-        if type(self.expected_revision) is not int or not 1 <= self.expected_revision <= MAX_REVISIONS:
+        if (
+            type(self.expected_revision) is not int
+            or not 1 <= self.expected_revision <= MAX_REVISIONS
+        ):
             raise ValueError("Invalid expected revision")
 
     @classmethod
@@ -58,7 +61,10 @@ class RevisionRequest:
 
     def __post_init__(self) -> None:
         """Validate local revision intent without accessing execution state."""
-        if type(self.expected_revision) is not int or not 1 <= self.expected_revision <= MAX_REVISIONS:
+        if (
+            type(self.expected_revision) is not int
+            or not 1 <= self.expected_revision <= MAX_REVISIONS
+        ):
             raise ValueError("Invalid expected revision")
         if not 0 < len(self.boundary) <= 64:
             raise ValueError("Invalid dispatch boundary")
@@ -70,11 +76,19 @@ class RevisionRequest:
     def from_payload(cls, data: object) -> Self:
         """Decode the immutable replacement graph before acquiring the write lock."""
         match data:
-            case {"id": str(key), "expected_revision": expected, "boundary": str(boundary),
-                  "reason": str(reason), "assignments": list(items)} if len(data) == 5 and 1 <= len(items) <= MAX_ASSIGNMENTS:
+            case {
+                "id": str(key),
+                "expected_revision": expected,
+                "boundary": str(boundary),
+                "reason": str(reason),
+                "assignments": list(items),
+            } if len(data) == 5 and 1 <= len(items) <= MAX_ASSIGNMENTS:
                 return cls(
-                    id=UUID(key), expected_revision=expected, boundary=boundary,
-                    reason=reason, assignments=tuple(Assignment.from_payload(item) for item in items),
+                    id=UUID(key),
+                    expected_revision=expected,
+                    boundary=boundary,
+                    reason=reason,
+                    assignments=tuple(Assignment.from_payload(item) for item in items),
                 )
             case _:
                 raise ValueError("Invalid revision request")
@@ -82,8 +96,10 @@ class RevisionRequest:
     def to_dict(self) -> dict[str, object]:
         """Retain the authored assignment wire representation at persistence."""
         return {
-            "id": self.id, "expected_revision": self.expected_revision,
-            "boundary": self.boundary, "reason": self.reason,
+            "id": self.id,
+            "expected_revision": self.expected_revision,
+            "boundary": self.boundary,
+            "reason": self.reason,
             "assignments": [assignment.to_payload() for assignment in self.assignments],
         }
 
@@ -290,8 +306,12 @@ class Replanning:
                 else:
                     self.jobs.enqueue(
                         JobRequest(
-                            id=UUID(ids[name]), session=session, workflow=plan.id, prompt=step.prompt,
-                            depends_on=tuple(UUID(dep) for dep in deps), assignment=metadata[name],
+                            id=UUID(ids[name]),
+                            session=session,
+                            workflow=plan.id,
+                            prompt=step.prompt,
+                            depends_on=tuple(UUID(dep) for dep in deps),
+                            assignment=metadata[name],
                         ),
                         commit=False,
                     )

@@ -498,7 +498,9 @@ class SuperTeam:
         """Resolve one assignment's context for this objective."""
         return self.composition.context_for(assignment_id, objective=self.objective)
 
-    def revise_assignments(self, assignments: tuple[Assignment, ...], *, immutable_ids: Collection[str]) -> Self:
+    def revise_assignments(
+        self, assignments: tuple[Assignment, ...], *, immutable_ids: Collection[str]
+    ) -> Self:
         """Revise the future graph without changing the team or immutable work."""
         revised = replace(self.composition, assignments=assignments)
         old = {item.id: item for item in self.composition.assignments}

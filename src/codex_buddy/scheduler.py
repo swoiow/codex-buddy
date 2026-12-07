@@ -47,9 +47,9 @@ def tick(cfg, jobs, schedules, now):
             session = dict(cfg.role_threads).get(role, cfg.thread_id)
             occurrence = uuid5(NAMESPACE_URL, f"codex-buddy:{session}:{key}:{minute.isoformat()}")
             if not jobs.get(str(occurrence)):
-                jobs.enqueue(JobRequest(
-                    id=occurrence, session=session, role=role, prompt=prompt, due=minute
-                ))
+                jobs.enqueue(
+                    JobRequest(id=occurrence, session=session, role=role, prompt=prompt, due=minute)
+                )
 
 
 async def schedule_service(ctx, status, cfg, jobs, schedules):

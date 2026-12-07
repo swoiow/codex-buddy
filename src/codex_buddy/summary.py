@@ -164,8 +164,12 @@ class WorkflowReports:
         return self.jobs.enqueue(
             JobRequest(
                 id=uuid5(UUID(workflow), "codex-buddy:summary"),
-                workflow=UUID(workflow), session=session, prompt=prompt,
-                depends_on=tuple(UUID(item["id"]) for item in sources if item["state"] == "accepted"),
+                workflow=UUID(workflow),
+                session=session,
+                prompt=prompt,
+                depends_on=tuple(
+                    UUID(item["id"]) for item in sources if item["state"] == "accepted"
+                ),
                 kind=JobKind.SUMMARY,
             ),
         )

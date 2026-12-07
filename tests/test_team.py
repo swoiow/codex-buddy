@@ -53,11 +53,13 @@ def test_atomic_rollback():
         }
     )
     existing = jobs.enqueue(
-        JobRequest.from_payload({
-            "id": workflow_job_id(manifest.id, "second"),
-            "session": "unrelated",
-            "prompt": "Unrelated task",
-        })
+        JobRequest.from_payload(
+            {
+                "id": workflow_job_id(manifest.id, "second"),
+                "session": "unrelated",
+                "prompt": "Unrelated task",
+            }
+        )
     )
     with pytest.raises(ValueError):
         submit_team(jobs, (("backend", "b"),), manifest)

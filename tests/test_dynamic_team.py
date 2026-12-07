@@ -3,11 +3,11 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.team import WorkflowManifest
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
 from codex_buddy.provisioning import ThreadProvisioning
 from codex_buddy.store import Store
+from codex_buddy.team import WorkflowManifest
 
 
 def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
@@ -33,7 +33,10 @@ def test_dynamic_parallel_steps_share_job_ledger(tmp_path):
                 ],
             }
             initial = provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)
-            assert provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)["id"] == initial["id"]
+            assert (
+                provisioning.enqueue(WorkflowManifest.from_payload(workflow), root)["id"]
+                == initial["id"]
+            )
             assert len(provisioning.list()) == 1
             ids = iter(["thread-a", "thread-b", "thread-c"])
 
