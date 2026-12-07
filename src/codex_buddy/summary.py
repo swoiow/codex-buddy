@@ -125,7 +125,7 @@ class WorkflowReports:
             "source_state": state,
             "source_counts": counts,
             "source_total": len(sources),
-            "failure_policy": policy,
+            "failure_policy": policy.value if policy is not None else None,
             "preparation": preparation,
             "sources": [self._entry(row, by_id) for row in sources],
             "summary": self._entry(summaries[0], by_id) if summaries else None,

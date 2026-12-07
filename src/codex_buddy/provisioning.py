@@ -430,7 +430,7 @@ class ThreadProvisioning:
         try:
             with self.db:
                 self.jobs.authorize_failure_policy(
-                    workflow, team.failure_policy.value if team and team.failure_policy else None
+                    workflow, team.failure_policy if team is not None else None
                 )
                 submit_team(
                     self.jobs,
@@ -507,8 +507,12 @@ async def provision_teams(
     ):
         owned = replace(cfg, dynamic_workspace=workspace)
         connection = RpcConnection(
-            owned, store, jobs, approvals if mode is ExecutionMode.NATIVE else None,
-            evidence, write_enabled=True
+            owned,
+            store,
+            jobs,
+            approvals if mode is ExecutionMode.NATIVE else None,
+            evidence,
+            write_enabled=True,
         )
         thread_id = await create_workspace_thread(
             owned, selection, mode=mode, connection=connection
@@ -562,6 +566,7 @@ async def provision_teams(
                 owned = replace(
                     cfg, thread_id=binding.thread_id, dynamic_workspace=binding.workspace_root
                 )
+
                 def supervisor(connection, owned=owned, binding=binding):
                     return supervise_connection(
                         ctx,

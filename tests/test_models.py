@@ -211,3 +211,9 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
                 store.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("payload", [None, False, 0, [], "", {"model": "x"}])
+def test_invalid_selection_is_not_silently_interpreted_as_runtime_default(payload):
+    with pytest.raises(ValueError):
+        ModelSelection.from_payload(payload)

@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from cells import json
 
-from codex_buddy.composition import SuperTeam, TeamComposition
+from codex_buddy.composition import CompletionPolicy, ModelChoice, SuperTeam, TeamComposition
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs, render_prompt
 from codex_buddy.models import ModelSelection
@@ -351,3 +351,33 @@ def test_combined_prompt_budget_rejects_individually_valid_fields():
     authored["objective"] = "b" * 8000
     with pytest.raises(ValueError):
         SuperTeam.from_payload(authored)
+
+
+def test_selection_modes_and_completion_policy_have_one_authority():
+    authored = multi_stage_plan()
+    authored["agents"][0].pop("selection")
+    authored["agents"][1]["selection"] = {}
+    authored["assignments"][0]["completion_policy"] = "runtime_completed"
+    team = SuperTeam.from_payload(authored)
+    assert team.composition.agent("coach-a").selection is ModelChoice.INHERIT
+    assert team.composition.agent("coach-b").selection is ModelChoice.NATIVE_DEFAULT
+    metadata = team.composition.assignment_metadata()["practice"]
+    assert metadata.completion_policy is CompletionPolicy.RUNTIME_COMPLETED
+
+    store = Store(":memory:")
+    try:
+        jobs = Jobs(store)
+        with pytest.raises(ValueError):
+            jobs.enqueue(
+                {
+                    "id": str(uuid4()),
+                    "session": "owned",
+                    "workflow": str(team.id),
+                    "prompt": "Execute the stage",
+                    "completion_policy": "manual",
+                },
+                assignment=metadata,
+            )
+        assert jobs.list() == []
+    finally:
+        store.close()

@@ -50,7 +50,10 @@ class WorkflowStep:
     @classmethod
     def from_payload(cls, data: object) -> Self:
         """Decode an explicit DAG step; runtime overrides are forbidden."""
-        if not isinstance(data, dict) or {"selection", "model", "provider", "modelProvider"} & data.keys():
+        if (
+            not isinstance(data, dict)
+            or {"selection", "model", "provider", "modelProvider"} & data.keys()
+        ):
             raise ValueError("Invalid step or runtime override")
         deps = data.get("depends_on", [])
         if not isinstance(deps, list):
@@ -66,7 +69,9 @@ class WorkflowStep:
     def to_payload(self) -> dict[str, object]:
         """Serialize only execution fields, not domain or runtime ownership."""
         data = {
-            "id": self.id, "role": self.role, "prompt": self.prompt,
+            "id": self.id,
+            "role": self.role,
+            "prompt": self.prompt,
             "depends_on": list(self.depends_on),
         }
         if self.due is not None:
@@ -117,7 +122,9 @@ def compile_team(team: SuperTeam) -> WorkflowManifest:
         id=team.id,
         steps=tuple(
             WorkflowStep(
-                id=item.id, role="operator", prompt=team.context_for(item.id).render(),
+                id=item.id,
+                role="operator",
+                prompt=team.context_for(item.id).render(),
                 depends_on=item.depends_on,
             )
             for item in team.composition.assignments

@@ -124,4 +124,4 @@ jobs:
       # Parallel audit scenarios exercise native policy inheritance and human approval
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
       # Restricted model-selection and immutable profile regression tests also run here.
-      # Exercise creator-connection, durable binding and immutable domain regressions.
+      # Exercise typed execution projections, model bindings and creator-connection regressions.

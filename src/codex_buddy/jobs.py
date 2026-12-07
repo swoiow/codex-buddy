@@ -116,10 +116,13 @@ class Jobs:
         workflow = str(UUID(data["workflow"])) if data.get("workflow") else None
         if assignment is not None:
             if (
-                not workflow or role != "operator" or transport != "app-server" or kind != "task"
+                not workflow
+                or role != "operator"
+                or transport != "app-server"
+                or kind != "task"
                 or "completion_policy" in data
             ):
-                raise ValueError("Plan assignments own their completion policy and require a workflow task")
+                raise ValueError("Assignment owns completion policy and requires a workflow task")
             policy = assignment.completion_policy
             metadata = encode(assignment.to_payload())
         else:
@@ -144,11 +147,8 @@ class Jobs:
             or policy is not CompletionPolicy.RUNTIME_COMPLETED
         ):
             raise ValueError("Invalid planner job")
-        if (
-            policy is CompletionPolicy.RUNTIME_COMPLETED
-            and (
-                role != "operator" or transport != "app-server" or (workflow and assignment is None)
-            )
+        if policy is CompletionPolicy.RUNTIME_COMPLETED and (
+            role != "operator" or transport != "app-server" or (workflow and assignment is None)
         ):
             raise ValueError(
                 "Runtime-only completion is limited to explicitly authorized "
@@ -204,7 +204,7 @@ class Jobs:
                 encode(deps),
                 after_turn,
                 workflow,
-                policy,
+                policy.value,
                 kind,
                 metadata,
             ) or ("due" in data and old["due"] != due):
@@ -241,7 +241,7 @@ class Jobs:
                     None,
                     utcnow(),
                     workflow,
-                    policy,
+                    policy.value,
                     kind,
                     metadata,
                 ),
@@ -278,23 +278,21 @@ class Jobs:
             )
         ]
 
-    def failure_policy(self, workflow):
+    def failure_policy(self, workflow: str) -> FailurePolicy | None:
         """Read the authorized policy; legacy workflows have no automatic failure handling."""
         row = self.db.execute(
             "SELECT policy FROM workflow_failure_policies WHERE workflow=?", (workflow,)
         ).fetchone()
-        return row["policy"] if row else None
+        return FailurePolicy(row["policy"]) if row else None
 
-    def authorize_failure_policy(self, workflow, policy):
+    def authorize_failure_policy(self, workflow: str, policy: FailurePolicy | None):
         """Compile the immutable plan policy in the same transaction as job submission."""
         if policy is None:
             return
-        if policy not in FailurePolicy:
-            raise ValueError("Invalid workflow failure policy")
         self.db.execute(
-            "INSERT OR IGNORE INTO workflow_failure_policies VALUES(?,?)", (workflow, policy)
+            "INSERT OR IGNORE INTO workflow_failure_policies VALUES(?,?)", (workflow, policy.value)
         )
-        if self.failure_policy(workflow) != policy:
+        if self.failure_policy(workflow) is not policy:
             raise ValueError("Workflow failure policy conflict")
 
     def _settle_failure(self, workflow):
@@ -313,7 +311,8 @@ class Jobs:
                 if row["state"] == "queued"
                 and row["id"] not in failed
                 and (
-                    policy == "stop_pending" or failed.intersection(json.loads(row["dependencies"]))
+                    policy is FailurePolicy.STOP_PENDING
+                    or failed.intersection(json.loads(row["dependencies"]))
                 )
             }
             if not cancelled:
@@ -321,7 +320,7 @@ class Jobs:
             for key in cancelled:
                 self.db.execute(
                     "UPDATE jobs SET state='cancelled',evidence=? WHERE id=? AND state='queued'",
-                    ("Not dispatched under authorized failure policy: " + policy, key),
+                    ("Not dispatched under authorized failure policy: " + policy.value, key),
                 )
             failed.update(cancelled)
 
@@ -413,8 +412,12 @@ class Jobs:
             "UPDATE jobs SET session=?,prompt=?,dependencies=?,assignment=?,"
             "completion_policy=? WHERE id=? AND state='queued' AND turn IS NULL",
             (
-                session, prompt, encode(dependencies), encode(assignment.to_payload()),
-                assignment.completion_policy.value, key,
+                session,
+                prompt,
+                encode(dependencies),
+                encode(assignment.to_payload()),
+                assignment.completion_policy.value,
+                key,
             ),
         )
         if result.rowcount != 1:

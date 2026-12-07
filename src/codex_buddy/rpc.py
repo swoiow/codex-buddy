@@ -22,8 +22,8 @@ class RpcError(RuntimeError):
 
     def __init__(self, error):
         """Normalize error fields once without exposing raw server payloads."""
-        code = error.get("code") if isinstance(error, dict) else None
-        message = error.get("message") if isinstance(error, dict) else None
+        fields = error if isinstance(error, dict) else {}
+        code, message = fields.get("code"), fields.get("message")
         self.code = code if type(code) is int else None
         self.message = message if isinstance(message, str) else ""
         super().__init__("App Server rejected request")

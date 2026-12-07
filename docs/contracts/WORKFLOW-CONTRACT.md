@@ -219,7 +219,9 @@ Templates and planner proposals reuse the same TeamComposition domain model as
 execution plans, without fabricating a task identity or workspace. SuperTeam
 adds the actual task identity, workspace, objective and failure policy.
 The immutable domain model has no ledger or transport ownership; compilation
-projects it into the existing Jobs execution DAG.
+projects it into an immutable WorkflowManifest and typed assignment metadata.
+The ledger consumes the assignment's completion policy directly; it does not
+accept a competing completion-policy field for a composed assignment.
 Saving and reading assets never enqueue jobs or allocate threads.
 
 All routes are operator-authenticated. GET /api/v1/profiles lists current
