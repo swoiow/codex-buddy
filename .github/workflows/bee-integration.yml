@@ -174,7 +174,7 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Browser contract against real Bee and controlled native runtime
         working-directory: web
-        run: npx playwright test --config playwright.integration.config.ts
+        run: npm run test:browser:integration
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

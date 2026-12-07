@@ -17,7 +17,7 @@ In the authorized Bee environment, build the web client and install Chromium,
 then run from `web/`:
 
 ```sh
-npx playwright test --config playwright.integration.config.ts
+npm run test:browser:integration
 ```
 
 The test launches a real Bee-ASGI server on loopback port 32119 and the built
@@ -25,7 +25,10 @@ frontend on 32120 with an isolated temporary database and an ephemeral local
 controlled Codex WebSocket peer. No deployment credentials, existing database
 or real model inference are used. It exercises browser authentication, reusable
 thread allocation, task dispatch, evidence and independent review, and the real
-observer stream. This is not installed Codex or real MCP acceptance.
+observer stream. A second scenario submits authenticated synthetic Hook events,
+selects the exact predecessor in the browser, and verifies one Stop claim and
+no replay through the actual HTTP endpoint. This does not execute the installed
+native CLI hooks, installed Codex or real MCP acceptance.
 
 ## Live acceptance
 
