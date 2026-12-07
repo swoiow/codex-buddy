@@ -144,7 +144,12 @@ async def provision_teams(
             for thread in tuple(active):
                 try:
                     bindings[thread] = provisioning.binding_for_thread(thread)
-                except (ProvisioningConflict, SessionConflict, RuntimeAuthorityError, WorkspaceError):
+                except (
+                    ProvisioningConflict,
+                    SessionConflict,
+                    RuntimeAuthorityError,
+                    WorkspaceError,
+                ):
                     active.pop(thread)
             preparing = provisioning.preparing_threads(allowed)
             for thread_id, runtime in tuple(runtimes.items()):

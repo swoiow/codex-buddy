@@ -59,9 +59,7 @@ def request(event: Event, endpoint: str) -> object:
 def send(event: Event) -> bool:
     """Submit an event and check the durable ingress acknowledgment."""
     result = request(event, "/api/v1/hooks")
-    return (
-        isinstance(result, dict) and type(result.get("seq")) is int and result["seq"] > 0
-    )
+    return isinstance(result, dict) and type(result.get("seq")) is int and result["seq"] > 0
 
 
 def report(raw: object) -> None:

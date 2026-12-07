@@ -179,7 +179,10 @@ class JobRequest:
         if (
             not isinstance(self.transport, JobTransport)
             or not isinstance(self.kind, JobKind)
-            or (self.completion_policy is not None and not isinstance(self.completion_policy, CompletionPolicy))
+            or (
+                self.completion_policy is not None
+                and not isinstance(self.completion_policy, CompletionPolicy)
+            )
             or (self.assignment is not None and not isinstance(self.assignment, AssignmentMetadata))
         ):
             raise JobConflict("Invalid job domain fields")
@@ -189,7 +192,11 @@ class JobRequest:
         elif self.transport is not JobTransport.APP_SERVER or self.after_turn is not None:
             raise JobConflict("Use depends_on for App Server")
         if self.due is not None:
-            if not isinstance(self.due, datetime) or self.due.tzinfo is None or self.due.utcoffset() is None:
+            if (
+                not isinstance(self.due, datetime)
+                or self.due.tzinfo is None
+                or self.due.utcoffset() is None
+            ):
                 raise JobConflict("Timezone required")
             object.__setattr__(self, "due", self.due.astimezone(UTC))
         if self.kind is JobKind.SUPERSEDED:

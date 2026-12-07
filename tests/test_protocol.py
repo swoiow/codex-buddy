@@ -1,13 +1,12 @@
 import asyncio
 
 import pytest
-
 from cells import json
 
 from codex_buddy.domain.errors import RuntimeProtocolError
 from codex_buddy.runtime.protocol import ThreadSnapshot, require_request, verify_readonly_thread
-from codex_buddy.wire import encode
 from codex_buddy.runtime.rpc import Rpc
+from codex_buddy.wire import encode
 
 
 def test_request_policy():

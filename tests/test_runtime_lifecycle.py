@@ -298,7 +298,9 @@ def test_dead_prepared_reader_does_not_become_transport_retry():
         await asyncio.gather(connection.reader, return_exceptions=True)
         try:
             with pytest.raises(RuntimeProtocolError):
-                await run_connection(Context(), cfg, store, Jobs(store), initial_connection=connection)
+                await run_connection(
+                    Context(), cfg, store, Jobs(store), initial_connection=connection
+                )
             assert not store.events.read()
         finally:
             store.close()
@@ -324,8 +326,12 @@ def test_clean_native_close_is_classified_as_transport_loss():
         async with serve(runtime, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             cfg = Config(
-                ":memory:", "h" * 32, "r" * 32, (),
-                thread_id="owned", app_server_url=f"ws://127.0.0.1:{port}",
+                ":memory:",
+                "h" * 32,
+                "r" * 32,
+                (),
+                thread_id="owned",
+                app_server_url=f"ws://127.0.0.1:{port}",
             )
             store = Database(":memory:")
             try:

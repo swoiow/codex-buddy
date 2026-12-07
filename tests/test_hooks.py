@@ -47,7 +47,9 @@ def test_corrupt_outbox_does_not_block_later_delivery(tmp_path, monkeypatch, cap
 
 
 def test_unexpected_hook_fault_is_visible_without_payload_or_control(monkeypatch, capsys):
-    monkeypatch.setattr(reporter.sys, "stdin", SimpleNamespace(buffer=BytesIO(encode(RAW).encode())))
+    monkeypatch.setattr(
+        reporter.sys, "stdin", SimpleNamespace(buffer=BytesIO(encode(RAW).encode()))
+    )
 
     def broken(raw):
         raise AttributeError("private data")

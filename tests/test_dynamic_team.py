@@ -112,10 +112,12 @@ def test_unexpected_submission_fault_is_not_a_business_failure(tmp_path, monkeyp
             jobs = Jobs(store)
             TurnEvidence(store)
             provisioning = ThreadProvisioning(store, jobs)
-            workflow = WorkflowManifest.from_payload({
-                "id": str(uuid4()),
-                "steps": [{"id": "one", "role": "analyst", "prompt": "work"}],
-            })
+            workflow = WorkflowManifest.from_payload(
+                {
+                    "id": str(uuid4()),
+                    "steps": [{"id": "one", "role": "analyst", "prompt": "work"}],
+                }
+            )
             provisioning.enqueue(workflow, root)
 
             async def allocate(workspace, selection):
