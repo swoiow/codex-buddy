@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan, Profile, ProfileSave, PlanningRequest, PlanningResult, RevisionState, RevisionRequest } from '../../src/types/operator'
+import type { Job, NewJob, WorkflowManifest, TeamWorkflow, ApprovalRequest, ManagedSession, ExecutionPlan, Profile, ProfileSave, PlanningRequest, PlanningResult, RevisionState, RevisionRequest, RevisionSnapshot } from '../../src/types/operator'
 
 const credential = 'fixture-operator'
 const now = '2026-12-04T18:00:00Z'
@@ -25,9 +25,9 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     factProviders: [] as {name:string;tool:string}[], factRequests: [] as object[], failFact:false,
     staticThreads: true,
     compositionEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
-    revision: null as RevisionState|null, revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
+    revision: null as RevisionState|null, revisionHistory: new Map<number,RevisionSnapshot>(), revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
     planning: [] as PlanningResult[], planningRequests: [] as PlanningRequest[],
-    profiles: [] as Profile[], profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
+    profiles: [] as Profile[], profileHistory: new Map<string,Profile>(), profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
     reportsEnabled: false, summaryRequests: [] as {session:string}[],
     reportPolicy: null as ExecutionPlan['failure_policy']|null, summaryAvailable: true,
     modelsEnabled: false, discoveries: [] as (string|null)[], rejectDiscovery: false,
@@ -103,11 +103,13 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
       const saved={id:body.id,kind:body.kind,name:body.name,content:body.content,revision:body.expected_revision+1,updated:now} as Profile
       model.profiles=model.profiles.filter(item=>item.id!==saved.id)
       model.profiles.push(saved)
+      model.profileHistory.set(saved.id+':'+saved.revision,saved)
       return route.fulfill({json:saved})
     }
     if(path==='profiles')return route.fulfill({json:{profiles:model.profiles.map(({content,...meta})=>meta)}})
     if(path.startsWith('profiles/')){
-      const item=model.profiles.find(profile=>profile.id===path.split('/')[1])
+      const parts=path.split('/')
+      const item=parts[2]==='revisions'?model.profileHistory.get(parts[1]+':'+parts[3]):model.profiles.find(profile=>profile.id===parts[1])
       return item?route.fulfill({json:item}):route.fulfill({status:404,json:{}})
     }
     if(path==='planning'&&body){
@@ -124,6 +126,10 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(path.startsWith('plans/')&&path.includes('/revision')){
       const state=model.revision
       if(!state||state.plan.id!==path.split('/')[1])return route.fulfill({status:409,json:{}})
+      if(path.includes('/revisions/')){
+        const snapshot=model.revisionHistory.get(Number(path.split('/').at(-1)))
+        return snapshot?route.fulfill({json:snapshot}):route.fulfill({status:404,json:{}})
+      }
       if(path.endsWith('/control')){
         if(state.revision!==body.expected_revision)return route.fulfill({status:409,json:{}})
         model.revisionControls.push(body.action)
@@ -140,6 +146,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
         state.revision++
         state.boundary='next-boundary'
         state.history.push({revision:state.revision,created:now,reason:body.reason})
+        model.revisionHistory.set(state.revision,{revision:state.revision,plan:state.plan,request:body,evidence:[]})
         model.workflows[0].plan_revision=state.revision
       }
       return route.fulfill({json:state})
@@ -627,6 +634,17 @@ test('role assets are explicit copies and revisions do not implicitly execute',a
   expect(model.jobs).toHaveLength(0)
   expect(model.creations).toHaveLength(0)
   await expect(roles.nth(0).getByTestId('plan-role-base')).toHaveValue('Teach through examples')
+  await page.getByTestId('profile-select').selectOption(id)
+  await page.getByTestId('profile-version').selectOption('1')
+  await page.getByTestId('profile-inspect-version').click()
+  await expect(page.getByTestId('profile-version-1')).toBeVisible()
+  await expect(page.getByTestId('profile-version-2')).toBeVisible()
+  await page.getByTestId('profile-load').click()
+  await expect(roles).toHaveCount(3)
+  await expect(roles.nth(2).getByTestId('plan-role-base')).toHaveValue('Teach through examples')
+  await expect(page.getByTestId('profile-save-revision')).toBeDisabled()
+  expect(model.profileSaves).toHaveLength(2)
+  expect(model.profiles[0].revision).toBe(2)
 })
 
 test('team asset import remaps identities and strips execution context before authorization',async({page})=>{
@@ -727,6 +745,7 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   const workflow='revision-fixture'
   const plan:ExecutionPlan={id:workflow,version:2,workspace_id:'alpha',objective:'Practice',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'first',agent_id:'agent',stage:'First',task:'Accepted task',acceptance:['Example'],depends_on:[]},{id:'second',agent_id:'agent',stage:'Second',task:'Future task',acceptance:['Feedback'],depends_on:['first']}]}
   model.workflows.push({id:workflow,workspace_id:'alpha',state:'submitted',plan_revision:1,held:false,threads:[]})
+  model.revisionHistory.set(1,{revision:1,plan,request:null,evidence:[]})
   model.revision={plan,revision:1,held:false,boundary:'boundary-1',can_revise:false,can_resume:false,stages:[{id:'first',job_id:'accepted-job',state:'accepted',turn:'first-turn',evidence:'Verified example'},{id:'second',job_id:'queued-job',state:'queued',turn:null,evidence:null}],history:[{revision:1,created:now,reason:'Original'}]}
   await page.goto('/')
   await unlock(page)
@@ -752,6 +771,13 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   expect(model.revisionRequests[0].assignments[1].task).toBe('Revise future work')
   expect(model.revision?.held).toBe(true)
   expect(model.revisionControls).toEqual(['hold'])
+  await page.getByTestId('revision-history-open').click()
+  await page.getByTestId('revision-history-select').selectOption('1')
+  await page.getByTestId('revision-history-inspect').click()
+  await expect(page.getByTestId('revision-history-result')).toBeVisible()
+  await expect(page.getByTestId('revision-diff-first').locator('[data-change]')).toHaveAttribute('data-change','unchanged')
+  await expect(page.getByTestId('revision-diff-second').locator('[data-change]')).toHaveAttribute('data-change','modified')
+  expect(model.revisionRequests).toHaveLength(1)
   await expect(page.getByTestId('revision-resume')).toBeEnabled()
   page.once('dialog',dialog=>dialog.accept())
   await page.getByTestId('revision-resume').click()

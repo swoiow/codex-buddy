@@ -240,6 +240,12 @@ export interface RevisionState {
   stages:{id:string;job_id:string;state:JobState;turn:string|null;evidence:string|null}[]
   history:{revision:number;created:string;reason:string}[]
 }
+export interface RevisionSnapshot {
+  revision:number
+  plan:ExecutionPlan
+  evidence:unknown[]
+  request:RevisionRequest|null
+}
 export interface RevisionRequest {
   id:string
   expected_revision:number

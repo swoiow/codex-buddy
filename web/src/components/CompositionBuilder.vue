@@ -99,6 +99,12 @@ function teamContent():TeamContent{
 const profileKind=ref<'role'|'team'>('role')
 const library=ref<ProfileMeta[]>([])
 const profileId=ref('')
+const profileVersion=ref<number|null>(null)
+const historical=ref<Profile|null>(null)
+const latestProfile=ref<Profile|null>(null)
+const selectedProfile=computed(()=>library.value.find(item=>item.id===profileId.value&&item.kind===profileKind.value))
+watch(profileId,()=>{profileVersion.value=null;historical.value=null;latestProfile.value=null})
+watch(profileVersion,()=>{historical.value=null;latestProfile.value=null})
 const draftRole=ref('')
 const profileName=ref('')
 const profileError=ref('')
@@ -135,24 +141,43 @@ watch(()=>operator.status, value=>{
   else {stopProfileRead();library.value=[]}
 },{immediate:true})
 onUnmounted(stopProfileRead)
+async function inspectProfile(){
+  const id=profileId.value, version=profileVersion.value
+  if(!editable.value||!id||version===null)return
+  stopProfileRead()
+  const controller=new AbortController()
+  profileRead=controller;profileBusy.value=true;profileError.value=''
+  try{
+    const [old,current]=await Promise.all([
+      operator.readProfileRevision(id,version,controller.signal),
+      operator.readProfiles<Profile>(id,controller.signal),
+    ])
+    if(profileRead!==controller||profileId.value!==id||profileVersion.value!==version)return
+    if(old&&current&&old.kind===current.kind&&old.kind===profileKind.value){
+      historical.value=old;latestProfile.value=current
+    }
+  }catch(cause){if(profileRead===controller)profileError.value=describeError(cause)}
+  finally{if(profileRead===controller)profileRead=undefined;profileBusy.value=false}
+}
 async function loadProfile(){
   if(!editable.value||!profileId.value)return
   if(profileKind.value==='role'&&roles.value.length>=8)return
   if(profileKind.value==='team'&&roles.value.length&&!window.confirm('Replace the current role and stage draft? The task objective and workspace will be retained.'))return
   const id=profileId.value
   const kind=profileKind.value
+  const version=profileVersion.value
   stopProfileRead()
   const controller=new AbortController()
   profileRead=controller
   profileBusy.value=true
   profileError.value=''
   try{
-    const result=await operator.readProfiles<Profile>(id,controller.signal)
-    if(profileRead!==controller||!result||result.id!==id||result.kind!==kind)return
+    const result=version===null?await operator.readProfiles<Profile>(id,controller.signal):await operator.readProfileRevision(id,version,controller.signal)
+    if(profileRead!==controller||!result||result.id!==id||result.kind!==kind||profileId.value!==id||profileVersion.value!==version)return
     if(result.kind==='role'){
       const key=crypto.randomUUID()
       roles.value.push({id:key,...result.content})
-      roleOrigins.value[key]=result
+      if(version===null)roleOrigins.value[key]=result
       draftRole.value=key
     }else{
       const copy=instantiateTeam(result.content)
@@ -161,13 +186,14 @@ async function loadProfile(){
       assignments.value=copy.assignments.map(item=>({...item,completion_policy:item.completion_policy??'runtime_completed'}))
       criteria.value=Object.fromEntries(copy.assignments.map(item=>[item.id,item.acceptance.join('\n')]))
       roleOrigins.value={}
-      teamOrigin.value=result
+      teamOrigin.value=version===null?result:undefined
       agentReady.value=Object.fromEntries(copy.agents.map(item=>[item.id,true]))
       selection.value=undefined
       selectionReady.value=true
       runtimeKey.value++
     }
     profileName.value=result.name
+    if(version!==null){profileId.value='';profileVersion.value=null;historical.value=null;latestProfile.value=null}
   }catch(cause){if(profileRead===controller)profileError.value=describeError(cause)}
   finally{if(profileRead===controller)profileRead=undefined;profileBusy.value=false}
 }
@@ -254,7 +280,17 @@ async function submit(){
           <div class="flex justify-between items-center"><h4 class="section-title">Optional profile library</h4><button type="button" class="btn" data-testid="profile-refresh" @click="refreshProfiles">Refresh</button></div>
           <label class="field">Asset type<select data-testid="profile-kind" v-model="profileKind"><option value="role">Role base</option><option value="team">Team structure</option></select></label>
           <label class="field">Saved assets<select v-model="profileId" data-testid="profile-select"><option value="">Select saved profile</option><option v-for="item in library.filter(p=>p.kind===profileKind)" :key="item.id" :value="item.id">{{item.name}} · r{{item.revision}}</option></select></label>
-          <button type="button" class="btn" data-testid="profile-load" :disabled="!profileId||profileKind==='role'&&roles.length>=8" @click="loadProfile">Load editable copy</button>
+          <label v-if="selectedProfile&&selectedProfile.revision>1" class="field">Version<select data-testid="profile-version" v-model="profileVersion" :disabled="profileBusy"><option :value="null">Latest · r{{selectedProfile.revision}}</option><option v-for="version in selectedProfile.revision-1" :key="version" :value="version">r{{version}}</option></select></label>
+          <button v-if="profileVersion!==null" type="button" class="btn" data-testid="profile-inspect-version" :disabled="!editable" @click="inspectProfile">Compare with latest</button>
+          <div v-if="historical&&latestProfile" data-testid="profile-history" class="grid sm:grid-cols-2 gap-2">
+            <article v-for="item in [historical,latestProfile]" :key="item.revision" class="rounded-md border border-line p-3 min-w-0" :data-testid="'profile-version-'+item.revision">
+              <p class="section-title">r{{item.revision}} · {{item.name}}</p>
+              <template v-if="item.kind==='role'"><p class="help">{{item.content.name}}</p><pre class="mt-2">{{item.content.base_prompt}}</pre></template>
+              <template v-else><p class="help">{{item.content.roles.length}} roles · {{item.content.agents.length}} agents · {{item.content.assignments.length}} stages</p><div v-for="stage in item.content.assignments" :key="stage.id" class="mt-2"><b>{{stage.stage}}</b><p class="help break-words">{{stage.task}}</p></div></template>
+            </article>
+          </div>
+          <p v-if="profileVersion!==null" class="help">A historical revision can be loaded only as a new editable copy, not used to overwrite the latest asset.</p>
+          <button type="button" class="btn" data-testid="profile-load" :disabled="!editable||!profileId||profileKind==='role'&&roles.length>=8" @click="loadProfile">Load editable copy</button>
           <p class="help">Loading does not execute. Team assets contain role bases, agents and stage instructions/criteria; no task objective, workspace or runtime binding. Confirm replacements explicitly.</p>
           <label v-if="profileKind==='role'" class="field">Draft role to save<select data-testid="profile-draft-role" v-model="draftRole"><option value="">Select draft role</option><option v-for="role in roles" :key="role.id" :value="role.id">{{role.name||'Untitled role'}}</option></select></label>
           <label class="field">Asset name<input data-testid="profile-name" v-model="profileName" maxlength="100"/></label>

@@ -2,7 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { ApiError, describeError, operatorRequest } from '../api/client'
 import { useConnectionStore } from './connection'
-import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, TeamWorkflow, ThreadSnapshot, TurnEvidence, WorkflowReport } from '../types/operator'
+import type { ApprovalRecord, ApprovalRequest, Capabilities, Job, ManagedSession, ModelCatalog, ModelSelection, Provider, Profile, RevisionSnapshot, TeamWorkflow, ThreadSnapshot, TurnEvidence, WorkflowReport } from '../types/operator'
 
 export const useOperatorStore = defineStore('operator', () => {
   const connection = useConnectionStore()
@@ -189,6 +189,18 @@ export const useOperatorStore = defineStore('operator', () => {
     if (!capabilities.value?.features.profile_assets) return null
     return readProtected<T>('profiles'+(id?'/'+encodeURIComponent(id):''),undefined,signal)
   }
+  async function readProfileRevision(id:string, revision:number, signal?:AbortSignal) {
+    if (!capabilities.value?.features.profile_assets) return null
+    const value=await readProtected<Profile>('profiles/'+encodeURIComponent(id)+'/revisions/'+revision,undefined,signal)
+    if(value&&(value.id!==id||value.revision!==revision))throw new Error('Invalid profile revision')
+    return value
+  }
+  async function readPlanRevision(workflow:string, revision:number, signal?:AbortSignal) {
+    if (!capabilities.value?.features.plan_revisions) return null
+    const value=await readProtected<RevisionSnapshot>('plans/'+encodeURIComponent(workflow)+'/revisions/'+revision,undefined,signal)
+    if(value&&(value.plan.id!==workflow||value.revision!==revision))throw new Error('Invalid plan revision')
+    return value
+  }
   async function readReport(workflow: string, signal?: AbortSignal) {
     if (!capabilities.value?.features.workflow_reports) return null
     const value=await readProtected<WorkflowReport>('workflows/'+encodeURIComponent(workflow)+'/report',undefined,signal)
@@ -226,5 +238,5 @@ export const useOperatorStore = defineStore('operator', () => {
   }
   return { status, jobs, snapshot, capabilities, providers, approvals, history, workflows, sessions, dynamicEnabled,
     busy, error, notice, uncertain, reconciling, lastSync, canMutate, hasSession, unlock, lock, refresh, mutate,
-    readRevision, readPlanning, readProfiles, readReport, readModels, readEvidence, readFact, reconcile }
+    readRevision, readPlanning, readProfiles, readProfileRevision, readPlanRevision, readReport, readModels, readEvidence, readFact, reconcile }
 })

@@ -2,7 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useOperatorStore } from '../stores/operator'
 import { describeError } from '../api/client'
-import type { RevisionRequest, RevisionState, StageAssignment } from '../types/operator'
+import type { RevisionRequest, RevisionSnapshot, RevisionState, StageAssignment } from '../types/operator'
 import StatusPill from './StatusPill.vue'
 
 const props=defineProps<{workflow:string}>()
@@ -18,6 +18,11 @@ const reason=ref('')
 const base=ref<{revision:number;boundary:string}|null>(null)
 const preview=ref<RevisionRequest|null>(null)
 let read:AbortController|undefined
+let historyRead:AbortController|undefined
+const historyVersion=ref<number|null>(null)
+const historical=ref<RevisionSnapshot|null>(null)
+const historyError=ref('')
+const historyLoading=ref(false)
 const path='plans/'+encodeURIComponent(props.workflow)+'/revision'
 const signature=computed(()=>JSON.stringify({
   prep:operator.workflows.find(item=>item.id===props.workflow),
@@ -38,7 +43,34 @@ async function refresh(){
   finally{if(read===controller){loading.value=false;read=undefined}}
 }
 watch([open,signature,()=>operator.status],()=>void refresh())
-onUnmounted(()=>read?.abort())
+watch([historyVersion,open,()=>operator.status],()=>{historyRead?.abort();historyRead=undefined;historical.value=null;historyLoading.value=false;historyError.value=''})
+onUnmounted(()=>{read?.abort();historyRead?.abort()})
+async function inspectHistory(){
+  const version=historyVersion.value
+  if(!open.value||version===null||operator.status!=='ready')return
+  historyRead?.abort()
+  const controller=new AbortController()
+  historyRead=controller;historyLoading.value=true;historyError.value='';historical.value=null
+  try{
+    const result=await operator.readPlanRevision(props.workflow,version,controller.signal)
+    if(historyRead===controller&&historyVersion.value===version)historical.value=result
+  }catch(cause){if(historyRead===controller)historyError.value=describeError(cause)}
+  finally{if(historyRead===controller){historyRead=undefined;historyLoading.value=false}}
+}
+function sameStage(a:StageAssignment,b:StageAssignment){
+  return a.agent_id===b.agent_id&&a.stage===b.stage&&a.task===b.task&&
+    (a.completion_policy??'manual')===(b.completion_policy??'manual')&&
+    JSON.stringify(a.acceptance)===JSON.stringify(b.acceptance)&&
+    a.depends_on.length===b.depends_on.length&&a.depends_on.every(dep=>b.depends_on.includes(dep))
+}
+const historyDiff=computed(()=>{
+  if(!historical.value||!state.value)return []
+  const old=historical.value.plan.assignments, current=state.value.plan.assignments
+  return [...new Set([...old.map(item=>item.id),...current.map(item=>item.id)])].map(id=>{
+    const before=old.find(item=>item.id===id), after=current.find(item=>item.id===id)
+    return {id,before,after,change:!before?'added':!after?'removed':sameStage(before,after)?'unchanged':'modified'}
+  })
+})
 const current=computed(()=>Boolean(state.value&&base.value&&state.value.revision===base.value.revision&&state.value.boundary===base.value.boundary&&state.value.can_revise))
 const lockedIds=computed(()=>new Set(state.value?.stages.filter(item=>item.state==='accepted').map(item=>item.id)??[]))
 const editable=computed(()=>operator.canMutate&&!loading.value&&!submitting.value&&current.value&&!preview.value)
@@ -127,7 +159,20 @@ async function apply(){
             <pre v-if="item.evidence" data-testid="revision-evidence" class="mt-2">{{item.evidence}}</pre>
           </article>
         </div>
-        <details><summary class="cursor-pointer font-medium">Authorization history</summary><p v-for="entry in state.history" :key="entry.revision" class="help break-words">r{{entry.revision}} · {{entry.reason}}</p></details>
+        <details><summary data-testid="revision-history-open" class="cursor-pointer font-medium">Authorization history</summary><div class="grid gap-2 mt-2">
+          <label class="field">Immutable version<select data-testid="revision-history-select" v-model="historyVersion"><option :value="null">Select revision</option><option v-for="entry in state.history" :key="entry.revision" :value="entry.revision">r{{entry.revision}} · {{entry.reason}}</option></select></label>
+          <button class="btn" data-testid="revision-history-inspect" :disabled="historyVersion===null||historyLoading||operator.status!=='ready'" @click="inspectHistory">Compare with effective plan</button>
+          <p v-if="historyError" class="error" role="alert">{{historyError}}</p>
+          <div v-if="historical" data-testid="revision-history-result" class="grid gap-2">
+            <p class="help">r{{historical.revision}} → r{{state.revision}} · {{historical.request?.reason??'Original authorization'}}</p>
+            <article v-for="item in historyDiff" :key="item.id" :data-testid="'revision-diff-'+item.id" class="rounded-md border border-line p-2">
+              <div class="flex justify-between gap-2"><b>{{item.after?.stage??item.before?.stage}}</b><span class="help" :data-change="item.change">{{item.change}}</span></div>
+              <div class="grid sm:grid-cols-2 gap-2 mt-1"><p v-if="item.before" class="help break-words">{{item.before.task}}</p><p v-if="item.after" class="help break-words">{{item.after.task}}</p></div>
+              <p v-if="item.before&&item.after&&item.change==='modified'" class="help">{{item.before.depends_on.length}} → {{item.after.depends_on.length}} dependencies</p>
+            </article>
+            <p class="help">Inspection only. Historical authorization cannot replace the effective plan.</p>
+          </div>
+        </div></details>
         <p v-if="state.held&&!state.can_revise" class="alert">Revision requires an independently accepted stage, no in-flight, uncertain, failed or cancelled stages, and valid configuration.</p>
         <button v-if="!draft" class="btn" data-testid="revision-edit" :disabled="!state.can_revise||!operator.canMutate||loading||submitting" @click="start">Edit future stages</button>
         <template v-if="draft">
