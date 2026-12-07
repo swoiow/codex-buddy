@@ -101,7 +101,9 @@ def test_summary_requires_all_reviews_and_uses_same_ledger(tmp_path):
         assert by_id[UUID(a["id"])].state is JobState.ACCEPTED
         assert by_id[UUID(b["id"])].dependencies == (UUID(a["id"]),)
         assert set(by_id[UUID(summary["id"])].dependencies) == {UUID(a["id"]), UUID(b["id"])}
-        assert {str(item.job_id) for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))} == {a["id"], b["id"]}
+        assert {
+            str(item.job_id) for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))
+        } == {a["id"], b["id"]}
         assert {item.evidence for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))} == {
             jobs.get(a["id"])["evidence"],
             jobs.get(b["id"])["evidence"],
@@ -296,7 +298,9 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
             assert report["source_state"] == "partial"
             summary = reports.enqueue(UUID(data["id"]), created[-1])
             expected = {b["id"]} | ({d["id"]} if policy == "continue_independent" else set())
-            assert {str(item.job_id) for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))} == expected
+            assert {
+                str(item.job_id) for item in jobs.handoff(jobs.get_record(UUID(summary["id"])))
+            } == expected
             assert a["id"] in summary["prompt"] and c["id"] in summary["prompt"]
             assert str(jobs.claim(created[-1], "app-server").id) == summary["id"]
             assert jobs.get(a["id"])["turn"] == "failed-turn"

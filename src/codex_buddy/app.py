@@ -76,9 +76,16 @@ class BuddyController:
             self.approvals = ApprovalBroker(self.store, self.cfg.approval_timeout)
             self.evidence = TurnEvidence(self.store)
             self.provisioning = ThreadProvisioning(
-                self.store, self.jobs, self.cfg.managed_threads, self.catalog, self.cfg.app_server_url, self.cfg.model_providers
+                self.store,
+                self.jobs,
+                self.cfg.managed_threads,
+                self.catalog,
+                self.cfg.app_server_url,
+                self.cfg.model_providers,
             )
-            self.planning = Planning(self.jobs, self.evidence, self.provisioning.sessions, self.profiles)
+            self.planning = Planning(
+                self.jobs, self.evidence, self.provisioning.sessions, self.profiles
+            )
             yield self.store
         finally:
             self.store.close()
@@ -167,12 +174,18 @@ class BuddyController:
             if not record:
                 raise ValueError()
             live = next(
-                (item for item in self.connections.list() if item["thread_id"] == record["thread_id"]),
+                (
+                    item
+                    for item in self.connections.list()
+                    if item["thread_id"] == record["thread_id"]
+                ),
                 None,
             )
             match data:
                 case {"action": str(action), **unexpected} if not unexpected:
-                    return self.provisioning.sessions.transition(UUID(key), SessionAction(action), live)
+                    return self.provisioning.sessions.transition(
+                        UUID(key), SessionAction(action), live
+                    )
                 case _:
                     raise ValueError("Invalid lifecycle action")
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -183,9 +196,9 @@ class BuddyController:
         self.operator(request)
         try:
             data = await request.json()
-            if self.provisioning.sessions.owns(data["thread_id"]) and not self.provisioning.sessions.eligible(
+            if self.provisioning.sessions.owns(
                 data["thread_id"]
-            ):
+            ) and not self.provisioning.sessions.eligible(data["thread_id"]):
                 raise ValueError("Session is not available")
             await control_turn(
                 self.connections,
@@ -207,9 +220,9 @@ class BuddyController:
         if not isinstance(data, dict):
             raise HTTPError(400, "Invalid evidence lookup")
         thread_id, turn_id = data.get("thread_id"), data.get("turn_id")
-        if (thread_id not in self.cfg.managed_threads and not self.provisioning.owns(thread_id)) or (
-            not isinstance(turn_id, str)
-        ):
+        if (
+            thread_id not in self.cfg.managed_threads and not self.provisioning.owns(thread_id)
+        ) or (not isinstance(turn_id, str)):
             raise HTTPError(400, "Invalid evidence target")
         result = self.evidence.get(thread_id, turn_id, capture_text=self.cfg.capture_text)
         if result is None:
@@ -219,7 +232,10 @@ class BuddyController:
     async def approval_list(self, request: Request) -> object:
         """Return pending approvals and durable audit metadata."""
         self.operator(request)
-        return {"pending": self.approvals.list_pending(), "history": project(self.approvals.history())}
+        return {
+            "pending": self.approvals.list_pending(),
+            "history": project(self.approvals.history()),
+        }
 
     async def approval_decide(self, request: Request) -> object:
         """Record an authorized native approval decision."""
@@ -262,7 +278,9 @@ class BuddyController:
                         raise ValueError("Role binding changed")
                 elif not self.provisioning.sessions.eligible(command.session):
                     raise ValueError("Session not available")
-            elif command.session in self.cfg.managed_threads or self.provisioning.owns(command.session):
+            elif command.session in self.cfg.managed_threads or self.provisioning.owns(
+                command.session
+            ):
                 raise ValueError("Hook cannot target a managed thread")
             return self.jobs.enqueue(command)
         except (ValueError, TypeError, KeyError, AttributeError):
@@ -272,7 +290,9 @@ class BuddyController:
         """List deployment-owned fact provider identities."""
         self.operator(request)
         return {
-            "providers": [{"name": name, "tool": spec["tool"]} for name, spec in self.providers.items()]
+            "providers": [
+                {"name": name, "tool": spec["tool"]} for name, spec in self.providers.items()
+            ]
         }
 
     async def fact(self, request: Request) -> object:
@@ -557,21 +577,32 @@ class BuddyController:
             else:
                 await asyncio.sleep(0.5)
 
-
     async def codex_service(
         self, ctx: ServiceContext, status: TaskStatus[None], *, owned: Config
     ) -> None:
         """Supervise one explicitly bound native thread."""
         await supervise(
-            ctx, status, owned, self.store, self.jobs, self.connections,
-            self.approvals if self.cfg.enable_approvals else None, self.evidence,
+            ctx,
+            status,
+            owned,
+            self.store,
+            self.jobs,
+            self.connections,
+            self.approvals if self.cfg.enable_approvals else None,
+            self.evidence,
         )
 
     async def dynamic_team_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
         """Supervise allocation through the shared job ledger."""
         await provision_teams(
-            ctx, status, self.cfg, self.store, self.jobs, self.connections,
-            self.evidence, self.provisioning,
+            ctx,
+            status,
+            self.cfg,
+            self.store,
+            self.jobs,
+            self.connections,
+            self.evidence,
+            self.provisioning,
             approvals=self.approvals if self.cfg.enable_approvals else None,
         )
 

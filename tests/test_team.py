@@ -36,7 +36,7 @@ def test_independent_threads_and_join():
     assert jobs.claim("q", "app-server") is None
     accept(f, "tf")
     assert str(jobs.claim("q", "app-server").id) == q["id"]
-    assert len(jobs.handoff(jobs.get_record(UUID(q['id'])))) == 2
+    assert len(jobs.handoff(jobs.get_record(UUID(q["id"])))) == 2
     store.close()
 
 

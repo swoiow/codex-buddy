@@ -573,16 +573,18 @@ class Jobs:
                         digest=projection["digest"],
                         truncated=bool(projection["truncated"] or (text and len(text) > limit)),
                     )
-            result.append(HandoffRecord(
-                job_id=predecessor.id,
-                role=predecessor.role,
-                evidence=predecessor.evidence,
-                completion_policy=predecessor.completion_policy,
-                assignment=predecessor.assignment,
-                thread_id=thread,
-                turn_id=turn,
-                result=runtime,
-            ))
+            result.append(
+                HandoffRecord(
+                    job_id=predecessor.id,
+                    role=predecessor.role,
+                    evidence=predecessor.evidence,
+                    completion_policy=predecessor.completion_policy,
+                    assignment=predecessor.assignment,
+                    thread_id=thread,
+                    turn_id=turn,
+                    result=runtime,
+                )
+            )
         return tuple(result)
 
     def workflow_held(self, workflow: str | None) -> bool:
@@ -650,8 +652,12 @@ class Jobs:
             raise ValueError("Queued job changed during revision")
 
     def claim(
-        self, session: str, transport: JobTransport | str, after_turn: str | None = None,
-        *, evidence: EvidenceReader | None = None,
+        self,
+        session: str,
+        transport: JobTransport | str,
+        after_turn: str | None = None,
+        *,
+        evidence: EvidenceReader | None = None,
     ) -> JobRecord | None:
         """Claim the next eligible job for a session and transport."""
         # @AI: No await inside this transaction. A claim precedes any external side effect.
