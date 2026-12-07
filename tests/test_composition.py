@@ -335,7 +335,9 @@ def test_reusable_structure_needs_no_execution_identity_or_model_authority():
     composition = TeamComposition.from_payload(content, allow_selection=False)
     team = SuperTeam.from_payload(authored)
     assert composition == team.composition
-    assert composition.to_payload().keys() == content.keys()
+    assert composition.to_payload() == {
+        key: team.to_payload()[key] for key in ("roles", "agents", "assignments")
+    }
     content["agents"][0]["selection"] = {}
     with pytest.raises(ValueError):
         TeamComposition.from_payload(content, allow_selection=False)

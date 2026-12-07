@@ -21,7 +21,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     approvals: [approval], decisions: [] as object[],
     failNextSubmission: false,
     staticThreads: true,
-    compositionEnabled: false, agentLifecycleEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
+    compositionEnabled: false, profilesEnabled: false, planningEnabled: false, revisionsEnabled: false,
     revision: null as RevisionState|null, revisionRequests: [] as RevisionRequest[], revisionControls: [] as string[],
     planning: [] as PlanningResult[], planningRequests: [] as PlanningRequest[],
     profiles: [] as Profile[], profileSaves: [] as ProfileSave[], plans: [] as ExecutionPlan[],
@@ -38,7 +38,7 @@ async function fixture(page: Page, mode: 'read-only'|'write-enabled'='write-enab
     if(model.mode==='read-only')return route.fulfill({status:403,json:{}})
     if(request.headers().authorization!=='Bearer '+credential)return route.fulfill({status:401,json:{}})
     const body=request.method()==='POST'?request.postDataJSON():null
-    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.agentLifecycleEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
+    if(path==='capabilities')return route.fulfill({json:{contract:1,features:{static_jobs:model.staticThreads,hook_continuation:true,static_teams:model.staticThreads,dynamic_teams:true,manual_composition:model.compositionEnabled,agent_lifecycle:model.compositionEnabled,profile_assets:model.profilesEnabled,ai_planning:model.planningEnabled,plan_revisions:model.revisionsEnabled,manual_approvals:true,runtime_text:true,facts:false,model_selection:model.modelsEnabled,provider_selection:model.modelsEnabled,reusable_threads:true,schedule_editing:false,automatic_summary:false,workflow_reports:model.reportsEnabled,summary_jobs:model.reportsEnabled},model_providers:model.modelsEnabled?['local-a','local-b']:[],workspaces:[{id:'alpha',label:'Alpha workspace',policy:'read-only'},{id:'beta',label:'Beta workspace',policy:'read-only'}]}})
     if(path==='models/discover'){
       model.discoveries.push(body.provider)
       if(model.rejectDiscovery)return route.fulfill({status:502,json:{}})
@@ -504,7 +504,6 @@ test('custom roles and separate stage assignments require explicit plan authoriz
 test('agent stages reuse identity and selected providers are preflighted before authorization',async({page})=>{
   const model=await fixture(page)
   model.compositionEnabled=true
-  model.agentLifecycleEnabled=true
   model.modelsEnabled=true
   await page.goto('/')
   await unlock(page)
@@ -585,7 +584,6 @@ test('refreshing a failed model catalog preserves explicit intent instead of sel
 test('role assets are explicit copies and revisions do not implicitly execute',async({page})=>{
   const model=await fixture(page)
   model.compositionEnabled=true
-  model.agentLifecycleEnabled=true
   model.profilesEnabled=true
   await page.goto('/')
   await unlock(page)
@@ -619,7 +617,6 @@ test('role assets are explicit copies and revisions do not implicitly execute',a
 test('team asset import remaps identities and strips execution context before authorization',async({page})=>{
   const model=await fixture(page)
   model.compositionEnabled=true
-  model.agentLifecycleEnabled=true
   model.profilesEnabled=true
   const content={roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],
     assignments:[{id:'a',agent_id:'agent',stage:'Practice',task:'Practice',acceptance:['Example'],depends_on:[]},
@@ -662,7 +659,6 @@ test('team asset import remaps identities and strips execution context before au
 test('AI planning proposal remains a draft until independent plan authorization',async({page})=>{
   const model=await fixture(page)
   model.compositionEnabled=true
-  model.agentLifecycleEnabled=true
   model.planningEnabled=true
   model.profilesEnabled=true
   model.sessions.push({id:'planner',name:'Planning thread',workspace_id:'alpha',thread_id:'planner-thread',state:'ready',created:now,updated:now,available:true,configuration_available:true,connected:true,busy:false,can_pause:true,can_resume:false,can_retire:true})

@@ -57,7 +57,9 @@ def bounded_text(value: object, limit: int) -> str:
     return value.strip()
 
 
-def _record(data: object, required: set[str], optional: Collection[str] = ()) -> dict:
+def _record(
+    data: object, required: set[str], optional: Collection[str] = ()
+) -> dict[str, object]:
     if not isinstance(data, dict) or not required <= data.keys() <= required | set(optional):
         raise ValueError("Invalid domain record")
     return data
@@ -123,7 +125,7 @@ class Role:
         """Read a role declaration."""
         return cls(**_record(data, {"id", "name", "base_prompt"}))
 
-    def to_payload(self) -> dict:
+    def to_payload(self) -> dict[str, object]:
         """Serialize the domain declaration."""
         return {"id": self.id, "name": self.name, "base_prompt": self.base_prompt}
 
@@ -160,7 +162,7 @@ class Agent:
         """Resolve explicit default, explicit model or inherited model."""
         return shared if self.selection == "inherit" else self.selection
 
-    def to_payload(self) -> dict:
+    def to_payload(self) -> dict[str, object]:
         """Keep inheritance distinct from explicit native defaults."""
         item = {"id": self.id, "role_id": self.role_id}
         if self.selection != "inherit":
@@ -231,7 +233,7 @@ class Assignment:
             return self
         return replace(self, depends_on=(*self.depends_on, assignment_id))
 
-    def to_payload(self) -> dict:
+    def to_payload(self) -> dict[str, object]:
         """Return a detached assignment snapshot."""
         return {
             "id": self.id,
@@ -328,7 +330,7 @@ class TeamComposition:
             assignments=_parse_records(item["assignments"], max_stages, Assignment.from_payload),
         )
 
-    def to_payload(self) -> dict:
+    def to_payload(self) -> dict[str, object]:
         """Serialize detached declarations, not runtime state."""
         return {
             "roles": [role.to_payload() for role in self.roles],
@@ -447,7 +449,7 @@ class SuperTeam:
             failure_policy=policy,
         )
 
-    def to_payload(self) -> dict:
+    def to_payload(self) -> dict[str, object]:
         """Serialize a canonical detached authorization snapshot."""
         data = {
             "id": str(self.id),

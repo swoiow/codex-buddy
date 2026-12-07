@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 from typing import NotRequired, TypedDict
 from uuid import UUID, uuid5
 
-from .composition import MAX_PROMPT, SuperTeam, dependency_order
-from .jobs import ROLES
+from .composition import MAX_ASSIGNMENTS, MAX_PROMPT, AssignmentMetadata, SuperTeam, dependency_order
+from .jobs import ROLES, Jobs
 
 
 class WorkflowStep(TypedDict):
@@ -47,8 +47,10 @@ def workflow_job_id(workflow_id: str | UUID, assignment_id: str) -> str:
     return str(uuid5(key, assignment_id))
 
 
-def validate_workflow(data, *, max_steps=32):
+def validate_workflow(data: object, *, max_steps: int = MAX_ASSIGNMENTS) -> tuple[str, list[WorkflowStep]]:
     """Return a normalized workflow ID and dependency-ordered steps."""
+    if not isinstance(data, dict):
+        raise ValueError("Invalid workflow")
     workflow = str(UUID(data["id"]))
     steps = data["steps"]
     if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
@@ -88,7 +90,10 @@ def validate_workflow(data, *, max_steps=32):
     return workflow, [by_id[key] for key in ordered]
 
 
-def submit_team(jobs, role_threads, data, *, step_threads=None, commit=True, assignments=None):
+def submit_team(
+    jobs: Jobs, role_threads, data, *, step_threads=None, commit=True,
+    assignments: dict[str, AssignmentMetadata] | None = None,
+):
     """Enqueue a static-role or explicitly provisioned per-step DAG atomically."""
     workflow, steps = validate_workflow(data)
     bindings = dict(role_threads)

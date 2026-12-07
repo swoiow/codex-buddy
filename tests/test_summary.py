@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.composition import compile_plan
+from codex_buddy.composition import SuperTeam
 from codex_buddy.config import Config
 from codex_buddy.evidence import TurnEvidence
 from codex_buddy.jobs import Jobs
@@ -242,8 +242,7 @@ def test_failure_policy_preserves_results_and_releases_allocations(tmp_path, pol
                     for key, deps in (("a", []), ("b", []), ("c", ["a"]), ("d", []))
                 ],
             }
-            plan, manifest = compile_plan(data)
-            provision.enqueue(manifest, root, plan=plan)
+            provision.enqueue_plan(SuperTeam.from_payload(data), root)
             created = []
 
             async def create(path, selection):

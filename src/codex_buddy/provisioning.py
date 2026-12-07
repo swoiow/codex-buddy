@@ -286,12 +286,18 @@ class ThreadProvisioning:
             ).fetchone()
             if existing:
                 if (
-                    existing["manifest"],
+                    json.loads(existing["manifest"]),
                     existing["workspace"],
-                    existing["selection"],
-                    existing["plan"],
+                    json.loads(existing["selection"]),
+                    json.loads(existing["plan"]) if existing["plan"] else None,
                     existing["runtime_url"],
-                ) != (manifest, workspace, selected, snapshot, self.runtime_url):
+                ) != (
+                    data,
+                    workspace,
+                    shared.as_dict() if shared else {},
+                    team.to_payload() if team is not None else None,
+                    self.runtime_url,
+                ):
                     raise ValueError("Dynamic workflow idempotency conflict")
                 return self.get(workflow)
             if self.db.execute("SELECT 1 FROM jobs WHERE workflow=?", (workflow,)).fetchone():
