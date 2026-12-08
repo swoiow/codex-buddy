@@ -1,10 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
-import type {
-  Job,
-  ManagedSession,
-  TurnEvidence,
-} from "../../src/types/operator";
+import type { Job, ManagedSession, TurnEvidence } from "../../src/types/operator";
 
 test("compiled UI, real Bee and controlled native runtime deliver an independently reviewed task", async ({
   page,
@@ -22,8 +18,7 @@ test("compiled UI, real Bee and controlled native runtime deliver an independent
   await page.getByTestId("thread-name").fill("Browser contract session");
   const created = page.waitForResponse(
     (response) =>
-      response.url().endsWith("/api/v1/sessions") &&
-      response.request().method() === "POST",
+      response.url().endsWith("/api/v1/sessions") && response.request().method() === "POST",
   );
   await page.getByTestId("create-thread").click();
   const creation = await created;
@@ -36,9 +31,7 @@ test("compiled UI, real Bee and controlled native runtime deliver an independent
   expect(thread).not.toBe("");
   await page.getByTestId("task-instruction").fill(instruction);
   const submitted = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/v1/jobs") &&
-      response.request().method() === "POST",
+    (response) => response.url().endsWith("/api/v1/jobs") && response.request().method() === "POST",
   );
   await page.getByTestId("queue-task").click();
   const submission = await submitted;
@@ -51,9 +44,7 @@ test("compiled UI, real Bee and controlled native runtime deliver an independent
   const ledger = async () => {
     const response = await page.request.get("/api/v1/jobs", { headers });
     expect(response.ok()).toBeTruthy();
-    return ((await response.json()) as { jobs: Job[] }).jobs.find(
-      (item) => item.id === job.id,
-    )!;
+    return ((await response.json()) as { jobs: Job[] }).jobs.find((item) => item.id === job.id)!;
   };
   const completed = await ledger();
   expect(completed.state).toBe("verifying");
@@ -66,9 +57,7 @@ test("compiled UI, real Bee and controlled native runtime deliver an independent
   expect(projection.ok()).toBeTruthy();
   const evidence = (await projection.json()) as TurnEvidence;
   expect(evidence.text).toContain(instruction);
-  expect(evidence.digest).toBe(
-    createHash("sha256").update(evidence.text!).digest("hex"),
-  );
+  expect(evidence.digest).toBe(createHash("sha256").update(evidence.text!).digest("hex"));
   await page.getByTestId("open-review").click();
   await expect(page.getByTestId("review-accept")).toBeDisabled();
   const attestation = "Independently compared evidence " + evidence.digest;
@@ -121,9 +110,7 @@ test("real observer selects an exact CLI predecessor and Stop claims once withou
   await page.getByTestId("hook-target").selectOption(String(seq));
   await page.getByTestId("task-instruction").fill(instruction);
   const submitted = page.waitForResponse(
-    (response) =>
-      response.url().endsWith("/api/v1/jobs") &&
-      response.request().method() === "POST",
+    (response) => response.url().endsWith("/api/v1/jobs") && response.request().method() === "POST",
   );
   await page.getByTestId("queue-task").click();
   const response = await submitted;
@@ -134,9 +121,7 @@ test("real observer selects an exact CLI predecessor and Stop claims once withou
   const ledger = async () => {
     const result = await page.request.get("/api/v1/jobs", { headers });
     expect(result.ok()).toBeTruthy();
-    return ((await result.json()) as { jobs: Job[] }).jobs.find(
-      (item) => item.id === job.id,
-    )!;
+    return ((await result.json()) as { jobs: Job[] }).jobs.find((item) => item.id === job.id)!;
   };
   const stop = async (target: string, active: boolean) => {
     const result = await page.request.post("/api/v1/stop", {

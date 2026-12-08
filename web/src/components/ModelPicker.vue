@@ -15,9 +15,7 @@ const error = ref("");
 let request: AbortController | undefined;
 const providers = computed(() => operator.capabilities?.model_providers ?? []);
 const invalidated = computed(() =>
-  Boolean(
-    model.value && !models.value.some((item) => item.model === model.value),
-  ),
+  Boolean(model.value && !models.value.some((item) => item.model === model.value)),
 );
 
 watch(
@@ -29,10 +27,7 @@ watch(
     ready.value =
       !loading.value &&
       ((!provider.value && !model.value) ||
-        Boolean(
-          model.value &&
-          models.value.some((item) => item.model === model.value),
-        ));
+        Boolean(model.value && models.value.some((item) => item.model === model.value)));
   },
   { flush: "sync", immediate: true },
 );
@@ -44,16 +39,12 @@ async function discover() {
   loading.value = true;
   error.value = "";
   try {
-    const catalog = await operator.readModels(
-      provider.value || null,
-      controller.signal,
-    );
+    const catalog = await operator.readModels(provider.value || null, controller.signal);
     if (controller !== request) return;
     models.value = catalog?.models ?? [];
     if (!catalog) error.value = "Runtime catalog unavailable.";
     else if (invalidated.value)
-      error.value =
-        "Selected model is no longer available. Choose another or clear the selection.";
+      error.value = "Selected model is no longer available. Choose another or clear the selection.";
   } catch (cause) {
     if (controller !== request) return;
     models.value = [];
@@ -92,11 +83,7 @@ onUnmounted(() => {
     <h4 class="section-title">Runtime selection</h4>
     <label class="field"
       >Provider
-      <select
-        v-model="provider"
-        data-testid="model-provider"
-        :disabled="!operator.canMutate"
-      >
+      <select v-model="provider" data-testid="model-provider" :disabled="!operator.canMutate">
         <option value="">Configured runtime default</option>
         <option v-for="item in providers" :key="item" :value="item">
           {{ item }}
@@ -114,9 +101,7 @@ onUnmounted(() => {
           <option value="">
             {{ provider ? "Select a discovered model" : "Runtime default" }}
           </option>
-          <option v-if="invalidated" :value="model" disabled>
-            {{ model }} (unavailable)
-          </option>
+          <option v-if="invalidated" :value="model" disabled>{{ model }} (unavailable)</option>
           <option v-for="item in models" :key="item.model" :value="item.model">
             {{ item.label }}{{ item.default ? " (default)" : "" }}
           </option>
@@ -141,17 +126,12 @@ onUnmounted(() => {
     >
       Clear explicit selection
     </button>
-    <p
-      v-if="error"
-      data-testid="model-discovery-error"
-      class="error"
-      role="alert"
-    >
+    <p v-if="error" data-testid="model-discovery-error" class="error" role="alert">
       {{ error }}
     </p>
     <p class="help">
-      Explicit selections are retained for the new thread. Catalog membership
-      does not prove inference access.
+      Explicit selections are retained for the new thread. Catalog membership does not prove
+      inference access.
     </p>
   </div>
 </template>

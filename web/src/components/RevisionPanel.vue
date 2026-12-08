@@ -58,10 +58,7 @@ async function refresh() {
   loading.value = true;
   error.value = "";
   try {
-    const value = await operator.readRevision<RevisionState>(
-      props.workflow,
-      controller.signal,
-    );
+    const value = await operator.readRevision<RevisionState>(props.workflow, controller.signal);
     if (read !== controller) return;
     state.value = value?.plan.id === props.workflow ? value : null;
   } catch (cause) {
@@ -98,13 +95,8 @@ async function inspectHistory() {
   historyError.value = "";
   historical.value = null;
   try {
-    const result = await operator.readPlanRevision(
-      props.workflow,
-      version,
-      controller.signal,
-    );
-    if (historyRead === controller && historyVersion.value === version)
-      historical.value = result;
+    const result = await operator.readPlanRevision(props.workflow, version, controller.signal);
+    if (historyRead === controller && historyVersion.value === version) historical.value = result;
   } catch (cause) {
     if (historyRead === controller) historyError.value = describeError(cause);
   } finally {
@@ -129,27 +121,24 @@ const historyDiff = computed(() => {
   if (!historical.value || !state.value) return [];
   const old = historical.value.plan.assignments,
     current = state.value.plan.assignments;
-  return [
-    ...new Set([
-      ...old.map((item) => item.id),
-      ...current.map((item) => item.id),
-    ]),
-  ].map((id) => {
-    const before = old.find((item) => item.id === id),
-      after = current.find((item) => item.id === id);
-    return {
-      id,
-      before,
-      after,
-      change: !before
-        ? "added"
-        : !after
-          ? "removed"
-          : sameStage(before, after)
-            ? "unchanged"
-            : "modified",
-    };
-  });
+  return [...new Set([...old.map((item) => item.id), ...current.map((item) => item.id)])].map(
+    (id) => {
+      const before = old.find((item) => item.id === id),
+        after = current.find((item) => item.id === id);
+      return {
+        id,
+        before,
+        after,
+        change: !before
+          ? "added"
+          : !after
+            ? "removed"
+            : sameStage(before, after)
+              ? "unchanged"
+              : "modified",
+      };
+    },
+  );
 });
 const current = computed(() =>
   Boolean(
@@ -163,18 +152,12 @@ const current = computed(() =>
 const lockedIds = computed(
   () =>
     new Set(
-      state.value?.stages
-        .filter((item) => item.state === "accepted")
-        .map((item) => item.id) ?? [],
+      state.value?.stages.filter((item) => item.state === "accepted").map((item) => item.id) ?? [],
     ),
 );
 const editable = computed(
   () =>
-    operator.canMutate &&
-    !loading.value &&
-    !submitting.value &&
-    current.value &&
-    !preview.value,
+    operator.canMutate && !loading.value && !submitting.value && current.value && !preview.value,
 );
 function agentLabel(id: string) {
   const plan = state.value?.plan;
@@ -197,9 +180,7 @@ function start() {
     acceptance: [...item.acceptance],
     depends_on: [...item.depends_on],
   }));
-  criteria.value = Object.fromEntries(
-    ordered.map((item) => [item.id, item.acceptance.join("\n")]),
-  );
+  criteria.value = Object.fromEntries(ordered.map((item) => [item.id, item.acceptance.join("\n")]));
   base.value = {
     revision: state.value.revision,
     boundary: state.value.boundary,
@@ -209,8 +190,7 @@ function start() {
 }
 function remove(id: string) {
   if (!editable.value || !draft.value || lockedIds.value.has(id)) return;
-  if (!window.confirm("Remove this unexecuted stage and its dependency edges?"))
-    return;
+  if (!window.confirm("Remove this unexecuted stage and its dependency edges?")) return;
   draft.value = draft.value
     .filter((item) => item.id !== id)
     .map((item) => ({
@@ -220,13 +200,7 @@ function remove(id: string) {
   delete criteria.value[id];
 }
 function add() {
-  if (
-    !editable.value ||
-    !draft.value ||
-    !state.value ||
-    draft.value.length >= 32
-  )
-    return;
+  if (!editable.value || !draft.value || !state.value || draft.value.length >= 32) return;
   const id = crypto.randomUUID();
   draft.value.push({
     id,
@@ -271,9 +245,7 @@ const valid = computed(
         lines(item.id).length > 0 &&
         lines(item.id).length <= 12 &&
         lines(item.id).every((line) => line.length <= 1000) &&
-        item.depends_on.every((dep) =>
-          draft.value!.slice(0, i).some((prior) => prior.id === dep),
-        ),
+        item.depends_on.every((dep) => draft.value!.slice(0, i).some((prior) => prior.id === dep)),
     ),
 );
 function review() {
@@ -303,8 +275,7 @@ function review() {
   };
 }
 async function control(action: "hold" | "resume") {
-  if (!state.value || !operator.canMutate || loading.value || submitting.value)
-    return;
+  if (!state.value || !operator.canMutate || loading.value || submitting.value) return;
   if (action === "resume" && !state.value.can_resume) return;
   if (
     !window.confirm(
@@ -332,13 +303,7 @@ async function control(action: "hold" | "resume") {
   }
 }
 async function apply() {
-  if (
-    !current.value ||
-    !preview.value ||
-    !operator.canMutate ||
-    loading.value ||
-    submitting.value
-  )
+  if (!current.value || !preview.value || !operator.canMutate || loading.value || submitting.value)
     return;
   if (
     !window.confirm(
@@ -374,8 +339,7 @@ async function apply() {
       <div>
         <h3 class="section-title">Evidence-driven revision</h3>
         <p class="help">
-          Hold dispatch, preserve reviewed stages, revise future work, resume
-          explicitly.
+          Hold dispatch, preserve reviewed stages, revise future work, resume explicitly.
         </p>
       </div>
       <button
@@ -424,9 +388,7 @@ async function apply() {
           type="button"
           class="btn btn-primary"
           data-testid="revision-resume"
-          :disabled="
-            !state.can_resume || !operator.canMutate || loading || submitting
-          "
+          :disabled="!state.can_resume || !operator.canMutate || loading || submitting"
           @click="control('resume')"
         >
           Resume authorized revision
@@ -440,10 +402,8 @@ async function apply() {
           >
             <div class="flex flex-wrap items-center justify-between gap-2">
               <b>{{
-                state.plan.assignments.find((stage) => stage.id === item.id)
-                  ?.stage
-              }}</b
-              ><StatusPill
+                state.plan.assignments.find((stage) => stage.id === item.id)?.stage
+              }}</b><StatusPill
                 :state="
                   item.state === 'accepted' &&
                   state.plan.assignments.find((stage) => stage.id === item.id)
@@ -453,18 +413,13 @@ async function apply() {
                 "
               />
             </div>
-            <pre
-              v-if="item.evidence"
-              data-testid="revision-evidence"
-              class="mt-2"
-              >{{ item.evidence }}</pre>
+            <pre v-if="item.evidence" data-testid="revision-evidence" class="mt-2">{{
+              item.evidence
+            }}</pre>
           </article>
         </div>
         <details>
-          <summary
-            data-testid="revision-history-open"
-            class="cursor-pointer font-medium"
-          >
+          <summary data-testid="revision-history-open" class="cursor-pointer font-medium">
             Authorization history
           </summary>
           <div class="grid gap-2 mt-2">
@@ -486,11 +441,7 @@ async function apply() {
             <button
               class="btn"
               data-testid="revision-history-inspect"
-              :disabled="
-                historyVersion === null ||
-                historyLoading ||
-                operator.status !== 'ready'
-              "
+              :disabled="historyVersion === null || historyLoading || operator.status !== 'ready'"
               @click="inspectHistory"
             >
               Compare with effective plan
@@ -498,11 +449,7 @@ async function apply() {
             <p v-if="historyError" class="error" role="alert">
               {{ historyError }}
             </p>
-            <div
-              v-if="historical"
-              data-testid="revision-history-result"
-              class="grid gap-2"
-            >
+            <div v-if="historical" data-testid="revision-history-result" class="grid gap-2">
               <p class="help">
                 r{{ historical.revision }} → r{{ state.revision }} ·
                 {{ historical.request?.reason ?? "Original authorization" }}
@@ -514,8 +461,7 @@ async function apply() {
                 class="rounded-md border border-line p-2"
               >
                 <div class="flex justify-between gap-2">
-                  <b>{{ item.after?.stage ?? item.before?.stage }}</b
-                  ><span
+                  <b>{{ item.after?.stage ?? item.before?.stage }}</b><span
                     class="help"
                     :data-testid="'revision-change-' + item.change"
                     >{{ item.change }}</span
@@ -529,40 +475,33 @@ async function apply() {
                     {{ item.after.task }}
                   </p>
                 </div>
-                <p
-                  v-if="item.before && item.after && item.change === 'modified'"
-                  class="help"
-                >
+                <p v-if="item.before && item.after && item.change === 'modified'" class="help">
                   {{ item.before.depends_on.length }} →
                   {{ item.after.depends_on.length }} dependencies
                 </p>
               </article>
               <p class="help">
-                Inspection only. Historical authorization cannot replace the
-                effective plan.
+                Inspection only. Historical authorization cannot replace the effective plan.
               </p>
             </div>
           </div>
         </details>
         <p v-if="state.held && !state.can_revise" class="alert">
-          Revision requires an independently accepted stage, no in-flight,
-          uncertain, failed or cancelled stages, and valid configuration.
+          Revision requires an independently accepted stage, no in-flight, uncertain, failed or
+          cancelled stages, and valid configuration.
         </p>
         <button
           v-if="!draft"
           class="btn"
           data-testid="revision-edit"
-          :disabled="
-            !state.can_revise || !operator.canMutate || loading || submitting
-          "
+          :disabled="!state.can_revise || !operator.canMutate || loading || submitting"
           @click="start"
         >
           Edit future stages
         </button>
         <template v-if="draft">
           <p v-if="!current" data-testid="revision-stale" class="alert">
-            The workflow boundary changed. Discard this draft and refresh before
-            editing again.
+            The workflow boundary changed. Discard this draft and refresh before editing again.
           </p>
           <div class="flex gap-2 flex-wrap">
             <button
@@ -588,9 +527,7 @@ async function apply() {
               v-for="(item, index) in draft"
               :key="item.id"
               :data-testid="
-                lockedIds.has(item.id)
-                  ? 'revision-locked-stage'
-                  : 'revision-future-stage'
+                lockedIds.has(item.id) ? 'revision-locked-stage' : 'revision-future-stage'
               "
               class="rounded-md border border-line p-3 grid gap-2 min-w-0"
             >
@@ -604,37 +541,24 @@ async function apply() {
                   >Completion gate<select
                     :value="item.completion_policy ?? 'manual'"
                     @change="
-                      item.completion_policy = (
-                        $event.target as HTMLSelectElement
-                      ).value as StageAssignment['completion_policy']
+                      item.completion_policy = ($event.target as HTMLSelectElement)
+                        .value as StageAssignment['completion_policy']
                     "
                     data-testid="revision-completion-policy"
                   >
-                    <option value="runtime_completed">
-                      Runtime completion
-                    </option>
+                    <option value="runtime_completed">Runtime completion</option>
                     <option value="manual">Independent operator review</option>
                   </select></label
                 >
                 <label class="field"
-                  >Agent<select
-                    v-model="item.agent_id"
-                    data-testid="revision-agent"
-                  >
-                    <option
-                      v-for="agent in state.plan.agents"
-                      :key="agent.id"
-                      :value="agent.id"
-                    >
+                  >Agent<select v-model="item.agent_id" data-testid="revision-agent">
+                    <option v-for="agent in state.plan.agents" :key="agent.id" :value="agent.id">
                       {{ agentLabel(agent.id) }}
                     </option>
                   </select></label
                 >
                 <label class="field"
-                  >Stage<input
-                    v-model="item.stage"
-                    maxlength="100"
-                    data-testid="revision-stage"
+                  >Stage<input v-model="item.stage" maxlength="100" data-testid="revision-stage"
                 /></label>
                 <label class="field"
                   >Task<textarea
@@ -690,8 +614,8 @@ async function apply() {
               />
             </label>
             <p class="help">
-              Keep at least one stage per existing agent. New agent allocation
-              is not enabled in this editor.
+              Keep at least one stage per existing agent. New agent allocation is not enabled in
+              this editor.
             </p>
             <button
               type="button"
@@ -711,13 +635,10 @@ async function apply() {
             <b>Proposed revision {{ preview.expected_revision + 1 }}</b>
             <p class="whitespace-pre-wrap break-words">{{ preview.reason }}</p>
             <p class="help">
-              {{ preview.assignments.length }} total stages ·
-              {{ lockedIds.size }} immutable
+              {{ preview.assignments.length }} total stages · {{ lockedIds.size }} immutable
             </p>
             <article
-              v-for="item in preview.assignments.filter(
-                (item) => !lockedIds.has(item.id),
-              )"
+              v-for="item in preview.assignments.filter((item) => !lockedIds.has(item.id))"
               :key="item.id"
               class="border border-line rounded p-2 min-w-0"
             >
@@ -740,8 +661,7 @@ async function apply() {
             <p class="help">
               {{
                 state.plan.assignments.filter(
-                  (item) =>
-                    !preview?.assignments.some((next) => next.id === item.id),
+                  (item) => !preview?.assignments.some((next) => next.id === item.id),
                 ).length
               }}
               stages removed. Dispatch stays held after authorization.
@@ -757,9 +677,7 @@ async function apply() {
               ><button
                 class="btn btn-primary"
                 data-testid="revision-apply"
-                :disabled="
-                  !current || !operator.canMutate || loading || submitting
-                "
+                :disabled="!current || !operator.canMutate || loading || submitting"
                 @click="apply"
               >
                 Authorize revision

@@ -27,21 +27,14 @@ function connect() {
         ><StatusPill
           :state="connection.writeEnabled ? 'ready' : 'idle'"
           :label="
-            connection.status === 'online'
-              ? connection.health?.mode || 'Unknown'
-              : 'Unavailable'
+            connection.status === 'online' ? connection.health?.mode || 'Unknown' : 'Unavailable'
           "
         />
       </div>
       <p class="help">
-        Same-origin API and WebSocket. Tokens remain in browser memory, not
-        local storage.
+        Same-origin API and WebSocket. Tokens remain in browser memory, not local storage.
       </p>
-      <button
-        class="btn"
-        data-testid="check-backend"
-        @click="connection.refresh()"
-      >
+      <button class="btn" data-testid="check-backend" @click="connection.refresh()">
         Check backend
       </button>
       <div class="border-t border-line pt-3">
@@ -63,9 +56,7 @@ function connect() {
             <button
               data-testid="connect-observer"
               class="btn btn-primary"
-              :disabled="
-                !observerToken.trim() || connection.status !== 'online'
-              "
+              :disabled="!observerToken.trim() || connection.status !== 'online'"
             >
               Connect observer</button
             ><button
@@ -89,30 +80,22 @@ function connect() {
           {{ observer.detail }}
         </p>
         <p class="help mt-2">
-          The operator token is separate; it cannot authenticate the event
-          stream.
+          The operator token is separate; it cannot authenticate the event stream.
         </p>
       </div>
       <div v-if="operator.hasSession" class="border-t border-line pt-3">
         <h3 class="section-title mb-2">Operator</h3>
-        <button
-          data-testid="lock-operator"
-          class="btn"
-          @click="operator.lock()"
-        >
+        <button data-testid="lock-operator" class="btn" @click="operator.lock()">
           Lock operator
         </button>
       </div>
     </section>
     <ThreadControls v-if="operator.hasSession" />
-    <section
-      v-if="operator.capabilities"
-      class="panel grid gap-3 lg:col-span-2"
-    >
+    <section v-if="operator.capabilities" class="panel grid gap-3 lg:col-span-2">
       <h2 class="title">Authorized workspaces</h2>
       <p class="help">
-        Configured on the server. New threads are independent and read-only;
-        filesystem paths are not exposed.
+        Configured on the server. New threads are independent and read-only; filesystem paths are
+        not exposed.
       </p>
       <div v-if="!operator.capabilities.workspaces.length" class="empty">
         No workspace roots configured.
@@ -122,13 +105,11 @@ function connect() {
         :key="item.id"
         class="flex justify-between items-center rounded-lg border border-line p-3"
       >
-        <span>{{ item.label }}</span
-        ><StatusPill state="idle" :label="item.policy" />
+        <span>{{ item.label }}</span><StatusPill state="idle" :label="item.policy" />
       </div>
       <p class="help">
-        Model selection is available for new workspace threads when enabled;
-        explicit provider IDs are deployment-owned. Schedule editing is not yet
-        available.
+        Model selection is available for new workspace threads when enabled; explicit provider IDs
+        are deployment-owned. Schedule editing is not yet available.
       </p>
     </section>
     <FactPanel v-if="operator.hasSession" class="lg:col-span-2" />

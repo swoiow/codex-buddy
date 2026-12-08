@@ -13,12 +13,7 @@ import ModelPicker from "./ModelPicker.vue";
 import PlanningPanel from "./PlanningPanel.vue";
 import { instantiateTeam } from "../domain/profiles";
 import { describeError } from "../api/client";
-import type {
-  Profile,
-  ProfileMeta,
-  ProfileSave,
-  TeamContent,
-} from "../types/operator";
+import type { Profile, ProfileMeta, ProfileSave, TeamContent } from "../types/operator";
 
 const emit = defineEmits<{ queued: [id: string] }>();
 const operator = useOperatorStore();
@@ -40,18 +35,13 @@ const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
   workspaces,
   (list) => {
-    if (!list.some((item) => item.id === workspace.value))
-      workspace.value = list[0]?.id ?? "";
+    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
   },
   { immediate: true },
 );
 const profileBusy = ref(false);
 const editable = computed(
-  () =>
-    operator.canMutate &&
-    !submitting.value &&
-    !preview.value &&
-    !profileBusy.value,
+  () => operator.canMutate && !submitting.value && !preview.value && !profileBusy.value,
 );
 function addRole() {
   if (roles.value.length >= 8) return;
@@ -108,17 +98,14 @@ function previousStage(item: StageAssignment) {
 }
 function dependencies(item: StageAssignment) {
   const previous = previousStage(item);
-  return previous
-    ? [...new Set([...item.depends_on, previous])]
-    : [...item.depends_on];
+  return previous ? [...new Set([...item.depends_on, previous])] : [...item.depends_on];
 }
 function agentLabel(id: string) {
   const index = agents.value.findIndex((agent) => agent.id === id);
   return (roleOf(id)?.name || "Role") + " · Agent " + (index + 1);
 }
 function removeRole(id: string) {
-  for (const agent of agents.value.filter((item) => item.role_id === id))
-    removeAgent(agent.id);
+  for (const agent of agents.value.filter((item) => item.role_id === id)) removeAgent(agent.id);
   roles.value = roles.value.filter((item) => item.id !== id);
   delete roleOrigins.value[id];
 }
@@ -140,9 +127,7 @@ const validStructure = computed(
     roles.value.length > 0 &&
     agents.value.length > 0 &&
     assignments.value.length <= maxAssignments &&
-    agents.value.every((agent) =>
-      assignments.value.some((item) => item.agent_id === agent.id),
-    ) &&
+    agents.value.every((agent) => assignments.value.some((item) => item.agent_id === agent.id)) &&
     roles.value.every(
       (role) =>
         sizeValid(role.name, 100) &&
@@ -199,9 +184,7 @@ const profileVersion = ref<number | null>(null);
 const historical = ref<Profile | null>(null);
 const latestProfile = ref<Profile | null>(null);
 const selectedProfile = computed(() =>
-  library.value.find(
-    (item) => item.id === profileId.value && item.kind === profileKind.value,
-  ),
+  library.value.find((item) => item.id === profileId.value && item.kind === profileKind.value),
 );
 watch(profileId, () => {
   profileVersion.value = null;
@@ -218,13 +201,9 @@ const profileError = ref("");
 const roleOrigins = ref<Record<string, ProfileMeta>>({});
 const teamOrigin = ref<ProfileMeta>();
 const origin = computed(() =>
-  profileKind.value === "role"
-    ? roleOrigins.value[draftRole.value]
-    : teamOrigin.value,
+  profileKind.value === "role" ? roleOrigins.value[draftRole.value] : teamOrigin.value,
 );
-const sourceRole = computed(() =>
-  roles.value.find((item) => item.id === draftRole.value),
-);
+const sourceRole = computed(() => roles.value.find((item) => item.id === draftRole.value));
 const canSaveAsset = computed(
   () =>
     editable.value &&
@@ -241,14 +220,12 @@ let profileRead: AbortController | undefined;
 watch([profileKind, draftRole], () => {
   profileId.value = origin.value?.id ?? "";
   profileName.value =
-    origin.value?.name ??
-    (profileKind.value === "role" ? (sourceRole.value?.name ?? "") : "");
+    origin.value?.name ?? (profileKind.value === "role" ? (sourceRole.value?.name ?? "") : "");
 });
 watch(
   roles,
   (items) => {
-    if (!items.some((item) => item.id === draftRole.value))
-      draftRole.value = items[0]?.id ?? "";
+    if (!items.some((item) => item.id === draftRole.value)) draftRole.value = items[0]?.id ?? "";
   },
   { deep: true },
 );
@@ -279,8 +256,7 @@ async function refreshProfiles() {
 watch(
   () => operator.status,
   (value) => {
-    if (value === "ready" && operator.capabilities?.features.profile_assets)
-      void refreshProfiles();
+    if (value === "ready" && operator.capabilities?.features.profile_assets) void refreshProfiles();
     else {
       stopProfileRead();
       library.value = [];
@@ -303,18 +279,9 @@ async function inspectProfile() {
       operator.readProfileRevision(id, version, controller.signal),
       operator.readProfiles<Profile>(id, controller.signal),
     ]);
-    if (
-      profileRead !== controller ||
-      profileId.value !== id ||
-      profileVersion.value !== version
-    )
+    if (profileRead !== controller || profileId.value !== id || profileVersion.value !== version)
       return;
-    if (
-      old &&
-      current &&
-      old.kind === current.kind &&
-      old.kind === profileKind.value
-    ) {
+    if (old && current && old.kind === current.kind && old.kind === profileKind.value) {
       historical.value = old;
       latestProfile.value = current;
     }
@@ -376,9 +343,7 @@ async function loadProfile() {
       );
       roleOrigins.value = {};
       teamOrigin.value = version === null ? result : undefined;
-      agentReady.value = Object.fromEntries(
-        copy.agents.map((item) => [item.id, true]),
-      );
+      agentReady.value = Object.fromEntries(copy.agents.map((item) => [item.id, true]));
       selection.value = undefined;
       selectionReady.value = true;
       runtimeKey.value++;
@@ -403,9 +368,7 @@ async function saveProfile(update: boolean) {
   const old = update ? origin.value : undefined;
   if (
     update &&
-    !window.confirm(
-      "Append a new revision to this saved profile? Existing plans will not change.",
-    )
+    !window.confirm("Append a new revision to this saved profile? Existing plans will not change.")
   )
     return;
   const id = old?.id ?? (newAssetId.value || crypto.randomUUID());
@@ -469,9 +432,7 @@ function importProposal(content: TeamContent) {
   teamOrigin.value = undefined;
   profileId.value = "";
   profileName.value = "";
-  agentReady.value = Object.fromEntries(
-    copy.agents.map((item) => [item.id, true]),
-  );
+  agentReady.value = Object.fromEntries(copy.agents.map((item) => [item.id, true]));
   selection.value = undefined;
   selectionReady.value = true;
   runtimeKey.value++;
@@ -513,8 +474,7 @@ function previewSelection(agentId: string) {
 function previewRole(agentId: string) {
   const plan = preview.value;
   return plan?.roles.find(
-    (role) =>
-      role.id === plan.agents.find((agent) => agent.id === agentId)?.role_id,
+    (role) => role.id === plan.agents.find((agent) => agent.id === agentId)?.role_id,
   );
 }
 async function submit() {
@@ -546,8 +506,8 @@ async function submit() {
       <div>
         <h3 class="title">Task-driven composition</h3>
         <p class="help">
-          Define only the roles and independent agents needed for this task.
-          Every stage has a separate assignment and acceptance criteria.
+          Define only the roles and independent agents needed for this task. Every stage has a
+          separate assignment and acceptance criteria.
         </p>
       </div>
       <fieldset :disabled="!editable" class="grid gap-4 min-w-0">
@@ -558,18 +518,9 @@ async function submit() {
             </option>
           </select></label
         >
-        <div
-          v-if="operator.capabilities?.features.model_selection"
-          class="grid gap-1"
-        >
-          <p class="help">
-            Shared runtime defaults; an agent may override these below.
-          </p>
-          <ModelPicker
-            :key="runtimeKey"
-            v-model="selection"
-            v-model:ready="selectionReady"
-          />
+        <div v-if="operator.capabilities?.features.model_selection" class="grid gap-1">
+          <p class="help">Shared runtime defaults; an agent may override these below.</p>
+          <ModelPicker :key="runtimeKey" v-model="selection" v-model:ready="selectionReady" />
         </div>
         <label class="field"
           >Task objective<textarea
@@ -580,17 +531,12 @@ async function submit() {
           />
         </label>
         <label class="field"
-          >If a stage fails<select
-            data-testid="plan-failure-policy"
-            v-model="failurePolicy"
-          >
+          >If a stage fails<select data-testid="plan-failure-policy" v-model="failurePolicy">
             <option value="">Choose for this task</option>
             <option value="continue_independent">
               Continue independent branches; skip blocked stages
             </option>
-            <option value="stop_pending">
-              Stop pending stages; let active work finish
-            </option>
+            <option value="stop_pending">Stop pending stages; let active work finish</option>
           </select></label
         >
         <PlanningPanel
@@ -624,10 +570,7 @@ async function submit() {
             </select></label
           >
           <label class="field"
-            >Saved assets<select
-              v-model="profileId"
-              data-testid="profile-select"
-            >
+            >Saved assets<select v-model="profileId" data-testid="profile-select">
               <option value="">Select saved profile</option>
               <option
                 v-for="item in library.filter((p) => p.kind === profileKind)"
@@ -638,17 +581,13 @@ async function submit() {
               </option>
             </select></label
           >
-          <label
-            v-if="selectedProfile && selectedProfile.revision > 1"
-            class="field"
+          <label v-if="selectedProfile && selectedProfile.revision > 1" class="field"
             >Version<select
               data-testid="profile-version"
               v-model="profileVersion"
               :disabled="profileBusy"
             >
-              <option :value="null">
-                Latest · r{{ selectedProfile.revision }}
-              </option>
+              <option :value="null">Latest · r{{ selectedProfile.revision }}</option>
               <option
                 v-for="version in selectedProfile.revision - 1"
                 :key="version"
@@ -679,24 +618,17 @@ async function submit() {
               class="rounded-md border border-line p-3 min-w-0"
               :data-testid="'profile-version-' + item.revision"
             >
-              <p class="section-title">
-                r{{ item.revision }} · {{ item.name }}
-              </p>
+              <p class="section-title">r{{ item.revision }} · {{ item.name }}</p>
               <template v-if="item.kind === 'role'"
                 ><p class="help">{{ item.content.name }}</p>
                 <pre class="mt-2">{{ item.content.base_prompt }}</pre>
               </template>
               <template v-else
                 ><p class="help">
-                  {{ item.content.roles.length }} roles ·
-                  {{ item.content.agents.length }} agents ·
+                  {{ item.content.roles.length }} roles · {{ item.content.agents.length }} agents ·
                   {{ item.content.assignments.length }} stages
                 </p>
-                <div
-                  v-for="stage in item.content.assignments"
-                  :key="stage.id"
-                  class="mt-2"
-                >
+                <div v-for="stage in item.content.assignments" :key="stage.id" class="mt-2">
                   <b>{{ stage.stage }}</b>
                   <p class="help break-words">{{ stage.task }}</p>
                 </div></template
@@ -704,32 +636,25 @@ async function submit() {
             </article>
           </div>
           <p v-if="profileVersion !== null" class="help">
-            A historical revision can be loaded only as a new editable copy, not
-            used to overwrite the latest asset.
+            A historical revision can be loaded only as a new editable copy, not used to overwrite
+            the latest asset.
           </p>
           <button
             type="button"
             class="btn"
             data-testid="profile-load"
-            :disabled="
-              !editable ||
-              !profileId ||
-              (profileKind === 'role' && roles.length >= 8)
-            "
+            :disabled="!editable || !profileId || (profileKind === 'role' && roles.length >= 8)"
             @click="loadProfile"
           >
             Load editable copy
           </button>
           <p class="help">
-            Loading does not execute. Team assets contain role bases, agents and
-            stage instructions/criteria; no task objective, workspace or runtime
-            binding. Confirm replacements explicitly.
+            Loading does not execute. Team assets contain role bases, agents and stage
+            instructions/criteria; no task objective, workspace or runtime binding. Confirm
+            replacements explicitly.
           </p>
           <label v-if="profileKind === 'role'" class="field"
-            >Draft role to save<select
-              data-testid="profile-draft-role"
-              v-model="draftRole"
-            >
+            >Draft role to save<select data-testid="profile-draft-role" v-model="draftRole">
               <option value="">Select draft role</option>
               <option v-for="role in roles" :key="role.id" :value="role.id">
                 {{ role.name || "Untitled role" }}
@@ -737,15 +662,11 @@ async function submit() {
             </select></label
           >
           <label class="field"
-            >Asset name<input
-              data-testid="profile-name"
-              v-model="profileName"
-              maxlength="100"
+            >Asset name<input data-testid="profile-name" v-model="profileName" maxlength="100"
           /></label>
           <p v-if="origin" class="help">
-            Editing a copy of {{ origin.name }} · revision
-            {{ origin.revision }}. Save a new revision or create a separate
-            asset.
+            Editing a copy of {{ origin.name }} · revision {{ origin.revision }}. Save a new
+            revision or create a separate asset.
           </p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -789,10 +710,7 @@ async function submit() {
           class="rounded-lg border border-line p-3 grid gap-3"
         >
           <label class="field"
-            >Role name<input
-              data-testid="plan-role-name"
-              v-model="role.name"
-              maxlength="100"
+            >Role name<input data-testid="plan-role-name" v-model="role.name" maxlength="100"
           /></label>
           <label class="field"
             >Base responsibilities<textarea
@@ -807,9 +725,7 @@ async function submit() {
               type="button"
               class="btn"
               data-testid="plan-add-agent"
-              :disabled="
-                agents.length >= 8 || assignments.length >= maxAssignments
-              "
+              :disabled="agents.length >= 8 || assignments.length >= maxAssignments"
               @click="addAgent(role.id)"
             >
               Add agent instance</button
@@ -832,8 +748,8 @@ async function submit() {
         >
           <b>{{ agentLabel(agent.id) }}</b>
           <p class="help">
-            All assignments on this agent reuse its thread. Unspecified model
-            inherits the shared selection.
+            All assignments on this agent reuse its thread. Unspecified model inherits the shared
+            selection.
           </p>
           <ModelPicker
             v-if="operator.capabilities?.features.model_selection"
@@ -874,32 +790,22 @@ async function submit() {
               type="button"
               class="btn btn-danger"
               data-testid="plan-remove-stage"
-              :disabled="
-                assignments.filter((a) => a.agent_id === item.agent_id)
-                  .length === 1
-              "
+              :disabled="assignments.filter((a) => a.agent_id === item.agent_id).length === 1"
               @click="removeAssignment(item.id)"
             >
               Remove stage
             </button>
           </div>
           <label class="field"
-            >Stage<input
-              data-testid="plan-stage"
-              v-model="item.stage"
-              maxlength="100"
+            >Stage<input data-testid="plan-stage" v-model="item.stage" maxlength="100"
           /></label>
           <label class="field"
             >Completion gate<select
               data-testid="plan-completion-policy"
               v-model="item.completion_policy"
             >
-              <option value="runtime_completed">
-                Continue on successful runtime completion
-              </option>
-              <option value="manual">
-                Pause for independent operator review
-              </option>
+              <option value="runtime_completed">Continue on successful runtime completion</option>
+              <option value="manual">Pause for independent operator review</option>
             </select></label
           >
           <label class="field"
@@ -954,9 +860,9 @@ async function submit() {
     <aside class="panel self-start grid gap-3 min-w-0">
       <h3 class="title">Authorization preview</h3>
       <p v-if="!preview" class="help">
-        Review the exact plan before it is queued. Each new agent inherits the
-        Codex runtime permission policy in the selected workspace. Later stages
-        on the same agent wait for its completed previous stage.
+        Review the exact plan before it is queued. Each new agent inherits the Codex runtime
+        permission policy in the selected workspace. Later stages on the same agent wait for its
+        completed previous stage.
       </p>
       <template v-else>
         <p class="whitespace-pre-wrap break-words">{{ preview.objective }}</p>
@@ -968,9 +874,7 @@ async function submit() {
         >
           <b>{{ agentLabel(item.agent_id) }} · {{ item.stage }}</b>
           <p class="help">
-            {{
-              previewSelection(item.agent_id)?.provider || "Runtime default"
-            }}
+            {{ previewSelection(item.agent_id)?.provider || "Runtime default" }}
             ·
             {{ previewSelection(item.agent_id)?.model || "Inherited default" }}
           </p>
@@ -993,8 +897,8 @@ async function submit() {
           </p>
         </article>
         <p class="alert" data-testid="plan-native-policy">
-          Agent threads inherit the installed Codex permission policy; Buddy
-          does not grant additional permissions.
+          Agent threads inherit the installed Codex permission policy; Buddy does not grant
+          additional permissions.
           {{
             operator.capabilities?.features.manual_approvals
               ? "Supported approval requests wait for operator decisions."
@@ -1003,9 +907,8 @@ async function submit() {
         </p>
         <p class="help">
           Workspace: {{ preview.workspace_id }} ·
-          {{ preview.selection?.model || "Runtime default" }}. Ordinary stages
-          advance after successful runtime completion; only selected decision
-          gates require independent review.
+          {{ preview.selection?.model || "Runtime default" }}. Ordinary stages advance after
+          successful runtime completion; only selected decision gates require independent review.
         </p>
         <p class="help">
           On failure:

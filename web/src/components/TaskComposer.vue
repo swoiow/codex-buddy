@@ -5,13 +5,7 @@ import type { ModelSelection } from "../types/operator";
 import { useOperatorStore } from "../stores/operator";
 import { useObserverStore } from "../stores/observer";
 import { roleLabel, shortId, threadLabel, titleOf } from "../domain/jobs";
-import {
-  roles,
-  type Job,
-  type NewJob,
-  type Role,
-  type TeamWorkflow,
-} from "../types/operator";
+import { roles, type Job, type NewJob, type Role, type TeamWorkflow } from "../types/operator";
 
 const props = defineProps<{ preferredThread?: string }>();
 const emit = defineEmits<{ queued: [id: string] }>();
@@ -25,14 +19,16 @@ const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
   workspaces,
   (list) => {
-    if (!list.some((item) => item.id === workspace.value))
-      workspace.value = list[0]?.id ?? "";
+    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
   },
   { immediate: true },
 );
 const role = ref<Role>("operator");
 const target = ref("");
 const hookTurn = ref("");
+// Set by chooseHook while it retargets: the target watcher must not clear
+// the hook turn that chooseHook is about to assign for that same target.
+let suppressHookTurnClear = false;
 const prompt = ref("");
 const due = ref("");
 const predecessors = ref<string[]>([]);
@@ -41,50 +37,36 @@ const formError = ref("");
 const submitting = ref(false);
 const threadTargets = computed(() => {
   const bound = operator.snapshot?.role_threads[role.value];
-  const configured = bound
-    ? [bound]
-    : (operator.snapshot?.configured_threads ?? []);
+  const configured = bound ? [bound] : (operator.snapshot?.configured_threads ?? []);
   const reusable = operator.sessions
     .filter((session) => session.available && session.thread_id)
     .map((session) => session.thread_id!);
   return [...new Set([...configured, ...reusable])];
 });
-const hookEnabled = computed(
-  () => operator.capabilities?.features.hook_continuation === true,
-);
+const hookEnabled = computed(() => operator.capabilities?.features.hook_continuation === true);
 const hookTargets = computed(() =>
   hookEnabled.value && observer.status === "connected"
     ? observer.hookTargets.filter(
         (event) =>
           !operator.snapshot?.configured_threads.includes(event.session_id) &&
           !operator.workflows.some((workflow) =>
-            workflow.threads.some(
-              (thread) => thread.thread_id === event.session_id,
-            ),
+            workflow.threads.some((thread) => thread.thread_id === event.session_id),
           ) &&
-          !operator.sessions.some(
-            (session) => session.thread_id === event.session_id,
-          ),
+          !operator.sessions.some((session) => session.thread_id === event.session_id),
       )
     : [],
 );
 const chosenHook = computed(() =>
   hookTargets.value.find(
-    (event) =>
-      event.session_id === target.value && event.turn_id === hookTurn.value,
+    (event) => event.session_id === target.value && event.turn_id === hookTurn.value,
   ),
 );
 const chosenThread = computed(() =>
-  operator.snapshot?.threads.find(
-    (thread) => thread.thread_id === target.value,
-  ),
+  operator.snapshot?.threads.find((thread) => thread.thread_id === target.value),
 );
 const candidates = computed(() =>
   operator.jobs.filter(
-    (job) =>
-      job.session === target.value &&
-      job.state === "accepted" &&
-      job.kind !== "planner",
+    (job) => job.session === target.value && job.state === "accepted" && job.kind !== "planner",
   ),
 );
 watch(
@@ -98,13 +80,8 @@ watch(
       transport.value = "workspace";
       return;
     }
-    if (
-      transport.value === "app-server" &&
-      !threadTargets.value.includes(target.value)
-    ) {
-      target.value = threadTargets.value.includes(
-        operator.snapshot?.default_thread ?? "",
-      )
+    if (transport.value === "app-server" && !threadTargets.value.includes(target.value)) {
+      target.value = threadTargets.value.includes(operator.snapshot?.default_thread ?? "")
         ? operator.snapshot!.default_thread!
         : (threadTargets.value[0] ?? "");
     }
@@ -126,8 +103,8 @@ function displayThread(id: string) {
   return session
     ? session.name +
         " · " +
-        (workspaces.value.find((item) => item.id === session.workspace_id)
-          ?.label || session.workspace_id)
+        (workspaces.value.find((item) => item.id === session.workspace_id)?.label ||
+          session.workspace_id)
     : threadLabel(id, operator.snapshot);
 }
 watch([transport, role], () => {
@@ -148,17 +125,14 @@ watch(
   target,
   () => {
     predecessors.value = [];
-    hookTurn.value = "";
+    if (!suppressHookTurnClear) hookTurn.value = "";
   },
   { flush: "sync" },
 );
 watch(hookTargets, (events) => {
   if (
     transport.value === "hook" &&
-    !events.some(
-      (event) =>
-        event.session_id === target.value && event.turn_id === hookTurn.value,
-    )
+    !events.some((event) => event.session_id === target.value && event.turn_id === hookTurn.value)
   ) {
     hookTurn.value = "";
   }
@@ -166,8 +140,15 @@ watch(hookTargets, (events) => {
 function chooseHook(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
   const chosen = hookTargets.value.find((item) => String(item.seq) === value);
-  target.value = chosen?.session_id ?? "";
-  // Set after target watcher; the watcher only clears dependencies for explicit target changes.
+  // Explicit suppression, not watcher-flush ordering: retargeting to the
+  // hook's session is not an explicit target change, so the target watcher
+  // must keep the hook turn assigned below.
+  suppressHookTurnClear = true;
+  try {
+    target.value = chosen?.session_id ?? "";
+  } finally {
+    suppressHookTurnClear = false;
+  }
   hookTurn.value = chosen?.turn_id ?? "";
 }
 const valid = computed(
@@ -247,12 +228,8 @@ async function submitTask() {
           ),
         }
       : {}),
-    ...(transport.value === "hook"
-      ? { after_turn: chosenHook.value!.turn_id }
-      : {}),
-    ...(transport.value === "app-server" &&
-    role.value === "operator" &&
-    runtimeOnly.value
+    ...(transport.value === "hook" ? { after_turn: chosenHook.value!.turn_id } : {}),
+    ...(transport.value === "app-server" && role.value === "operator" && runtimeOnly.value
       ? { completion_policy: "runtime_completed" as const }
       : {}),
   };
@@ -276,15 +253,12 @@ async function submitTask() {
     <div class="mb-4">
       <h2 class="title">New task</h2>
       <p class="help mt-1">
-        Describe the work. Choose an owned execution target; Buddy queues it
-        with a durable identity.
+        Describe the work. Choose an owned execution target; Buddy queues it with a durable
+        identity.
       </p>
     </div>
     <form class="grid gap-4" @submit.prevent="submit">
-      <fieldset
-        :disabled="!operator.canMutate || submitting"
-        class="grid gap-4 min-w-0"
-      >
+      <fieldset :disabled="!operator.canMutate || submitting" class="grid gap-4 min-w-0">
         <div
           class="flex flex-wrap gap-1 rounded-lg bg-canvas p-1"
           role="group"
@@ -333,11 +307,7 @@ async function submitTask() {
         >
         <template v-if="transport === 'app-server'">
           <label class="field"
-            >Execution target<select
-              data-testid="execution-target"
-              v-model="target"
-              required
-            >
+            >Execution target<select data-testid="execution-target" v-model="target" required>
               <option value="">Select configured thread</option>
               <option v-for="id in threadTargets" :key="id" :value="id">
                 {{ displayThread(id) }}
@@ -345,8 +315,7 @@ async function submitTask() {
             </select></label
           >
           <p v-if="!threadTargets.length" class="alert">
-            No available thread for this role. Create or resume a reusable
-            thread.
+            No available thread for this role. Create or resume a reusable thread.
           </p>
           <p v-else class="help">
             {{
@@ -367,11 +336,7 @@ async function submitTask() {
               required
             >
               <option value="">Select workspace</option>
-              <option
-                v-for="item in workspaces"
-                :key="item.id"
-                :value="item.id"
-              >
+              <option v-for="item in workspaces" :key="item.id" :value="item.id">
                 {{ item.label }}
               </option>
             </select></label
@@ -382,10 +347,9 @@ async function submitTask() {
             v-model:ready="selectionReady"
           />
           <p class="help">
-            Buddy provisions a new read-only thread using the selected
-            server-authorized root. The task uses the existing workflow ledger
-            and requires independent review. This task thread is isolated to its
-            workflow. Create a reusable thread from Threads to keep the
+            Buddy provisions a new read-only thread using the selected server-authorized root. The
+            task uses the existing workflow ledger and requires independent review. This task thread
+            is isolated to its workflow. Create a reusable thread from Threads to keep the
             conversation.
           </p>
         </template>
@@ -398,20 +362,15 @@ async function submitTask() {
               required
             >
               <option value="">Select an observed active turn</option>
-              <option
-                v-for="event in hookTargets"
-                :key="event.seq"
-                :value="String(event.seq)"
-              >
+              <option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">
                 {{ shortId(event.session_id) }} · {{ event.kind }} ·
                 {{ shortId(event.turn_id || "") }}
               </option>
             </select></label
           >
           <p class="help">
-            Requires an authenticated observer and an opted-in Stop hook. Only a
-            matching future Stop can claim the task. An idle CLI cannot be
-            awakened.
+            Requires an authenticated observer and an opted-in Stop hook. Only a matching future
+            Stop can claim the task. An idle CLI cannot be awakened.
           </p>
         </template>
         <label class="field"
@@ -423,15 +382,10 @@ async function submitTask() {
             required
             placeholder="Describe the objective and acceptance criteria…"
           ></textarea
-          ><span class="help text-right"
-            >{{ prompt.length }} / 16000</span
-          ></label
+          ><span class="help text-right">{{ prompt.length }} / 16000</span></label
         >
         <details class="rounded-lg border border-line p-3">
-          <summary
-            data-testid="task-scheduling"
-            class="cursor-pointer font-medium"
-          >
+          <summary data-testid="task-scheduling" class="cursor-pointer font-medium">
             Scheduling & dependencies
           </summary>
           <div class="mt-3 grid gap-3">
@@ -455,22 +409,15 @@ async function submitTask() {
                   v-model="predecessors"
                   type="checkbox"
                   :value="job.id"
-                /><span class="min-w-0 break-words">{{
-                  titleOf(job)
-                }}</span></label
+                /><span class="min-w-0 break-words">{{ titleOf(job) }}</span></label
               >
             </div>
             <label
               v-if="role === 'operator' && transport === 'app-server'"
               class="flex items-start gap-2 text-sm"
-              ><input
-                data-testid="runtime-only"
-                v-model="runtimeOnly"
-                type="checkbox"
-              /><span
+              ><input data-testid="runtime-only" v-model="runtimeOnly" type="checkbox" /><span
                 >Allow runtime-only completion<span class="help block"
-                  >No independent artifact or business acceptance; disabled by
-                  default.</span
+                  >No independent artifact or business acceptance; disabled by default.</span
                 ></span
               ></label
             >

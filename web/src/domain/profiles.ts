@@ -2,15 +2,9 @@ import type { TeamContent } from "../types/operator";
 
 /** Copy only reusable structure; no allocation or plan identity is inherited. */
 export function instantiateTeam(content: TeamContent): TeamContent {
-  const roles = new Map(
-    content.roles.map((item) => [item.id, crypto.randomUUID()]),
-  );
-  const agents = new Map(
-    content.agents.map((item) => [item.id, crypto.randomUUID()]),
-  );
-  const stages = new Map(
-    content.assignments.map((item) => [item.id, crypto.randomUUID()]),
-  );
+  const roles = new Map(content.roles.map((item) => [item.id, crypto.randomUUID()]));
+  const agents = new Map(content.agents.map((item) => [item.id, crypto.randomUUID()]));
+  const stages = new Map(content.assignments.map((item) => [item.id, crypto.randomUUID()]));
   return {
     roles: content.roles.map((item) => ({ ...item, id: roles.get(item.id)! })),
     agents: content.agents.map((item) => ({

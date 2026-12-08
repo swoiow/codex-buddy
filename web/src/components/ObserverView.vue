@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useObserverStore } from "../stores/observer";
+import { useOperatorStore } from "../stores/operator";
 import { formatTime, shortId } from "../domain/jobs";
 import StatusPill from "./StatusPill.vue";
 const observer = useObserverStore();
+const operator = useOperatorStore();
+// @AI/HUMAN Events carry no capture flag of their own. The backend only
+// populates prompt/last_assistant_message/delta when server-side text
+// capture is on, but an observer-only session cannot see that state, so —
+// mirroring TaskDetail's captureAllowed — render streamed text only when
+// the operator snapshot positively confirms capture; hide it when the
+// capture state is unknown (defense in depth, not the primary gate).
+const captureAllowed = computed(
+  () => operator.status === "ready" && operator.snapshot?.capture_text === true,
+);
 const session = ref("");
 const query = ref("");
 const rows = computed(() =>
@@ -11,8 +22,7 @@ const rows = computed(() =>
     .filter(
       (row) =>
         (!session.value || row.session_id === session.value) &&
-        (!query.value ||
-          row.kind.toLowerCase().includes(query.value.toLowerCase())),
+        (!query.value || row.kind.toLowerCase().includes(query.value.toLowerCase())),
     )
     .slice(-200)
     .reverse(),
@@ -23,9 +33,7 @@ const rows = computed(() =>
     <div class="flex flex-wrap justify-between items-start gap-3">
       <div>
         <h2 class="title">Observer</h2>
-        <p class="help">
-          Committed event stream. Use Settings to connect the observer.
-        </p>
+        <p class="help">Committed event stream. Use Settings to connect the observer.</p>
       </div>
       <StatusPill :state="observer.status" />
     </div>
@@ -58,9 +66,7 @@ const rows = computed(() =>
           placeholder="Search event type"
       /></label>
     </div>
-    <p class="help">
-      Showing up to 200 matching events from a 5,000-event local buffer.
-    </p>
+    <p class="help">Showing up to 200 matching events from a 5,000-event local buffer.</p>
     <div v-if="!rows.length" class="empty">No matching events.</div>
     <article
       v-for="row in rows"
@@ -69,15 +75,16 @@ const rows = computed(() =>
       class="rounded-lg border border-line p-3 grid gap-1"
     >
       <div class="flex flex-wrap justify-between gap-2">
-        <b class="break-all">{{ row.kind }}</b
-        ><span class="help">#{{ row.seq }} · {{ formatTime(row.at) }}</span>
+        <b class="break-all">{{ row.kind }}</b><span class="help"
+          >#{{ row.seq }} · {{ formatTime(row.at) }}</span
+        >
       </div>
       <p class="mono text-muted">
         {{ row.session_id }} · {{ row.turn_id || "session" }} ·
         {{ row.status || row.tool_name || row.agent_type || "" }}
       </p>
       <pre
-        v-if="row.prompt || row.last_assistant_message || row.delta"
+        v-if="captureAllowed && (row.prompt || row.last_assistant_message || row.delta)"
         class="bg-canvas rounded-lg p-2"
         >{{ row.prompt || row.last_assistant_message || row.delta }}</pre>
     </article>

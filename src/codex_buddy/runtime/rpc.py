@@ -14,7 +14,10 @@ from codex_buddy.clock import utcnow
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.errors import (
+    ErrorSemantics,
+    FailureKind,
     RecoveryBlocked,
+    RecoveryPolicy,
     RuntimeAuthorityError,
     RuntimeProtocolError,
     RuntimeRejected,
@@ -39,6 +42,8 @@ from codex_buddy.wire import encode, project
 
 class RpcError(RuntimeRejected):
     """A structured server rejection; callers must not log its raw payload."""
+
+    semantics = ErrorSemantics(FailureKind.REJECTED, 502, False, RecoveryPolicy.TERMINAL)
 
     def __init__(self, error: object) -> None:
         """Normalize error fields once without exposing raw server payloads."""
@@ -280,7 +285,7 @@ async def initialize_connection(rpc: Rpc) -> None:
             "clientInfo": {
                 "name": "codex_buddy",
                 "title": "Codex Buddy",
-                "version": "0.5.0-dev",
+                "version": "0.7.0",
             }
         },
     )
@@ -570,10 +575,44 @@ async def run_connection(
                     jobs.recover("app-server", cfg.thread_id)
 
 
-async def supervise(ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None):
+class SupervisionState:
+    """Operator-visible blocked outcome for statically bound threads.
+
+    A dedicated thread whose native history is unavailable is a terminal
+    supervision state, not a service failure: the state is recorded here
+    so health and thread projections can show it while the rest of the
+    API keeps serving.
+    """
+
+    def __init__(self) -> None:
+        """Start with no blocked threads."""
+        self.blocked: dict[str, str] = {}
+
+    def mark_blocked(self, thread_id: str, reason: str) -> None:
+        """Record one thread's blocked reason for operator projections."""
+        self.blocked[thread_id] = reason
+
+    def blocked_threads(self) -> dict[str, str]:
+        """Snapshot the blocked thread ids and their reason codes."""
+        return dict(self.blocked)
+
+
+async def supervise(
+    ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None, state=None
+):
     """Start the Bee-ASGI managed service for one configured thread."""
     status.started(None)
-    await supervise_connection(ctx, cfg, store, jobs, connections, approvals, evidence)
+    await supervise_connection(
+        ctx,
+        cfg,
+        store,
+        jobs,
+        connections,
+        approvals,
+        evidence,
+        on_blocked=state.mark_blocked if state is not None else None,
+        park_on_blocked=True,
+    )
 
 
 async def supervise_connection(
@@ -589,6 +628,7 @@ async def supervise_connection(
     selection: ModelSelection | None = None,
     initial_connection=None,
     on_blocked=None,
+    park_on_blocked: bool = False,
 ):
     """Reconnect an owned thread; provisioning and static teams use the same loop."""
     while not ctx.stopping:
@@ -606,7 +646,7 @@ async def supervise_connection(
                 selection=selection,
                 initial_connection=connection,
             )
-        except RecoveryBlocked:
+        except RecoveryBlocked as exc:
             if on_blocked is not None:
                 on_blocked(cfg.thread_id, "history_unavailable")
             store.events.append(
@@ -618,6 +658,13 @@ async def supervise_connection(
                     at=utcnow(),
                 )
             )
+            if park_on_blocked and exc.semantics.recovery is RecoveryPolicy.PARK:
+                # A blocked dedicated thread never becomes resumable by
+                # retrying (it has no rollout), and it must not end the
+                # service: park in the blocked state until stop. The
+                # binding is the operator's, so it is never auto-dropped.
+                while not ctx.stopping:
+                    await ctx.wait_or_stop(3)
             return
         except RuntimeTransportError:
             store.events.append(

@@ -2,12 +2,7 @@
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useOperatorStore } from "../stores/operator";
 import { describeError } from "../api/client";
-import type {
-  PlanningRequest,
-  PlanningResult,
-  ProfileMeta,
-  TeamContent,
-} from "../types/operator";
+import type { PlanningRequest, PlanningResult, ProfileMeta, TeamContent } from "../types/operator";
 
 const props = defineProps<{
   workspace: string;
@@ -32,17 +27,12 @@ let mounted = true;
 const targets = computed(() =>
   operator.sessions.filter(
     (item) =>
-      item.available &&
-      item.can_pause &&
-      item.thread_id &&
-      item.workspace_id === props.workspace,
+      item.available && item.can_pause && item.thread_id && item.workspace_id === props.workspace,
   ),
 );
 const matches = computed(() =>
   requests.value.filter(
-    (item) =>
-      item.workspace_id === props.workspace &&
-      item.objective === props.objective.trim(),
+    (item) => item.workspace_id === props.workspace && item.objective === props.objective.trim(),
   ),
 );
 const canStart = computed(
@@ -94,10 +84,7 @@ async function refresh() {
     if (read !== controller) return;
     requests.value = list?.requests ?? [];
     if (id) {
-      const value = await operator.readPlanning<PlanningResult>(
-        id,
-        controller.signal,
-      );
+      const value = await operator.readPlanning<PlanningResult>(id, controller.signal);
       if (read !== controller) return;
       result.value = value?.request.id === id ? value : null;
     } else result.value = null;
@@ -149,17 +136,12 @@ function referenceKey(item: ProfileMeta) {
 watch(
   () => props.library,
   (items) => {
-    refs.value = refs.value.filter((key) =>
-      items.some((item) => referenceKey(item) === key),
-    );
+    refs.value = refs.value.filter((key) => items.some((item) => referenceKey(item) === key));
   },
 );
-const jobState = computed(
-  () => operator.jobs.find((job) => job.id === selected.value)?.state,
-);
+const jobState = computed(() => operator.jobs.find((job) => job.id === selected.value)?.state);
 watch(jobState, () => {
-  if (selected.value && operator.status === "ready" && !submitting.value)
-    void refresh();
+  if (selected.value && operator.status === "ready" && !submitting.value) void refresh();
 });
 onUnmounted(() => {
   mounted = false;
@@ -218,8 +200,8 @@ function importProposal() {
     <div>
       <h4 class="section-title">AI planning · optional</h4>
       <p class="help">
-        Generate an editable proposal, not an execution command. Use a ready
-        reusable read-only thread in this workspace with text capture enabled.
+        Generate an editable proposal, not an execution command. Use a ready reusable read-only
+        thread in this workspace with text capture enabled.
       </p>
     </div>
     <label class="field"
@@ -252,10 +234,7 @@ function importProposal() {
     </div>
     <div v-if="library.length" class="grid gap-1">
       <p class="help">Optional reference assets (up to two exact revisions)</p>
-      <label
-        v-for="item in library"
-        :key="item.id"
-        class="flex gap-2 items-start text-sm"
+      <label v-for="item in library" :key="item.id" class="flex gap-2 items-start text-sm"
         ><input
           type="checkbox"
           :value="referenceKey(item)"
@@ -298,26 +277,14 @@ function importProposal() {
     <div v-if="result" class="grid gap-2" data-testid="planner-result">
       <p class="help">Planning status: {{ result.state }}</p>
       <p
-        v-if="
-          [
-            'invalid',
-            'unavailable',
-            'uncertain',
-            'failed',
-            'cancelled',
-          ].includes(result.state)
-        "
+        v-if="['invalid', 'unavailable', 'uncertain', 'failed', 'cancelled'].includes(result.state)"
         class="alert"
       >
-        No usable proposal. Inspect the planning task in Tasks; do not retry
-        uncertain delivery blindly.
+        No usable proposal. Inspect the planning task in Tasks; do not retry uncertain delivery
+        blindly.
       </p>
       <p
-        v-if="
-          ['queued', 'running', 'dispatching', 'projecting'].includes(
-            result.state,
-          )
-        "
+        v-if="['queued', 'running', 'dispatching', 'projecting'].includes(result.state)"
         class="help"
       >
         Refresh to retrieve the final structured result.
@@ -341,9 +308,7 @@ function importProposal() {
                 result.proposal.roles.find(
                   (role) =>
                     role.id ===
-                    result?.proposal?.agents.find(
-                      (agent) => agent.id === item.agent_id,
-                    )?.role_id,
+                    result?.proposal?.agents.find((agent) => agent.id === item.agent_id)?.role_id,
                 )?.name
               }}
               · {{ item.stage }}</b

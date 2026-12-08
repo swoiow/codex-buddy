@@ -34,18 +34,11 @@ const teamMode = ref<"legacy" | "composition">("legacy");
 const operatorToken = ref("");
 let healthTimer: ReturnType<typeof setInterval> | undefined;
 let dataTimer: ReturnType<typeof setInterval> | undefined;
-const protectedPage = computed(
-  () => !["Observer", "Settings"].includes(page.value),
-);
-const authenticated = computed(
-  () => operator.status === "ready" || operator.status === "stale",
-);
+const protectedPage = computed(() => !["Observer", "Settings"].includes(page.value));
+const authenticated = computed(() => operator.status === "ready" || operator.status === "stale");
 const scheduled = computed(() =>
   operator.jobs
-    .filter(
-      (job) =>
-        job.state === "queued" && new Date(job.due).getTime() > Date.now(),
-    )
+    .filter((job) => job.state === "queued" && new Date(job.due).getTime() > Date.now())
     .sort((a, b) => a.due.localeCompare(b.due)),
 );
 const pageHelp: Record<Page, string> = {
@@ -122,38 +115,22 @@ onUnmounted(() => {
             CB
           </div>
           <div>
-            <p
-              class="text-[10px] uppercase tracking-[.18em] font-semibold text-muted"
-            >
+            <p class="text-[10px] uppercase tracking-[.18em] font-semibold text-muted">
               Local control plane
             </p>
-            <h1 class="text-lg font-semibold tracking-tight leading-tight">
-              Codex Buddy
-            </h1>
+            <h1 class="text-lg font-semibold tracking-tight leading-tight">Codex Buddy</h1>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <StatusPill
-            :state="connection.status"
-            :label="'Backend · ' + connection.status"
-          />
+          <StatusPill :state="connection.status" :label="'Backend · ' + connection.status" />
           <StatusPill
             :state="connection.writeEnabled ? 'ready' : 'idle'"
             :label="
-              connection.status === 'online'
-                ? connection.health?.mode || 'Unknown'
-                : 'Mode unknown'
+              connection.status === 'online' ? connection.health?.mode || 'Unknown' : 'Mode unknown'
             "
           />
-          <StatusPill
-            :state="observer.status"
-            :label="'Stream · ' + observer.status"
-          />
-          <button
-            class="btn text-xs"
-            data-testid="connections"
-            @click="navigate('Settings')"
-          >
+          <StatusPill :state="observer.status" :label="'Stream · ' + observer.status" />
+          <button class="btn text-xs" data-testid="connections" @click="navigate('Settings')">
             Connections
           </button>
         </div>
@@ -179,11 +156,7 @@ onUnmounted(() => {
             :key="item"
             :data-testid="'nav-' + item.toLowerCase()"
             class="shrink-0 flex items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left font-medium text-sm"
-            :class="
-              page === item
-                ? 'bg-emerald-50 text-accent'
-                : 'text-muted hover:bg-canvas'
-            "
+            :class="page === item ? 'bg-emerald-50 text-accent' : 'text-muted hover:bg-canvas'"
             :aria-current="page === item ? 'page' : undefined"
             @click="navigate(item)"
           >
@@ -199,15 +172,9 @@ onUnmounted(() => {
           <p class="help">Operator</p>
           <StatusPill class="mt-2" :state="operator.status" />
           <p v-if="operator.lastSync" class="help mt-3">
-            Last sync<br />{{
-              new Date(operator.lastSync).toLocaleTimeString()
-            }}
+            Last sync<br />{{ new Date(operator.lastSync).toLocaleTimeString() }}
           </p>
-          <button
-            v-if="operator.hasSession"
-            class="btn mt-3 w-full"
-            @click="operator.lock()"
-          >
+          <button v-if="operator.hasSession" class="btn mt-3 w-full" @click="operator.lock()">
             Lock
           </button>
         </div>
@@ -229,15 +196,9 @@ onUnmounted(() => {
           class="alert mb-4"
           role="status"
         >
-          Backend is unavailable. Operator commands are disabled. Check the
-          local service and proxy.
+          Backend is unavailable. Operator commands are disabled. Check the local service and proxy.
         </p>
-        <p
-          data-testid="operator-error"
-          v-if="operator.error"
-          class="error mb-4"
-          role="alert"
-        >
+        <p data-testid="operator-error" v-if="operator.error" class="error mb-4" role="alert">
           {{ operator.error }}
         </p>
         <p
@@ -256,9 +217,7 @@ onUnmounted(() => {
           {{ operator.uncertain
           }}<button
             class="btn justify-self-start"
-            :disabled="
-              !connection.writeEnabled || operator.busy || operator.reconciling
-            "
+            :disabled="!connection.writeEnabled || operator.busy || operator.reconciling"
             data-testid="reconcile-delivery"
             @click="operator.reconcile()"
           >
@@ -269,39 +228,31 @@ onUnmounted(() => {
           v-if="protectedPage && (!connection.writeEnabled || !authenticated)"
           class="panel max-w-xl grid gap-4"
         >
-          <template
-            v-if="connection.status === 'online' && !connection.writeEnabled"
+          <template v-if="connection.status === 'online' && !connection.writeEnabled"
             ><h3 data-testid="read-only-gate" class="title">Read-only mode</h3>
             <p class="text-muted">
-              Observation is available. Enable write mode on the backend and
-              restart it before authorizing tasks, teams or approvals.
+              Observation is available. Enable write mode on the backend and restart it before
+              authorizing tasks, teams or approvals.
             </p>
             <div class="flex flex-wrap gap-2">
-              <button class="btn btn-primary" @click="navigate('Settings')">
-                Connect observer</button
-              ><button class="btn" @click="navigate('Observer')">
-                Open observer
-              </button>
+              <button class="btn btn-primary" @click="navigate('Settings')">Connect observer</button
+              ><button class="btn" @click="navigate('Observer')">Open observer</button>
             </div></template
           >
           <template v-else-if="connection.status !== 'online'"
             ><h3 class="title">Waiting for backend</h3>
             <p class="text-muted">
-              No protected requests are sent until the backend reports
-              write-enabled mode.
+              No protected requests are sent until the backend reports write-enabled mode.
             </p>
-            <button
-              class="btn justify-self-start"
-              @click="connection.refresh()"
-            >
+            <button class="btn justify-self-start" @click="connection.refresh()">
               Check connection
             </button></template
           >
           <template v-else
             ><h3 class="title">Unlock operator</h3>
             <p class="text-muted">
-              Use the independent operator credential. The observer credential
-              cannot authorize execution.
+              Use the independent operator credential. The observer credential cannot authorize
+              execution.
             </p>
             <form class="grid gap-3" @submit.prevent="unlock">
               <label class="field"
@@ -316,15 +267,9 @@ onUnmounted(() => {
               ><button
                 data-testid="operator-unlock"
                 class="btn btn-primary"
-                :disabled="
-                  !operatorToken.trim() || operator.status === 'checking'
-                "
+                :disabled="!operatorToken.trim() || operator.status === 'checking'"
               >
-                {{
-                  operator.status === "checking"
-                    ? "Checking…"
-                    : "Unlock operator"
-                }}
+                {{ operator.status === "checking" ? "Checking…" : "Unlock operator" }}
               </button>
             </form></template
           >
@@ -342,10 +287,7 @@ onUnmounted(() => {
             class="grid gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]"
           >
             <aside class="self-start grid gap-3 xl:sticky xl:top-4">
-              <TaskComposer
-                :preferred-thread="preferredThread"
-                @queued="select"
-              /><button
+              <TaskComposer :preferred-thread="preferredThread" @queued="select" /><button
                 class="btn"
                 :disabled="!operator.canMutate"
                 @click="navigate('Teams')"
@@ -384,8 +326,7 @@ onUnmounted(() => {
             </div>
             <CompositionBuilder
               v-if="
-                teamMode === 'composition' &&
-                operator.capabilities?.features.manual_composition
+                teamMode === 'composition' && operator.capabilities?.features.manual_composition
               "
               @queued="select"
             />
@@ -395,14 +336,11 @@ onUnmounted(() => {
             <div>
               <h3 class="title">Scheduled tasks</h3>
               <p class="help mt-1">
-                One-shot future jobs from the durable queue. Recurring cron
-                rules are deployment-owned TOML configuration; they are not
-                editable here.
+                One-shot future jobs from the durable queue. Recurring cron rules are
+                deployment-owned TOML configuration; they are not editable here.
               </p>
             </div>
-            <div v-if="!scheduled.length" class="empty">
-              No future jobs in this snapshot.
-            </div>
+            <div v-if="!scheduled.length" class="empty">No future jobs in this snapshot.</div>
             <article
               v-for="job in scheduled"
               :key="job.id"
@@ -421,10 +359,7 @@ onUnmounted(() => {
                 View task
               </button>
             </article>
-            <button
-              class="btn btn-primary justify-self-start"
-              @click="navigate('Tasks')"
-            >
+            <button class="btn btn-primary justify-self-start" @click="navigate('Tasks')">
               Create a scheduled task
             </button>
           </section>

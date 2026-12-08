@@ -6,13 +6,7 @@ export const useObserverStore = defineStore("observer", () => {
   const events = ref<EventRow[]>([]);
   const cursor = ref(0);
   const status = ref<
-    | "idle"
-    | "connecting"
-    | "authenticating"
-    | "connected"
-    | "reconnecting"
-    | "rejected"
-    | "offline"
+    "idle" | "connecting" | "authenticating" | "connected" | "reconnecting" | "rejected" | "offline"
   >("idle");
   const detail = ref("");
   let credential = "";
@@ -22,9 +16,7 @@ export const useObserverStore = defineStore("observer", () => {
   let failures = 0;
   let active = false;
 
-  const sessions = computed(() => [
-    ...new Set(events.value.map((row) => row.session_id)),
-  ]);
+  const sessions = computed(() => [...new Set(events.value.map((row) => row.session_id))]);
   const hookTargets = computed(() => {
     const latest = new Map<string, EventRow>();
     for (const event of events.value)
@@ -80,10 +72,7 @@ export const useObserverStore = defineStore("observer", () => {
     const epoch = ++generation;
     status.value = "connecting";
     const ws = new WebSocket(
-      (location.protocol === "https:" ? "wss:" : "ws:") +
-        "//" +
-        location.host +
-        "/ws/v1/events",
+      (location.protocol === "https:" ? "wss:" : "ws:") + "//" + location.host + "/ws/v1/events",
     );
     socket = ws;
     const isCurrent = () => active && generation === epoch && socket === ws;
@@ -96,21 +85,15 @@ export const useObserverStore = defineStore("observer", () => {
       if (!isCurrent()) return;
       try {
         const batch = JSON.parse(message.data) as { events: EventRow[] };
-        if (!Array.isArray(batch.events))
-          throw new Error("Invalid event batch");
+        if (!Array.isArray(batch.events)) throw new Error("Invalid event batch");
         for (const row of batch.events) {
-          if (
-            !Number.isSafeInteger(row.seq) ||
-            typeof row.session_id !== "string"
-          )
-            continue;
+          if (!Number.isSafeInteger(row.seq) || typeof row.session_id !== "string") continue;
           if (row.seq > cursor.value) {
             events.value.push(row);
             cursor.value = row.seq;
           }
         }
-        if (events.value.length > 5000)
-          events.value.splice(0, events.value.length - 5000);
+        if (events.value.length > 5000) events.value.splice(0, events.value.length - 5000);
         status.value = "connected";
         detail.value = "";
         failures = 0;
@@ -133,8 +116,7 @@ export const useObserverStore = defineStore("observer", () => {
       if (failures >= 5) {
         active = false;
         status.value = "offline";
-        detail.value =
-          "Connection unavailable. Check backend and Origin, then reconnect.";
+        detail.value = "Connection unavailable. Check backend and Origin, then reconnect.";
         return;
       }
       failures++;

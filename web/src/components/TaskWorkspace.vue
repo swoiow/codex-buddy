@@ -63,13 +63,7 @@ const filtered = computed(() =>
         ? ["verifying", "uncertain"].includes(group.state)
         : filter.value === "Active"
           ? ["queued", "dispatching", "running"].includes(group.state)
-          : ![
-              "queued",
-              "dispatching",
-              "running",
-              "verifying",
-              "uncertain",
-            ].includes(group.state));
+          : !["queued", "dispatching", "running", "verifying", "uncertain"].includes(group.state));
     return (
       match &&
       (!search.value.trim() ||
@@ -79,13 +73,9 @@ const filtered = computed(() =>
     );
   }),
 );
-const group = computed(() =>
-  groups.value.find((group) => group.id === props.selected),
-);
+const group = computed(() => groups.value.find((group) => group.id === props.selected));
 const job = computed(
-  () =>
-    group.value?.jobs.find((j) => j.id === selectedJob.value) ??
-    group.value?.jobs[0],
+  () => group.value?.jobs.find((j) => j.id === selectedJob.value) ?? group.value?.jobs[0],
 );
 watch(group, (value) => {
   if (!value?.jobs.some((j) => j.id === selectedJob.value))
@@ -100,18 +90,13 @@ watch(
 );
 const pendingApprovals = computed(() =>
   operator.approvals.filter((item) =>
-    group.value?.jobs.some(
-      (job) => job.session === item.thread_id && job.turn === item.turn_id,
-    ),
+    group.value?.jobs.some((job) => job.session === item.thread_id && job.turn === item.turn_id),
   ),
 );
 const counts = computed(() => ({
-  active: operator.jobs.filter((j) =>
-    ["queued", "dispatching", "running"].includes(j.state),
-  ).length,
-  review: operator.jobs.filter((j) =>
-    ["verifying", "uncertain"].includes(j.state),
-  ).length,
+  active: operator.jobs.filter((j) => ["queued", "dispatching", "running"].includes(j.state))
+    .length,
+  review: operator.jobs.filter((j) => ["verifying", "uncertain"].includes(j.state)).length,
   completed: operator.jobs.filter((j) => j.state === "accepted").length,
 }));
 </script>
@@ -176,9 +161,7 @@ const counts = computed(() => ({
           :data-testid="'task-row-' + item.id"
           class="rounded-lg border p-3 text-left min-w-0"
           :class="
-            selected === item.id
-              ? 'border-accent bg-emerald-50/40'
-              : 'border-line hover:bg-canvas'
+            selected === item.id ? 'border-accent bg-emerald-50/40' : 'border-line hover:bg-canvas'
           "
           :aria-pressed="selected === item.id"
           @click="emit('select', item.id)"
@@ -186,23 +169,16 @@ const counts = computed(() => ({
           <div class="flex gap-2 items-start justify-between">
             <span class="font-medium line-clamp-2 break-words min-w-0">{{
               item.title
-            }}</span
-            ><StatusPill :state="item.state" />
+            }}</span><StatusPill :state="item.state" />
           </div>
           <p class="help mt-1">
             {{
               item.jobs.length > 1 || item.preparation
                 ? item.jobs.length + " queued steps"
                 : item.jobs[0]
-                  ? jobRoleLabel(item.jobs[0]) +
-                    " · " +
-                    formatTime(item.jobs[0].created)
+                  ? jobRoleLabel(item.jobs[0]) + " · " + formatTime(item.jobs[0].created)
                   : "Preparing"
-            }}{{
-              item.preparation
-                ? " · provisioning " + item.preparation.state
-                : ""
-            }}
+            }}{{ item.preparation ? " · provisioning " + item.preparation.state : "" }}
           </p>
         </button>
       </div>
@@ -213,23 +189,15 @@ const counts = computed(() => ({
         class="alert mb-3 flex flex-wrap items-center justify-between gap-2"
         data-testid="workflow-pending-approvals"
       >
-        <span
-          >{{ pendingApprovals.length }} runtime approval request(s) for this
-          workflow</span
-        ><button
-          class="btn"
-          data-testid="workflow-open-approvals"
-          @click="emit('approvals')"
-        >
+        <span>{{ pendingApprovals.length }} runtime approval request(s) for this workflow</span
+        ><button class="btn" data-testid="workflow-open-approvals" @click="emit('approvals')">
           Open approval inbox
         </button>
       </div>
       <template v-if="group.preparation">
         <div class="flex items-center justify-between gap-2 mb-2">
           <div>
-            <h3 data-testid="thread-preparation" class="section-title">
-              Thread preparation
-            </h3>
+            <h3 data-testid="thread-preparation" class="section-title">Thread preparation</h3>
             <p v-if="group.preparation.selection?.model" class="help">
               {{ group.preparation.selection.provider || "Runtime default" }} ·
               {{ group.preparation.selection.model }}
@@ -268,9 +236,7 @@ const counts = computed(() => ({
               >{{ thread.assignments.length }} assignments ·
               {{ thread.selection?.model || "Runtime default" }}</span
             ></span
-          ><StatusPill
-            :state="thread.recovery_error ? 'blocked' : thread.state"
-          /><span
+          ><StatusPill :state="thread.recovery_error ? 'blocked' : thread.state" /><span
             v-if="thread.recovery_error"
             :data-testid="'runtime-recovery-' + thread.step"
             class="help basis-full"
@@ -286,18 +252,15 @@ const counts = computed(() => ({
           >
         </div>
         <p
-          v-if="
-            group.preparation.threads.some((thread) => thread.recovery_error)
-          "
+          v-if="group.preparation.threads.some((thread) => thread.recovery_error)"
           data-testid="runtime-recovery-blocked"
           class="alert mb-3"
         >
-          A runtime binding cannot be recovered. Inspect the original Codex
-          thread and runtime; queued work has not been replayed.
+          A runtime binding cannot be recovered. Inspect the original Codex thread and runtime;
+          queued work has not been replayed.
         </p>
         <p v-if="group.preparation.state === 'uncertain'" class="alert mb-3">
-          Allocation may have occurred. Inspect the runtime before creating
-          another workflow.
+          Allocation may have occurred. Inspect the runtime before creating another workflow.
         </p>
         <div class="border-t border-line my-3"></div>
       </template>
@@ -330,16 +293,12 @@ const counts = computed(() => ({
         >
           <span class="min-w-0 break-words"
             ><b>{{ jobRoleLabel(step) }}</b
-            ><span class="help block line-clamp-1">{{
-              titleOf(step)
-            }}</span></span
+            ><span class="help block line-clamp-1">{{ titleOf(step) }}</span></span
           ><StatusPill :state="displayJobState(step)" />
         </button>
       </div>
       <TaskDetail v-if="job" :key="job.id" :job="job" />
-      <p v-else class="empty">
-        Waiting for thread preparation and atomic job submission.
-      </p>
+      <p v-else class="empty">Waiting for thread preparation and atomic job submission.</p>
     </section>
   </section>
 </template>

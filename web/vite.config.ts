@@ -7,21 +7,15 @@ import { fileURLToPath } from "node:url";
 function port(name: string, fallback: number): number {
   const value = process.env[name] ?? String(fallback);
   const parsed = Number(value);
-  if (
-    !/^[0-9]+$/.test(value) ||
-    !Number.isInteger(parsed) ||
-    parsed < 1 ||
-    parsed > 65535
-  ) {
+  if (!/^[0-9]+$/.test(value) || !Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
     throw new Error(name + " must be a TCP port from 1 to 65535");
   }
   return parsed;
 }
 
-const apiPort = port("BUDDY_API_PORT", 32009);
-const webPort = port("BUDDY_WEB_PORT", 32010);
-if (apiPort === webPort)
-  throw new Error("BUDDY_API_PORT and BUDDY_WEB_PORT must be distinct");
+const apiPort = port("BUDDY_API_PORT", 32102);
+const webPort = port("BUDDY_WEB_PORT", 32103);
+if (apiPort === webPort) throw new Error("BUDDY_API_PORT and BUDDY_WEB_PORT must be distinct");
 
 const api = "http://127.0.0.1:" + apiPort;
 const proxy = {

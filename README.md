@@ -30,7 +30,7 @@ npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:32010. The task workspace reads backend capabilities;
+Open http://127.0.0.1:32103. The task workspace reads backend capabilities;
 connect the observer in Settings using the observer token. To receive CLI
 events, merge [hooks.example.json](hooks.example.json) into your Codex
 hooks configuration, set the hook token in the Codex environment and use
@@ -38,11 +38,11 @@ hooks configuration, set the hook token in the Codex environment and use
 
 ## Local endpoints
 
-| Service | Default |
-| --- | --- |
-| Codex App Server | `ws://127.0.0.1:32008` |
-| Buddy API | `http://127.0.0.1:32009` |
-| Buddy frontend | `http://127.0.0.1:32010` |
+| Service          | Default                  |
+| ---------------- | ------------------------ |
+| Codex App Server | `ws://127.0.0.1:32101`   |
+| Buddy API        | `http://127.0.0.1:32102` |
+| Buddy frontend   | `http://127.0.0.1:32103` |
 
 See the [network configuration contract](docs/contracts/OBSERVATION-CONTRACT.md)
 for port overrides, allowed Origins and connection diagnostics.
@@ -52,7 +52,7 @@ for port overrides, allowed Origins and connection diagnostics.
 Start a local Codex App Server:
 
 ```sh
-codex app-server --listen ws://127.0.0.1:32008
+codex app-server --listen ws://127.0.0.1:32101
 ```
 
 Configure its URL and an existing dedicated thread, or authorized

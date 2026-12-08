@@ -43,10 +43,7 @@ function jobFrom(body: NewJob): Job {
     completion_policy: body.completion_policy ?? "manual",
   };
 }
-async function fixture(
-  page: Page,
-  mode: "read-only" | "write-enabled" = "write-enabled",
-) {
+async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-enabled") {
   const model = {
     mode,
     jobs: [] as Job[],
@@ -111,12 +108,8 @@ async function fixture(
     const request = route.request();
     const path = new URL(request.url()).pathname.slice("/api/v1/".length);
     model.requests.push(request.method() + " " + path);
-    if (model.mode === "read-only")
-      return route.fulfill({ status: 403, json: {} });
-    if (
-      !model.authorized ||
-      request.headers().authorization !== "Bearer " + credential
-    )
+    if (model.mode === "read-only") return route.fulfill({ status: 403, json: {} });
+    if (!model.authorized || request.headers().authorization !== "Bearer " + credential)
       return route.fulfill({ status: 401, json: {} });
     const body = request.method() === "POST" ? request.postDataJSON() : null;
     if (path === "capabilities")
@@ -153,8 +146,7 @@ async function fixture(
       });
     if (path === "models/discover") {
       model.discoveries.push(body.provider);
-      if (model.rejectDiscovery)
-        return route.fulfill({ status: 502, json: {} });
+      if (model.rejectDiscovery) return route.fulfill({ status: 502, json: {} });
       const id = body.provider === "local-b" ? "model-b" : "model-a";
       return route.fulfill({
         json: {
@@ -191,30 +183,22 @@ async function fixture(
                 job.session === item.thread_id &&
                 !["accepted", "failed", "cancelled"].includes(job.state),
             );
-            const recoverable =
-              item.configuration_available && !item.recovery_error;
+            const recoverable = item.configuration_available && !item.recovery_error;
             return {
               ...item,
               available: item.state === "ready" && recoverable,
               can_pause: item.state === "ready" && idle,
               can_resume: item.state === "paused" && idle && recoverable,
-              can_retire:
-                ["queued", "ready", "paused"].includes(item.state) && idle,
+              can_retire: ["queued", "ready", "paused"].includes(item.state) && idle,
             };
           }),
         },
       });
     if (path.startsWith("sessions/") && path.endsWith("/lifecycle")) {
-      const item = model.sessions.find(
-        (session) => session.id === path.split("/")[1],
-      )!;
+      const item = model.sessions.find((session) => session.id === path.split("/")[1])!;
       model.lifecycle.push(body.action);
       item.state =
-        body.action === "pause"
-          ? "paused"
-          : body.action === "resume"
-            ? "ready"
-            : "retired";
+        body.action === "pause" ? "paused" : body.action === "resume" ? "ready" : "retired";
       return route.fulfill({ json: item });
     }
     if (path === "threads" && !model.staticThreads)
@@ -277,8 +261,7 @@ async function fixture(
       job.evidence = body.evidence;
       return route.fulfill({ json: job });
     }
-    if (path === "facts")
-      return route.fulfill({ json: { providers: model.factProviders } });
+    if (path === "facts") return route.fulfill({ json: { providers: model.factProviders } });
     if (path.startsWith("facts/")) {
       model.factRequests.push({
         provider: path.split("/")[1],
@@ -331,9 +314,7 @@ async function fixture(
         parts[2] === "revisions"
           ? model.profileHistory.get(parts[1] + ":" + parts[3])
           : model.profiles.find((profile) => profile.id === parts[1]);
-      return item
-        ? route.fulfill({ json: item })
-        : route.fulfill({ status: 404, json: {} });
+      return item ? route.fulfill({ json: item }) : route.fulfill({ status: 404, json: {} });
     }
     if (path === "planning" && body) {
       model.planningRequests.push(body);
@@ -346,24 +327,17 @@ async function fixture(
       model.planning.push(item);
       return route.fulfill({ json: item });
     }
-    if (path === "planning")
-      return route.fulfill({ json: { requests: model.planningRequests } });
+    if (path === "planning") return route.fulfill({ json: { requests: model.planningRequests } });
     if (path.startsWith("planning/")) {
-      const item = model.planning.find(
-        (item) => item.request.id === path.split("/")[1],
-      );
-      return item
-        ? route.fulfill({ json: item })
-        : route.fulfill({ status: 404, json: {} });
+      const item = model.planning.find((item) => item.request.id === path.split("/")[1]);
+      return item ? route.fulfill({ json: item }) : route.fulfill({ status: 404, json: {} });
     }
     if (path.startsWith("plans/") && path.includes("/revision")) {
       const state = model.revision;
       if (!state || state.plan.id !== path.split("/")[1])
         return route.fulfill({ status: 409, json: {} });
       if (path.includes("/revisions/")) {
-        const snapshot = model.revisionHistory.get(
-          Number(path.split("/").at(-1)),
-        );
+        const snapshot = model.revisionHistory.get(Number(path.split("/").at(-1)));
         return snapshot
           ? route.fulfill({ json: snapshot })
           : route.fulfill({ status: 404, json: {} });
@@ -462,29 +436,20 @@ async function fixture(
       const sources = model.jobs.filter(
         (job) => job.workflow === workflow && job.kind !== "summary",
       );
-      const summary = model.jobs.find(
-        (job) => job.workflow === workflow && job.kind === "summary",
-      );
-      const accepted =
-        sources.length > 0 && sources.every((job) => job.state === "accepted");
+      const summary = model.jobs.find((job) => job.workflow === workflow && job.kind === "summary");
+      const accepted = sources.length > 0 && sources.every((job) => job.state === "accepted");
       const partial = Boolean(
         model.reportPolicy &&
         sources.some((job) => job.state === "accepted") &&
         sources.some((job) => ["failed", "cancelled"].includes(job.state)) &&
-        sources.every((job) =>
-          ["accepted", "failed", "cancelled"].includes(job.state),
-        ),
+        sources.every((job) => ["accepted", "failed", "cancelled"].includes(job.state)),
       );
-      const canSummarize =
-        (accepted || partial) && !summary && model.summaryAvailable;
+      const canSummarize = (accepted || partial) && !summary && model.summaryAvailable;
       const entry = (job: Job) => ({
         job,
         dependencies: JSON.parse(job.dependencies),
         unaccepted_dependencies: JSON.parse(job.dependencies).filter(
-          (id: string) =>
-            !sources.some(
-              (item) => item.id === id && item.state === "accepted",
-            ),
+          (id: string) => !sources.some((item) => item.id === id && item.state === "accepted"),
         ),
         runtime: null,
       });
@@ -499,9 +464,7 @@ async function fixture(
             transport: "app-server",
             role: "operator",
             prompt: "Synthesize",
-            depends_on: sources
-              .filter((item) => item.state === "accepted")
-              .map((item) => item.id),
+            depends_on: sources.filter((item) => item.state === "accepted").map((item) => item.id),
           }),
           workflow,
           kind: "summary",
@@ -510,25 +473,21 @@ async function fixture(
         return route.fulfill({ json: job });
       }
       const counts: Record<string, number> = {};
-      for (const job of sources)
-        counts[job.state] = (counts[job.state] ?? 0) + 1;
+      for (const job of sources) counts[job.state] = (counts[job.state] ?? 0) + 1;
       return route.fulfill({
         json: {
           workflow_id: workflow,
           source_state: partial
             ? "partial"
             : accepted
-              ? sources.some(
-                  (job) => job.completion_policy === "runtime_completed",
-                )
+              ? sources.some((job) => job.completion_policy === "runtime_completed")
                 ? "completed"
                 : "accepted"
               : "verifying",
           source_counts: counts,
           source_total: sources.length,
           failure_policy: model.reportPolicy,
-          preparation:
-            model.workflows.find((item) => item.id === workflow) ?? null,
+          preparation: model.workflows.find((item) => item.id === workflow) ?? null,
           sources: sources.map(entry),
           summary: summary ? entry(summary) : null,
           summary_targets: canSummarize
@@ -604,12 +563,8 @@ test("single task selects owned target, shows output, and accepts only with inde
   const model = await fixture(page);
   await page.goto("/");
   await unlock(page);
-  await expect(page.getByTestId("execution-target")).toHaveValue(
-    "primary-thread",
-  );
-  await page
-    .getByTestId("task-instruction")
-    .fill("Review the fixture architecture");
+  await expect(page.getByTestId("execution-target")).toHaveValue("primary-thread");
+  await page.getByTestId("task-instruction").fill("Review the fixture architecture");
   await page.getByTestId("queue-task").click();
   await expect.poll(() => model.submissions.length).toBe(1);
   expect(model.submissions[0].session).toBe("primary-thread");
@@ -621,9 +576,7 @@ test("single task selects owned target, shows output, and accepts only with inde
   expect(model.reviews).toHaveLength(0);
   await page.getByTestId("open-review").click();
   await expect(page.getByTestId("review-accept")).toBeDisabled();
-  await page
-    .getByTestId("review-evidence")
-    .fill("Independent fixture test passed.");
+  await page.getByTestId("review-evidence").fill("Independent fixture test passed.");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("review-accept").click();
   await expect.poll(() => model.reviews.length).toBe(1);
@@ -635,16 +588,12 @@ test("single task selects owned target, shows output, and accepts only with inde
   await expect(page.getByTestId("recorded-review")).toBeVisible();
 });
 
-test("ambiguous submission blocks additional commands without retrying", async ({
-  page,
-}) => {
+test("ambiguous submission blocks additional commands without retrying", async ({ page }) => {
   const model = await fixture(page);
   model.failNextSubmission = true;
   await page.goto("/");
   await unlock(page);
-  await page
-    .getByTestId("task-instruction")
-    .fill("Submit once despite lost response");
+  await page.getByTestId("task-instruction").fill("Submit once despite lost response");
   await page.getByTestId("queue-task").click();
   await expect(page.getByTestId("delivery-uncertain")).toBeVisible();
   await expect(page.getByTestId("queue-task")).toBeDisabled();
@@ -652,9 +601,7 @@ test("ambiguous submission blocks additional commands without retrying", async (
   await expect(page.getByTestId("task-row-" + model.jobs[0].id)).toBeVisible();
 });
 
-test("visual dynamic team builder submits explicit dependency graph", async ({
-  page,
-}) => {
+test("visual dynamic team builder submits explicit dependency graph", async ({ page }) => {
   const model = await fixture(page);
   await page.goto("/");
   await unlock(page);
@@ -672,21 +619,13 @@ test("visual dynamic team builder submits explicit dependency graph", async ({
   await expect.poll(() => model.teams.length).toBe(1);
   expect(model.teams[0].workspace_id).toBe("beta");
   const steps = model.teams[0].steps;
-  expect(steps.map((step) => step.role)).toEqual([
-    "analyst",
-    "analyst",
-    "auditor",
-  ]);
+  expect(steps.map((step) => step.role)).toEqual(["analyst", "analyst", "auditor"]);
   expect(steps[2].depends_on).toEqual([steps[0].id, steps[1].id]);
-  expect(
-    steps.every((step) => step.prompt.includes("Assess fixture risks")),
-  ).toBe(true);
+  expect(steps.every((step) => step.prompt.includes("Assess fixture risks"))).toBe(true);
   await expect(page.getByTestId("thread-preparation")).toBeVisible();
 });
 
-test("approval decision carries the exact displayed request digest", async ({
-  page,
-}) => {
+test("approval decision carries the exact displayed request digest", async ({ page }) => {
   const model = await fixture(page);
   await page.goto("/");
   await unlock(page);
@@ -706,9 +645,7 @@ test("approval decision carries the exact displayed request digest", async ({
   await expect(page.getByTestId("approval-" + approval.id)).toHaveCount(0);
 });
 
-test("observer reconnect reuses cursor and deduplicates replayed events", async ({
-  page,
-}) => {
+test("observer reconnect reuses cursor and deduplicates replayed events", async ({ page }) => {
   await fixture(page, "read-only");
   const cursors: number[] = [];
   const row = {
@@ -725,10 +662,7 @@ test("observer reconnect reuses cursor and deduplicates replayed events", async 
       if (cursors.length === 1) {
         socket.send(JSON.stringify({ events: [row] }));
         setTimeout(() => socket.close({ code: 1011 }), 200);
-      } else
-        socket.send(
-          JSON.stringify({ events: [row, { ...row, seq: 2, kind: "Stop" }] }),
-        );
+      } else socket.send(JSON.stringify({ events: [row, { ...row, seq: 2, kind: "Stop" }] }));
     });
   });
   await page.goto("/");
@@ -743,9 +677,7 @@ test("observer reconnect reuses cursor and deduplicates replayed events", async 
   await expect(page.getByTestId("event-2")).toHaveCount(1);
 });
 
-test("phone viewport keeps navigation and task controls usable", async ({
-  page,
-}) => {
+test("phone viewport keeps navigation and task controls usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const model = await fixture(page);
   model.approvals = [
@@ -760,25 +692,19 @@ test("phone viewport keeps navigation and task controls usable", async ({
   await expect(page.getByTestId("task-instruction")).toBeVisible();
   await expect(page.getByTestId("queue-task")).toBeVisible();
   expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBeTruthy();
   await page.getByTestId("nav-teams").click();
   await expect(page.getByTestId("team-builder")).toBeVisible();
   expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBeTruthy();
   await page.getByTestId("nav-approvals").click();
   const row = page.getByTestId("approval-" + approval.id);
   await expect(row.getByTestId("approve-once")).toBeDisabled();
   await expect(row.getByTestId("decline-approval")).toBeInViewport();
   expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBeTruthy();
   await row.getByTestId("decline-approval").click();
   await expect(row).toHaveCount(0);
@@ -787,18 +713,13 @@ test("phone viewport keeps navigation and task controls usable", async ({
   ]);
 });
 
-test("new task selects an authorized workspace without any configured thread", async ({
-  page,
-}) => {
+test("new task selects an authorized workspace without any configured thread", async ({ page }) => {
   const model = await fixture(page);
   model.staticThreads = false;
   await page.goto("/");
   await unlock(page);
   await expect(page.getByTestId("mode-existing")).toBeDisabled();
-  await expect(page.getByTestId("mode-workspace")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await expect(page.getByTestId("mode-workspace")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("task-workspace-select").selectOption("beta");
   await page.getByTestId("task-instruction").fill("Analyze the workspace");
   await page.getByTestId("queue-task").click();
@@ -813,9 +734,7 @@ test("new task selects an authorized workspace without any configured thread", a
   await expect(page.getByTestId("thread-preparation")).toBeVisible();
 });
 
-test("reusable thread creation, two tasks, pause resume and retirement", async ({
-  page,
-}) => {
+test("reusable thread creation, two tasks, pause resume and retirement", async ({ page }) => {
   const model = await fixture(page);
   model.staticThreads = false;
   await page.goto("/");
@@ -829,26 +748,17 @@ test("reusable thread creation, two tasks, pause resume and retirement", async (
     name: "Research thread",
     workspace_id: "beta",
   });
-  await expect(
-    page.getByTestId("managed-thread-" + model.sessions[0].id),
-  ).toBeVisible();
+  await expect(page.getByTestId("managed-thread-" + model.sessions[0].id)).toBeVisible();
   await expect(page.getByTestId("use-thread")).toHaveCount(0);
   model.sessions[0].state = "ready";
   model.sessions[0].thread_id = "owned-reusable-thread";
   await page.getByTestId("threads-refresh").click();
   await page.getByTestId("use-thread").click();
-  await expect(page.getByTestId("execution-target")).toHaveValue(
-    "owned-reusable-thread",
-  );
-  for (const instruction of [
-    "First research task",
-    "Continue prior conversation",
-  ]) {
+  await expect(page.getByTestId("execution-target")).toHaveValue("owned-reusable-thread");
+  for (const instruction of ["First research task", "Continue prior conversation"]) {
     await page.getByTestId("task-instruction").fill(instruction);
     await page.getByTestId("queue-task").click();
-    await expect
-      .poll(() => model.submissions.some((job) => job.prompt === instruction))
-      .toBe(true);
+    await expect.poll(() => model.submissions.some((job) => job.prompt === instruction)).toBe(true);
     await expect(page.getByTestId("task-instruction")).toHaveValue("");
     await expect(page.getByTestId("task-instruction")).toBeEnabled();
   }
@@ -868,13 +778,9 @@ test("reusable thread creation, two tasks, pause resume and retirement", async (
   await expect(page.getByTestId("use-thread")).toBeVisible();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("retire-thread").click();
-  await expect(
-    page.getByTestId("managed-thread-" + model.sessions[0].id),
-  ).toHaveCount(0);
+  await expect(page.getByTestId("managed-thread-" + model.sessions[0].id)).toHaveCount(0);
   await page.getByTestId("show-retired").check();
-  await expect(
-    page.getByTestId("managed-thread-" + model.sessions[0].id),
-  ).toBeVisible();
+  await expect(page.getByTestId("managed-thread-" + model.sessions[0].id)).toBeVisible();
   expect(model.lifecycle).toEqual(["pause", "resume", "retire"]);
   expect(model.sessions[0].thread_id).toBe("owned-reusable-thread");
 });
@@ -910,9 +816,7 @@ test("provider-scoped model selection cannot silently fall back or bypass discov
   expect(model.creations[0]).toMatchObject({
     selection: { provider: "local-b", model: "model-b" },
   });
-  await expect(
-    page.getByTestId("managed-thread-" + model.sessions[0].id),
-  ).toBeVisible();
+  await expect(page.getByTestId("managed-thread-" + model.sessions[0].id)).toBeVisible();
 });
 
 test("workflow report gates summary on independent review and preserves source identity", async ({
@@ -965,17 +869,13 @@ test("workflow report gates summary on independent review and preserves source i
   await expect(page.getByTestId("report-summary")).toBeVisible();
   expect(model.summaryRequests).toEqual([{ session: "primary-thread" }]);
   const summary = model.jobs.find((job) => job.kind === "summary")!;
-  expect(new Set(JSON.parse(summary.dependencies))).toEqual(
-    new Set([sourceA.id, sourceB.id]),
-  );
+  expect(new Set(JSON.parse(summary.dependencies))).toEqual(new Set([sourceA.id, sourceB.id]));
   summary.state = "verifying";
   summary.turn = "summary-turn";
   await page.getByTestId("task-refresh").click();
   const report = page.getByTestId("report-summary");
   await report.getByTestId("open-review").click();
-  await report
-    .getByTestId("review-evidence")
-    .fill("Independent synthesis verification");
+  await report.getByTestId("review-evidence").fill("Independent synthesis verification");
   page.once("dialog", (dialog) => dialog.accept());
   await report.getByTestId("review-accept").click();
   await expect.poll(() => summary.state).toBe("accepted");
@@ -984,9 +884,7 @@ test("workflow report gates summary on independent review and preserves source i
   expect(model.reviews.at(-1)?.id).toBe(summary.id);
 });
 
-test("phone composition keeps custom roles and stage authorization usable", async ({
-  page,
-}) => {
+test("phone composition keeps custom roles and stage authorization usable", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const model = await fixture(page);
   model.compositionEnabled = true;
@@ -994,15 +892,11 @@ test("phone composition keeps custom roles and stage authorization usable", asyn
   await unlock(page);
   await page.getByTestId("nav-teams").click();
   await page.getByTestId("team-composition").click();
-  await page
-    .getByTestId("plan-objective")
-    .fill("Improve an English speaking response");
+  await page.getByTestId("plan-objective").fill("Improve an English speaking response");
   await page.getByTestId("plan-add-role").click();
   const role = page.getByTestId("plan-role");
   await role.getByTestId("plan-role-name").fill("Conversation coach");
-  await role
-    .getByTestId("plan-role-base")
-    .fill("Give evidence-based language feedback");
+  await role.getByTestId("plan-role-base").fill("Give evidence-based language feedback");
   await role.getByTestId("plan-add-agent").click();
   await role.getByTestId("plan-add-agent").click();
   const items = page.getByTestId("plan-assignment");
@@ -1012,26 +906,17 @@ test("phone composition keeps custom roles and stage authorization usable", asyn
     const item = items.nth(i);
     await item.getByTestId("plan-stage").fill(stage);
     await item.getByTestId("plan-task").fill("Work on " + stage);
-    await item
-      .getByTestId("plan-acceptance")
-      .fill("Provide a concrete example");
+    await item.getByTestId("plan-acceptance").fill("Provide a concrete example");
   }
   await items.nth(1).getByTestId("plan-dependency").check();
   await expect(page.getByTestId("plan-review")).toBeDisabled();
-  await page
-    .getByTestId("plan-completion-policy")
-    .first()
-    .selectOption("manual");
-  await page
-    .getByTestId("plan-failure-policy")
-    .selectOption("continue_independent");
+  await page.getByTestId("plan-completion-policy").first().selectOption("manual");
+  await page.getByTestId("plan-failure-policy").selectOption("continue_independent");
   await page.getByTestId("plan-review").click();
   await expect(page.getByTestId("plan-preview-assignment")).toHaveCount(2);
   expect(model.plans).toHaveLength(0);
   expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBeTruthy();
   await page.getByTestId("plan-authorize").click();
   await expect.poll(() => model.plans.length).toBe(1);
@@ -1039,16 +924,12 @@ test("phone composition keeps custom roles and stage authorization usable", asyn
   expect(plan.roles).toHaveLength(1);
   expect(plan.agents).toHaveLength(2);
   expect(new Set(plan.agents.map((item) => item.id)).size).toBe(2);
-  expect(plan.agents.every((item) => item.role_id === plan.roles[0].id)).toBe(
-    true,
-  );
+  expect(plan.agents.every((item) => item.role_id === plan.roles[0].id)).toBe(true);
   expect(plan.failure_policy).toBe("continue_independent");
   expect(plan.assignments[0].completion_policy).toBe("manual");
   expect(plan.assignments[1].completion_policy).toBe("runtime_completed");
   expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id]);
-  expect(plan.assignments.map((item) => item.agent_id)).toEqual(
-    plan.agents.map((item) => item.id),
-  );
+  expect(plan.assignments.map((item) => item.agent_id)).toEqual(plan.agents.map((item) => item.id));
   expect(model.teams).toHaveLength(0);
 });
 
@@ -1078,9 +959,7 @@ test("agent stages reuse identity and selected providers are preflighted before 
     const agent = agents.nth(i);
     await agent.getByTestId("model-provider").selectOption(provider);
     await expect(
-      agent
-        .getByTestId("runtime-model")
-        .locator('option[value="' + modelId + '"]'),
+      agent.getByTestId("runtime-model").locator('option[value="' + modelId + '"]'),
     ).toHaveCount(1);
     await agent.getByTestId("runtime-model").selectOption(modelId);
   }
@@ -1093,16 +972,10 @@ test("agent stages reuse identity and selected providers are preflighted before 
     await item.getByTestId("plan-task").fill("Perform " + stage);
     await item.getByTestId("plan-acceptance").fill("Demonstrate a result");
   }
-  await expect(
-    items.nth(2).getByTestId("plan-required-dependency"),
-  ).toBeChecked();
-  await expect(
-    items.nth(2).getByTestId("plan-required-dependency"),
-  ).toBeDisabled();
+  await expect(items.nth(2).getByTestId("plan-required-dependency")).toBeChecked();
+  await expect(items.nth(2).getByTestId("plan-required-dependency")).toBeDisabled();
   await items.nth(2).getByTestId("plan-dependency").check();
-  await page
-    .getByTestId("plan-failure-policy")
-    .selectOption("continue_independent");
+  await page.getByTestId("plan-failure-policy").selectOption("continue_independent");
   await page.getByTestId("plan-review").click();
   await expect(page.getByTestId("plan-preview-assignment")).toHaveCount(3);
   model.rejectDiscovery = true;
@@ -1168,10 +1041,7 @@ test("role assets are explicit copies and revisions do not implicitly execute", 
   await page.getByTestId("plan-add-role").click();
   const roles = page.getByTestId("plan-role");
   await roles.nth(0).getByTestId("plan-role-name").fill("Coach");
-  await roles
-    .nth(0)
-    .getByTestId("plan-role-base")
-    .fill("Teach through examples");
+  await roles.nth(0).getByTestId("plan-role-base").fill("Teach through examples");
   expect(model.profiles).toHaveLength(0);
   await page.getByTestId("profile-name").fill("Language coach");
   await page.getByTestId("profile-save-new").click();
@@ -1182,10 +1052,7 @@ test("role assets are explicit copies and revisions do not implicitly execute", 
   ).toHaveCount(1);
   await page.getByTestId("profile-load").click();
   await expect(roles).toHaveCount(2);
-  await roles
-    .nth(1)
-    .getByTestId("plan-role-base")
-    .fill("Teach with verified examples");
+  await roles.nth(1).getByTestId("plan-role-base").fill("Teach with verified examples");
   await expect(page.getByTestId("profile-save-revision")).toBeEnabled();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("profile-save-revision").click();
@@ -1195,9 +1062,7 @@ test("role assets are explicit copies and revisions do not implicitly execute", 
   expect(model.plans).toHaveLength(0);
   expect(model.jobs).toHaveLength(0);
   expect(model.creations).toHaveLength(0);
-  await expect(roles.nth(0).getByTestId("plan-role-base")).toHaveValue(
-    "Teach through examples",
-  );
+  await expect(roles.nth(0).getByTestId("plan-role-base")).toHaveValue("Teach through examples");
   await page.getByTestId("profile-select").selectOption(id);
   await page.getByTestId("profile-version").selectOption("1");
   await page.getByTestId("profile-inspect-version").click();
@@ -1205,9 +1070,7 @@ test("role assets are explicit copies and revisions do not implicitly execute", 
   await expect(page.getByTestId("profile-version-2")).toBeVisible();
   await page.getByTestId("profile-load").click();
   await expect(roles).toHaveCount(3);
-  await expect(roles.nth(2).getByTestId("plan-role-base")).toHaveValue(
-    "Teach through examples",
-  );
+  await expect(roles.nth(2).getByTestId("plan-role-base")).toHaveValue("Teach through examples");
   await expect(page.getByTestId("profile-save-revision")).toBeDisabled();
   expect(model.profileSaves).toHaveLength(2);
   expect(model.profiles[0].revision).toBe(2);
@@ -1270,23 +1133,15 @@ test("team asset import remaps identities and strips execution context before au
   await expect(page.getByTestId("plan-assignment")).toHaveCount(2);
   await expect(page.getByTestId("plan-agent")).toHaveCount(1);
   await expect(page.getByTestId("plan-workspace")).toHaveValue("beta");
-  await expect(page.getByTestId("plan-objective")).toHaveValue(
-    "Current speaking task",
-  );
+  await expect(page.getByTestId("plan-objective")).toHaveValue("Current speaking task");
   await page.getByTestId("profile-name").fill("Practice variant");
   await page.getByTestId("profile-save-new").click();
   await expect.poll(() => model.profileSaves.length).toBe(1);
   const saved = model.profileSaves[0];
   expect(saved.kind).toBe("team");
-  expect(Object.keys(saved.content).sort()).toEqual([
-    "agents",
-    "assignments",
-    "roles",
-  ]);
+  expect(Object.keys(saved.content).sort()).toEqual(["agents", "assignments", "roles"]);
   expect(model.plans).toHaveLength(0);
-  await page
-    .getByTestId("plan-failure-policy")
-    .selectOption("continue_independent");
+  await page.getByTestId("plan-failure-policy").selectOption("continue_independent");
   await page.getByTestId("plan-review").click();
   await page.getByTestId("plan-authorize").click();
   await expect.poll(() => model.plans.length).toBe(1);
@@ -1294,9 +1149,7 @@ test("team asset import remaps identities and strips execution context before au
   expect(plan.agents[0].id).not.toBe(content.agents[0].id);
   expect(plan.roles[0].id).not.toBe(content.roles[0].id);
   expect(plan.agents[0].role_id).toBe(plan.roles[0].id);
-  expect(
-    plan.assignments.every((item) => item.agent_id === plan.agents[0].id),
-  ).toBe(true);
+  expect(plan.assignments.every((item) => item.agent_id === plan.agents[0].id)).toBe(true);
   expect(plan.assignments[1].depends_on).toEqual([plan.assignments[0].id]);
   expect(plan.workspace_id).toBe("beta");
   expect(plan.selection).toBeUndefined();
@@ -1359,13 +1212,7 @@ test("AI planning proposal remains a draft until independent plan authorization"
   expect(model.plans).toHaveLength(0);
   await expect(page.getByTestId("planner-result")).toBeVisible();
   const item = model.planning[0];
-  for (const state of [
-    "invalid",
-    "failed",
-    "uncertain",
-    "cancelled",
-    "unavailable",
-  ] as const) {
+  for (const state of ["invalid", "failed", "uncertain", "cancelled", "unavailable"] as const) {
     item.state = state;
     await page.getByTestId("planner-refresh").click();
     await expect(page.getByTestId("planner-import")).toHaveCount(0);
@@ -1411,9 +1258,7 @@ test("AI planning proposal remains a draft until independent plan authorization"
     .getByTestId("plan-assignment")
     .getByTestId("plan-task")
     .fill("Practice with user-selected examples");
-  await page
-    .getByTestId("plan-failure-policy")
-    .selectOption("continue_independent");
+  await page.getByTestId("plan-failure-policy").selectOption("continue_independent");
   await page.getByTestId("plan-review").click();
   expect(model.plans).toHaveLength(0);
   await page.getByTestId("plan-authorize").click();
@@ -1531,39 +1376,27 @@ test("phone revision preserves accepted stages and requires separate hold, autho
   await page.getByTestId("revision-discard").click();
   await page.getByTestId("revision-edit").click();
   await expect(page.getByTestId("revision-locked-stage")).toHaveCount(1);
-  await expect(
-    page.getByTestId("revision-locked-stage").getByTestId("revision-task"),
-  ).toHaveCount(0);
+  await expect(page.getByTestId("revision-locked-stage").getByTestId("revision-task")).toHaveCount(
+    0,
+  );
   await page
     .getByTestId("revision-future-stage")
     .first()
     .getByTestId("revision-task")
     .fill("Revise future work");
   page.once("dialog", (dialog) => dialog.accept());
-  await page
-    .getByTestId("revision-future-stage")
-    .nth(1)
-    .getByTestId("revision-remove")
-    .click();
+  await page.getByTestId("revision-future-stage").nth(1).getByTestId("revision-remove").click();
   await page.getByTestId("revision-add").click();
   const replacement = page.getByTestId("revision-future-stage").nth(1);
   await replacement.getByTestId("revision-stage").fill("Replacement");
-  await replacement
-    .getByTestId("revision-task")
-    .fill("Verify the revised deliverable");
-  await replacement
-    .getByTestId("revision-acceptance")
-    .fill("Independent test evidence");
-  await expect(
-    replacement.getByTestId("revision-required-dependency"),
-  ).toBeChecked();
+  await replacement.getByTestId("revision-task").fill("Verify the revised deliverable");
+  await replacement.getByTestId("revision-acceptance").fill("Independent test evidence");
+  await expect(replacement.getByTestId("revision-required-dependency")).toBeChecked();
   await page.getByTestId("revision-reason").fill("Use reviewed example");
   await page.getByTestId("revision-preview").click();
   await expect(page.getByTestId("revision-preview-panel")).toBeVisible();
   expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBeTruthy();
   expect(model.revisionRequests).toHaveLength(0);
   page.once("dialog", (dialog) => dialog.accept());
@@ -1571,15 +1404,11 @@ test("phone revision preserves accepted stages and requires separate hold, autho
   await expect.poll(() => model.revisionRequests.length).toBe(1);
   expect(model.revisionRequests[0].boundary).toBe("boundary-fresh");
   expect(model.revisionRequests[0].assignments[0]).toEqual(plan.assignments[0]);
-  expect(model.revisionRequests[0].assignments[1].task).toBe(
-    "Revise future work",
-  );
+  expect(model.revisionRequests[0].assignments[1].task).toBe("Revise future work");
   const added = model.revisionRequests[0].assignments[2];
   expect(added.id).not.toBe("third");
   expect(added.depends_on).toEqual(["second"]);
-  expect(
-    model.revisionRequests[0].assignments.some((item) => item.id === "third"),
-  ).toBe(false);
+  expect(model.revisionRequests[0].assignments.some((item) => item.id === "third")).toBe(false);
   expect(model.revision?.held).toBe(true);
   expect(model.revisionControls).toEqual(["hold"]);
   await page.getByTestId("revision-history-open").click();
@@ -1587,24 +1416,16 @@ test("phone revision preserves accepted stages and requires separate hold, autho
   await page.getByTestId("revision-history-inspect").click();
   await expect(page.getByTestId("revision-history-result")).toBeVisible();
   await expect(
-    page
-      .getByTestId("revision-diff-first")
-      .getByTestId("revision-change-unchanged"),
+    page.getByTestId("revision-diff-first").getByTestId("revision-change-unchanged"),
   ).toBeVisible();
   await expect(
-    page
-      .getByTestId("revision-diff-second")
-      .getByTestId("revision-change-modified"),
+    page.getByTestId("revision-diff-second").getByTestId("revision-change-modified"),
   ).toBeVisible();
   await expect(
-    page
-      .getByTestId("revision-diff-third")
-      .getByTestId("revision-change-removed"),
+    page.getByTestId("revision-diff-third").getByTestId("revision-change-removed"),
   ).toBeVisible();
   await expect(
-    page
-      .getByTestId("revision-diff-" + added.id)
-      .getByTestId("revision-change-added"),
+    page.getByTestId("revision-diff-" + added.id).getByTestId("revision-change-added"),
   ).toBeVisible();
   expect(model.revisionRequests).toHaveLength(1);
   await expect(page.getByTestId("revision-resume")).toBeEnabled();
@@ -1705,9 +1526,7 @@ test("partial delivery waits for settled branches and an authorized synthesis ta
   await page.getByTestId("queue-summary").click();
   await expect(page.getByTestId("report-summary")).toBeVisible();
   const summary = model.jobs.find((job) => job.kind === "summary")!;
-  expect(new Set(JSON.parse(summary.dependencies))).toEqual(
-    new Set([done.id, running.id]),
-  );
+  expect(new Set(JSON.parse(summary.dependencies))).toEqual(new Set([done.id, running.id]));
   expect(model.summaryRequests).toHaveLength(1);
   expect(failed.state).toBe("failed");
   expect(pending.state).toBe("cancelled");
@@ -1837,9 +1656,7 @@ test("active turn controls preserve exact identity and never mark runtime comple
   await expect(page.getByTestId("open-turn-control")).toHaveCount(0);
 });
 
-test("decline-only and expired approvals never send unauthorized acceptance", async ({
-  page,
-}) => {
+test("decline-only and expired approvals never send unauthorized acceptance", async ({ page }) => {
   const model = await fixture(page);
   model.approvals = [
     {
@@ -1878,9 +1695,7 @@ test("decline-only and expired approvals never send unauthorized acceptance", as
   expect(model.decisions).toHaveLength(2);
 });
 
-test("queued cancellation and uncertain failure require independent evidence", async ({
-  page,
-}) => {
+test("queued cancellation and uncertain failure require independent evidence", async ({ page }) => {
   const model = await fixture(page);
   const queued = jobFrom({
     id: "cancel-fixture",
@@ -1915,9 +1730,7 @@ test("queued cancellation and uncertain failure require independent evidence", a
   await page.getByTestId("task-row-" + uncertain.id).click();
   await page.getByTestId("open-review").click();
   await expect(page.getByTestId("review-fail")).toBeDisabled();
-  await page
-    .getByTestId("review-evidence")
-    .fill("Verified runtime did not deliver");
+  await page.getByTestId("review-evidence").fill("Verified runtime did not deliver");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("review-fail").click();
   await expect.poll(() => uncertain.state).toBe("failed");
@@ -1964,9 +1777,7 @@ test("CLI continuation uses exact observed turn and respects advertised capabili
   await page.getByTestId("nav-tasks").click();
   await page.getByTestId("task-refresh").click();
   await page.getByTestId("mode-hook").click();
-  await expect(page.getByTestId("hook-target").locator("option")).toHaveCount(
-    2,
-  );
+  await expect(page.getByTestId("hook-target").locator("option")).toHaveCount(2);
   await page.getByTestId("hook-target").selectOption("1");
   await page.getByTestId("task-instruction").fill("Continue the observed turn");
   await page.getByTestId("queue-task").click();
@@ -1976,9 +1787,7 @@ test("CLI continuation uses exact observed turn and respects advertised capabili
     transport: "hook",
     after_turn: "cli-turn",
   });
-  await page
-    .getByTestId("task-instruction")
-    .fill("Must not submit after revocation");
+  await page.getByTestId("task-instruction").fill("Must not submit after revocation");
   model.hookEnabled = false;
   await page.getByTestId("task-refresh").click();
   await expect(page.getByTestId("mode-hook")).toBeDisabled();
@@ -2059,15 +1868,10 @@ test("scheduled task preserves UTC, predecessor and explicit runtime policy then
   model.jobs.push(prior);
   await page.goto("/");
   await unlock(page);
-  await page
-    .getByTestId("task-instruction")
-    .fill("Future task with an accepted predecessor");
+  await page.getByTestId("task-instruction").fill("Future task with an accepted predecessor");
   await page.getByTestId("task-scheduling").click();
   const local = "2030-04-15T10:30";
-  const utc = await page.evaluate(
-    (value) => new Date(value).toISOString(),
-    local,
-  );
+  const utc = await page.evaluate((value) => new Date(value).toISOString(), local);
   await page.getByTestId("task-due").fill(local);
   await page.getByTestId("predecessor-" + prior.id).check();
   await page.getByTestId("runtime-only").check();
@@ -2086,9 +1890,7 @@ test("scheduled task preserves UTC, predecessor and explicit runtime policy then
     .getByTestId("scheduled-open")
     .click();
   await page.getByTestId("open-review").click();
-  await page
-    .getByTestId("review-evidence")
-    .fill("Scheduled work no longer required");
+  await page.getByTestId("review-evidence").fill("Scheduled work no longer required");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("review-cancel").click();
   await expect.poll(() => job.state).toBe("cancelled");
@@ -2127,9 +1929,7 @@ test("fact lookup validates JSON, handles provider failure and never submits or 
   await expect(page.getByTestId("fact-result")).toHaveCount(0);
 });
 
-test("five-role static template sends correct fanout and audit join", async ({
-  page,
-}) => {
+test("five-role static template sends correct fanout and audit join", async ({ page }) => {
   const model = await fixture(page);
   await page.goto("/");
   await unlock(page);
@@ -2152,9 +1952,7 @@ test("five-role static template sends correct fanout and audit join", async ({
   expect(steps[1].depends_on).toEqual([steps[0].id]);
   expect(steps[2].depends_on).toEqual([steps[1].id]);
   expect(steps[3].depends_on).toEqual([steps[1].id]);
-  expect(new Set(steps[4].depends_on)).toEqual(
-    new Set([steps[2].id, steps[3].id]),
-  );
+  expect(new Set(steps[4].depends_on)).toEqual(new Set([steps[2].id, steps[3].id]));
   expect(model.teams[0].workspace_id).toBeUndefined();
 });
 
@@ -2286,9 +2084,7 @@ test("live output is replaced by terminal evidence and suppressed when capture i
   await page.getByTestId("nav-tasks").click();
   await page.getByTestId("task-row-" + job.id).click();
   await expect(page.getByTestId("live-output")).toBeVisible();
-  expect(await page.getByTestId("live-output").locator("pre").innerText()).toBe(
-    "Live part",
-  );
+  expect(await page.getByTestId("live-output").locator("pre").innerText()).toBe("Live part");
   model.truncatedEvidence = true;
   job.state = "verifying";
   model.activeTurn = null;
@@ -2357,9 +2153,7 @@ test("observer filters by session and event, disconnects and clears the buffer",
   expect(requests).toEqual([0]);
 });
 
-test("stale profile edits never overwrite a newer saved asset", async ({
-  page,
-}) => {
+test("stale profile edits never overwrite a newer saved asset", async ({ page }) => {
   const model = await fixture(page);
   model.compositionEnabled = true;
   model.profilesEnabled = true;
@@ -2399,10 +2193,7 @@ test("stale profile edits never overwrite a newer saved asset", async ({
   await expect(page.getByTestId("plan-role-base").nth(1)).toHaveValue(
     concurrent.content.base_prompt,
   );
-  await page
-    .getByTestId("plan-role-base")
-    .nth(1)
-    .fill("Reviewed third version");
+  await page.getByTestId("plan-role-base").nth(1).fill("Reviewed third version");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("profile-save-revision").click();
   await expect.poll(() => model.profiles[0].revision).toBe(3);

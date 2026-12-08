@@ -19,10 +19,7 @@ export const useConnectionStore = defineStore("connection", () => {
     try {
       const result = await healthRequest(controller.signal);
       if (current !== controller) return;
-      if (
-        result.status !== "ok" ||
-        !["read-only", "write-enabled"].includes(result.mode)
-      )
+      if (result.status !== "ok" || !["read-only", "write-enabled"].includes(result.mode))
         throw new Error("Invalid health");
       health.value = result;
       status.value = "online";

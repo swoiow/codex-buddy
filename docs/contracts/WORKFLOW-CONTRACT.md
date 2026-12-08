@@ -103,7 +103,6 @@ Examples: [static DAG](../../examples/team-dag.json),
 [dynamic DAG](../../examples/dynamic-team.json),
 [sequential workflow](../../examples/team-workflow.json).
 
-
 ## Result aggregation and summary
 
 GET /api/v1/workflows/{workflow_id}/report reads the full bounded workflow

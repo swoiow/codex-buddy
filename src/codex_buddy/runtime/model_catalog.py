@@ -141,3 +141,19 @@ class ModelCatalog:
         models = self._fresh(selection.provider)
         if models is None or not any(m.model == selection.model for m in models):
             raise RuntimeAuthorityError("Discover the selected provider/model before submitting")
+
+    async def ensure_authorized(self, selection: ModelSelection | None) -> None:
+        """Authorize a creation-path selection, discovering once on a cold cache.
+
+        Only session creation uses this: authorize stays synchronous and
+        fail-closed on every other path, but a first submission must not
+        fail solely because nobody has listed models yet in this process.
+        A discovery failure propagates with its own semantics, and a model
+        the discovery does not publish still fails the precondition.
+        """
+        if selection is None:
+            return
+        selection.authorize(self.providers)
+        if self._fresh(selection.provider) is None:
+            await self.list(selection.provider)
+        self.authorize(selection)

@@ -9,14 +9,10 @@ const text = ref("");
 const threads = computed(() =>
   (operator.snapshot?.threads ?? []).filter(
     (thread) =>
-      !operator.sessions.some(
-        (item) => item.thread_id === thread.thread_id && !item.available,
-      ),
+      !operator.sessions.some((item) => item.thread_id === thread.thread_id && !item.available),
   ),
 );
-const target = computed(() =>
-  threads.value.find((thread) => thread.thread_id === selected.value),
-);
+const target = computed(() => threads.value.find((thread) => thread.thread_id === selected.value));
 watch(
   threads,
   (items) => {
@@ -31,11 +27,7 @@ watch([selected, () => target.value?.active_turn], () => (text.value = ""));
 async function control(action: "steer" | "interrupt") {
   const thread = target.value;
   if (!thread?.active_turn || !thread.busy || !operator.canMutate) return;
-  if (
-    action === "interrupt" &&
-    !window.confirm("Interrupt the selected active turn?")
-  )
-    return;
+  if (action === "interrupt" && !window.confirm("Interrupt the selected active turn?")) return;
   if (action === "steer" && !text.value.trim()) return;
   const result = await operator.mutate(
     "turns/control",
@@ -60,18 +52,13 @@ async function control(action: "steer" | "interrupt") {
     <template v-else
       ><label class="field"
         >Owned thread<select v-model="selected">
-          <option
-            v-for="thread in threads"
-            :key="thread.thread_id"
-            :value="thread.thread_id"
-          >
+          <option v-for="thread in threads" :key="thread.thread_id" :value="thread.thread_id">
             {{ threadLabel(thread.thread_id, operator.snapshot) }}
           </option>
         </select></label
       >
       <div v-if="target" class="flex items-center justify-between gap-2">
-        <span class="help break-all"
-          >Active turn: {{ target.active_turn || "None" }}</span
+        <span class="help break-all">Active turn: {{ target.active_turn || "None" }}</span
         ><StatusPill
           :state="target.busy ? 'running' : 'ready'"
           :label="target.busy ? 'Busy' : 'Idle'"
@@ -79,11 +66,7 @@ async function control(action: "steer" | "interrupt") {
       </div>
       <template v-if="target?.active_turn && target.busy"
         ><label class="field"
-          >Steering input<textarea
-            v-model="text"
-            rows="3"
-            maxlength="16000"
-          ></textarea>
+          >Steering input<textarea v-model="text" rows="3" maxlength="16000"></textarea>
         </label>
         <div class="flex flex-wrap gap-2">
           <button
@@ -102,8 +85,6 @@ async function control(action: "steer" | "interrupt") {
         </div></template
       >
     </template>
-    <p class="help">
-      Only observed active turns on owned connections can be controlled.
-    </p>
+    <p class="help">Only observed active turns on owned connections can be controlled.</p>
   </section>
 </template>

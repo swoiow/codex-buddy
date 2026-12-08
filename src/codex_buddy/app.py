@@ -14,24 +14,12 @@ from cells import json
 from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision
 from codex_buddy.domain.composition import SuperTeam
-from codex_buddy.domain.errors import (
-    DomainError,
-    FactRejected,
-    FactResultError,
-    FactTransportError,
-    InputError,
-    JobConflict,
-    RuntimeAuthorityError,
-    RuntimeProtocolError,
-    RuntimeRejected,
-    RuntimeTransportError,
-    SessionConflict,
-)
+from codex_buddy.domain.errors import BuddyError, FailureKind, InputError
 from codex_buddy.domain.events import validate_hook
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.planning import PlanningRequest
-from codex_buddy.domain.profiles import ProfileConflict, ProfileSaveRequest
+from codex_buddy.domain.profiles import ProfileSaveRequest
 from codex_buddy.domain.revision import RevisionControl, RevisionRequest
 from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.domain.stop import StopSignal
@@ -42,7 +30,7 @@ from codex_buddy.network import origin_allowed
 from codex_buddy.runtime.facts import prepare_providers, retrieve
 from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
 from codex_buddy.runtime.provisioning import provision_teams
-from codex_buddy.runtime.rpc import discover_models, supervise
+from codex_buddy.runtime.rpc import SupervisionState, discover_models, supervise
 from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.services.capabilities import capabilities
@@ -58,6 +46,14 @@ from codex_buddy.services.summary import WorkflowReports
 from codex_buddy.services.team import submit_team
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode, project
+
+
+BLOCKED_REASONS = {
+    "history_unavailable": (
+        "Native thread history is unavailable (no rollout found); run a turn "
+        "for this thread in Codex first, or remove the thread binding"
+    ),
+}
 
 
 def matches(actual: object, expected: str) -> bool:
@@ -80,6 +76,18 @@ def decode_input[T](decoder: Callable[..., T], value: object) -> T:
         raise InputError("Malformed command") from exc
 
 
+def http_error(exc: BuddyError, fallback: str) -> HTTPError:
+    """Translate one classified failure through its declared surface semantics.
+
+    The status always comes from the error model; the message is the
+    failure's own only where the model declares it operator-exposable,
+    otherwise the handler's generic text. Programming errors are not
+    BuddyErrors and keep surfacing as 500s.
+    """
+    semantics = exc.semantics
+    return HTTPError(semantics.status, str(exc) if semantics.exposable else fallback)
+
+
 class BuddyController:
     """Own one application's configuration and lifespan-bound control-plane services."""
 
@@ -91,6 +99,7 @@ class BuddyController:
         self.providers = prepare_providers(cfg.fact_providers)
         self.fact_slots = asyncio.Semaphore(2)
         self.model_catalog = ModelCatalog(cfg.model_providers, self.discover_provider_models)
+        self.supervision = SupervisionState()
         self.connections = ThreadConnections()
         self.store: Database
         self.jobs: Jobs
@@ -140,6 +149,9 @@ class BuddyController:
         return {
             "status": "ok",
             "mode": "write-enabled" if self.cfg.enable_write else "read-only",
+            # A count only: which threads are blocked is operator data and
+            # stays on the authenticated threads projection.
+            "blocked_threads": len(self.supervision.blocked),
         }
 
     async def hook(self, request: Request) -> object:
@@ -178,16 +190,18 @@ class BuddyController:
             raise HTTPError(400, "Specify provider or null")
         try:
             return project(await self.model_catalog.list(data["provider"]))
-        except RuntimeAuthorityError:
-            raise HTTPError(400, "Invalid provider or model catalog") from None
-        except (RuntimeProtocolError, RuntimeRejected, RuntimeTransportError):
-            raise HTTPError(502, "Model discovery failed") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Model discovery failed") from None
 
     async def threads(self, request: Request) -> object:
         """Return owned live and configured thread metadata."""
         self.operator(request)
         return {
             "threads": self.connections.list(),
+            "blocked_threads": {
+                thread: BLOCKED_REASONS.get(reason, reason)
+                for thread, reason in self.supervision.blocked_threads().items()
+            },
             "configured_threads": list(self.cfg.managed_threads),
             "role_threads": dict(self.cfg.role_threads),
             "default_thread": self.cfg.thread_id or None,
@@ -207,12 +221,10 @@ class BuddyController:
             raise HTTPError(403, "Reusable sessions are not enabled")
         try:
             command = decode_input(SessionCreateRequest.from_payload, await request.json())
-            self.model_catalog.authorize(command.selection)
+            await self.model_catalog.ensure_authorized(command.selection)
             return self.provisioning.enqueue_session(command)
-        except SessionConflict:
-            raise HTTPError(409, "Session identity or capacity conflict") from None
-        except DomainError:
-            raise HTTPError(400, "Invalid session") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid session") from None
 
     async def session_lifecycle(self, request: Request) -> object:
         """Apply an explicit session lifecycle transition."""
@@ -238,10 +250,13 @@ class BuddyController:
                     )
                 case _:
                     raise InputError("Invalid lifecycle action")
-        except InputError:
-            raise HTTPError(400, "Invalid or unknown session lifecycle action") from None
-        except DomainError:
-            raise HTTPError(409, "Blocked session lifecycle action") from None
+        except BuddyError as exc:
+            fallback = (
+                "Invalid or unknown session lifecycle action"
+                if exc.semantics.kind is FailureKind.MALFORMED
+                else "Blocked session lifecycle action"
+            )
+            raise http_error(exc, fallback) from None
 
     async def turn_control(self, request: Request) -> object:
         """Steer or interrupt the exact observed active turn."""
@@ -254,10 +269,13 @@ class BuddyController:
             ) and not self.provisioning.sessions.eligible(command.thread_id):
                 raise InputError("Session is not available")
             await control_turn(self.connections, command)
-        except DomainError:
-            raise HTTPError(409, "Invalid or stale turn control") from None
-        except (RuntimeTransportError, RuntimeProtocolError, RuntimeRejected):
-            raise HTTPError(502, "Control outcome not confirmed; refresh before retry") from None
+        except BuddyError as exc:
+            fallback = (
+                "Invalid or stale turn control"
+                if exc.semantics.status < 500
+                else "Control outcome not confirmed; refresh before retry"
+            )
+            raise http_error(exc, fallback) from None
         return {"status": "acknowledged"}
 
     async def turn_evidence(self, request: Request) -> object:
@@ -303,8 +321,8 @@ class BuddyController:
                     )
                 case _:
                     raise InputError("Invalid approval decision payload")
-        except DomainError:
-            raise HTTPError(409, "Invalid or expired approval") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid or expired approval") from None
         return {"status": "decision_recorded"}
 
     async def list_jobs(self, request: Request) -> object:
@@ -332,10 +350,13 @@ class BuddyController:
             ):
                 raise InputError("Hook cannot target a managed thread")
             return self.jobs.enqueue(command)
-        except JobConflict:
-            raise HTTPError(409, "Job identity, dependency or state conflict") from None
-        except DomainError:
-            raise HTTPError(400, "Invalid job or target") from None
+        except BuddyError as exc:
+            fallback = (
+                "Invalid job or target"
+                if exc.semantics.kind is FailureKind.MALFORMED
+                else "Job identity, dependency or state conflict"
+            )
+            raise http_error(exc, fallback) from None
 
     async def facts(self, request: Request) -> object:
         """List deployment-owned fact provider identities."""
@@ -365,12 +386,13 @@ class BuddyController:
             raise HTTPError(429, "Fact retrieval busy") from None
         try:
             return project(await retrieve(name, spec, arguments))
-        except (FactRejected, FactResultError, FactTransportError):
-            raise HTTPError(
-                502, "Fact retrieval failed; check local configuration and provider"
-            ) from None
-        except InputError:
-            raise HTTPError(400, "Invalid fact arguments") from None
+        except BuddyError as exc:
+            fallback = (
+                "Invalid fact arguments"
+                if exc.semantics.kind is FailureKind.MALFORMED
+                else "Fact retrieval failed; check local configuration and provider"
+            )
+            raise http_error(exc, fallback) from None
         finally:
             self.fact_slots.release()
 
@@ -391,8 +413,8 @@ class BuddyController:
             self.model_catalog.authorize(selection)
             manifest = decode_input(WorkflowManifest.from_payload, data)
             return self.provisioning.enqueue(manifest, workspace, selection)
-        except DomainError:
-            raise HTTPError(400, "Invalid dynamic workflow or capacity exceeded") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid dynamic workflow or capacity exceeded") from None
 
     async def list_profiles(self, request: Request) -> object:
         """Return reusable role and team profile metadata."""
@@ -404,8 +426,8 @@ class BuddyController:
         self.operator(request)
         try:
             result = self.profiles.get(decode_input(UUID, request.params["profile_id"]))
-        except DomainError:
-            raise HTTPError(400, "Invalid profile identity") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid profile identity") from None
         if result is None:
             raise HTTPError(404, "Unknown profile")
         return project(result)
@@ -416,8 +438,8 @@ class BuddyController:
         try:
             revision = decode_input(int, request.params["revision"])
             result = self.profiles.get(decode_input(UUID, request.params["profile_id"]), revision)
-        except DomainError:
-            raise HTTPError(400, "Invalid profile revision") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid profile revision") from None
         if result is None:
             raise HTTPError(404, "Unknown profile revision")
         return project(result)
@@ -428,10 +450,13 @@ class BuddyController:
         try:
             command = decode_input(ProfileSaveRequest.from_payload, await request.json())
             return project(self.profiles.save(command))
-        except ProfileConflict:
-            raise HTTPError(409, "Profile revision conflict; reload before editing") from None
-        except DomainError:
-            raise HTTPError(400, "Invalid profile or capacity exceeded") from None
+        except BuddyError as exc:
+            fallback = (
+                "Invalid profile or capacity exceeded"
+                if exc.semantics.kind is FailureKind.MALFORMED
+                else "Profile revision conflict; reload before editing"
+            )
+            raise http_error(exc, fallback) from None
 
     def planner_access(self, request: Request) -> None:
         """Require planning capability and capture authority."""
@@ -450,16 +475,16 @@ class BuddyController:
         try:
             command = decode_input(PlanningRequest.from_payload, await request.json())
             return self.planning.enqueue(command, self.connections.snapshots())
-        except DomainError:
-            raise HTTPError(400, "Invalid planning request or session unavailable") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid planning request or session unavailable") from None
 
     async def read_planning(self, request: Request) -> object:
         """Return the state of an exact planning request."""
         self.planner_access(request)
         try:
             result = self.planning.read(decode_input(UUID, request.params["planning_id"]))
-        except DomainError:
-            raise HTTPError(400, "Invalid planning identity") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid planning identity") from None
         if result is None:
             raise HTTPError(404, "Unknown planning request")
         return result
@@ -471,8 +496,8 @@ class BuddyController:
             return Replanning(self.provisioning).read(
                 decode_input(UUID, request.params["workflow_id"])
             )
-        except DomainError:
-            raise HTTPError(409, "Revision unavailable for this workflow") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Revision unavailable for this workflow") from None
 
     async def read_revision_history(self, request: Request) -> object:
         """Return an exact historical revision."""
@@ -482,8 +507,8 @@ class BuddyController:
                 decode_input(UUID, request.params["workflow_id"]),
                 decode_input(int, request.params["revision"]),
             )
-        except DomainError:
-            raise HTTPError(400, "Invalid revision identity") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid revision identity") from None
         if result is None:
             raise HTTPError(404, "Unknown plan revision")
         return result
@@ -496,8 +521,8 @@ class BuddyController:
                 decode_input(UUID, request.params["workflow_id"]),
                 decode_input(RevisionControl.from_payload, await request.json()),
             )
-        except DomainError:
-            raise HTTPError(409, "Revision control blocked") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Revision control blocked") from None
 
     async def apply_revision(self, request: Request) -> object:
         """Apply an authorized revision against the current boundary."""
@@ -507,8 +532,8 @@ class BuddyController:
                 decode_input(UUID, request.params["workflow_id"]),
                 decode_input(RevisionRequest.from_payload, await request.json()),
             )
-        except DomainError:
-            raise HTTPError(409, "Revision blocked by stale boundary or invalid graph") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Revision blocked by stale boundary or invalid graph") from None
 
     async def submit_plan(self, request: Request) -> object:
         """Authorize a composed plan and its model selections."""
@@ -525,8 +550,8 @@ class BuddyController:
             for choice in choices - {selection, None}:
                 self.model_catalog.authorize(choice)
             return self.provisioning.enqueue_plan(team, workspace, selection)
-        except DomainError:
-            raise HTTPError(400, "Invalid execution plan or capacity exceeded") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid execution plan or capacity exceeded") from None
 
     async def read_plan(self, request: Request) -> object:
         """Return the authorized plan snapshot."""
@@ -547,8 +572,8 @@ class BuddyController:
             if self.provisioning.get(str(manifest.id)):
                 raise InputError("Workflow ID already used for dynamic provisioning")
             return {"jobs": submit_team(self.jobs, self.cfg.role_threads, manifest)}
-        except DomainError:
-            raise HTTPError(400, "Invalid team workflow") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid team workflow") from None
 
     async def workflow_report(self, request: Request) -> object:
         """Return the current workflow report projection."""
@@ -556,8 +581,8 @@ class BuddyController:
         reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
         try:
             result = reports.read(decode_input(UUID, request.params["workflow_id"]))
-        except DomainError:
-            raise HTTPError(400, "Invalid workflow") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid workflow") from None
         if result is None:
             raise HTTPError(404, "Unknown workflow")
         return result
@@ -577,9 +602,9 @@ class BuddyController:
             return reports.enqueue(
                 decode_input(UUID, request.params["workflow_id"]), data["session"]
             )
-        except DomainError:
-            raise HTTPError(
-                409, "Summary blocked by source acceptance or target authority"
+        except BuddyError as exc:
+            raise http_error(
+                exc, "Summary blocked by source acceptance or target authority"
             ) from None
 
     async def review(self, request: Request) -> object:
@@ -593,8 +618,8 @@ class BuddyController:
                 case _:
                     raise InputError("Invalid job review")
             return self.jobs.review(request.params["job_id"], state, evidence)
-        except DomainError:
-            raise HTTPError(400, "Invalid review") from None
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid review") from None
 
     async def stop(self, request: Request) -> object:
         """Resolve an authenticated native Stop signal."""
@@ -663,6 +688,7 @@ class BuddyController:
             self.connections,
             self.approvals if self.cfg.enable_approvals else None,
             self.evidence,
+            state=self.supervision,
         )
 
     async def dynamic_team_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:

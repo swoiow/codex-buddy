@@ -35,9 +35,7 @@ const activity = computed(() =>
   props.job.turn
     ? observer.events
         .filter(
-          (event) =>
-            event.session_id === props.job.session &&
-            event.turn_id === props.job.turn,
+          (event) => event.session_id === props.job.session && event.turn_id === props.job.turn,
         )
         .slice(-100)
         .reverse()
@@ -49,18 +47,14 @@ const target = computed(() =>
       thread.thread_id === props.job.session &&
       thread.active_turn === props.job.turn &&
       thread.busy &&
-      !operator.sessions.some(
-        (item) => item.thread_id === thread.thread_id && !item.available,
-      ),
+      !operator.sessions.some((item) => item.thread_id === thread.thread_id && !item.available),
   ),
 );
 const terminal = computed(() =>
   ["verifying", "accepted", "failed", "uncertain"].includes(props.job.state),
 );
 const canReview = computed(
-  () =>
-    ["verifying", "uncertain", "queued"].includes(props.job.state) &&
-    operator.canMutate,
+  () => ["verifying", "uncertain", "queued"].includes(props.job.state) && operator.canMutate,
 );
 const tabs = ["Result", "Activity", "Evidence", "Details"];
 const captureAllowed = computed(
@@ -85,11 +79,7 @@ function cancelRead() {
 async function loadEvidence(attempt = 0) {
   cancelRead();
   evidence.value = null;
-  if (
-    !terminal.value ||
-    !props.job.turn ||
-    props.job.transport !== "app-server"
-  ) {
+  if (!terminal.value || !props.job.turn || props.job.transport !== "app-server") {
     outputStatus.value = "Runtime output is not available for this task yet.";
     return;
   }
@@ -161,11 +151,7 @@ function addFactReference(value: string) {
 async function decide(decision: "accepted" | "failed" | "cancelled") {
   if (!canReview.value || !review.value.trim()) return;
   const id = props.job.id;
-  if (
-    !window.confirm(
-      "Record " + decision + " for this exact task with the supplied evidence?",
-    )
-  )
+  if (!window.confirm("Record " + decision + " for this exact task with the supplied evidence?"))
     return;
   const result = await operator.mutate<Job>(
     "jobs/" + encodeURIComponent(id) + "/review",
@@ -178,11 +164,7 @@ async function decide(decision: "accepted" | "failed" | "cancelled") {
 async function control(action: "steer" | "interrupt") {
   if (!target.value || !operator.canMutate) return;
   const thread = target.value;
-  if (
-    action === "interrupt" &&
-    !window.confirm("Interrupt this exact active turn?")
-  )
-    return;
+  if (action === "interrupt" && !window.confirm("Interrupt this exact active turn?")) return;
   if (action === "steer" && !steering.value.trim()) return;
   const result = await operator.mutate<{ status: string }>(
     "turns/control",
@@ -208,23 +190,18 @@ async function control(action: "steer" | "interrupt") {
       <StatusPill :state="displayJobState(job)" />
     </div>
     <p v-if="job.state === 'uncertain'" class="alert mb-3">
-      Delivery or completion is uncertain. Inspect the runtime before recording
-      an independent decision. Do not resubmit blindly.
+      Delivery or completion is uncertain. Inspect the runtime before recording an independent
+      decision. Do not resubmit blindly.
     </p>
     <p
-      v-if="
-        job.state === 'queued' && deps.some((d) => d.job?.state !== 'accepted')
-      "
+      v-if="job.state === 'queued' && deps.some((d) => d.job?.state !== 'accepted')"
       class="alert mb-3"
     >
-      Waiting for accepted predecessor evidence. Missing predecessors may be
-      outside the bounded queue snapshot.
+      Waiting for accepted predecessor evidence. Missing predecessors may be outside the bounded
+      queue snapshot.
     </p>
     <p
-      v-if="
-        job.state === 'accepted' &&
-        job.completion_policy === 'runtime_completed'
-      "
+      v-if="job.state === 'accepted' && job.completion_policy === 'runtime_completed'"
       class="alert mb-3"
     >
       Runtime-only completion; no independent artifact validation.
@@ -245,11 +222,7 @@ async function control(action: "steer" | "interrupt") {
     <div v-if="tab === 'Result'" class="grid gap-3" role="tabpanel">
       <div class="flex justify-between items-center gap-2">
         <h4 class="section-title">Assistant output</h4>
-        <button
-          v-if="terminal && job.turn"
-          class="btn text-xs"
-          @click="loadEvidence()"
-        >
+        <button v-if="terminal && job.turn" class="btn text-xs" @click="loadEvidence()">
           Refresh output
         </button>
       </div>
@@ -264,22 +237,12 @@ async function control(action: "steer" | "interrupt") {
           }}</span>
         </div>
         <pre class="text-sm">{{ evidence.text }}</pre>
-        <p
-          data-testid="output-truncated"
-          v-if="evidence.truncated"
-          class="alert mt-3"
-        >
+        <p data-testid="output-truncated" v-if="evidence.truncated" class="alert mt-3">
           Output truncated; digest covers the full selected text.
         </p>
       </div>
-      <div
-        data-testid="live-output"
-        v-else-if="liveText"
-        class="rounded-lg bg-canvas p-4"
-      >
-        <p class="help mb-2">
-          Recent streamed text · bounded, not final evidence
-        </p>
+      <div data-testid="live-output" v-else-if="liveText" class="rounded-lg bg-canvas p-4">
+        <p class="help mb-2">Recent streamed text · bounded, not final evidence</p>
         <pre class="text-sm">{{ liveText }}</pre>
       </div>
       <div v-else class="empty">
@@ -288,8 +251,7 @@ async function control(action: "steer" | "interrupt") {
       <div v-if="job.evidence" class="rounded-lg bg-canvas p-3">
         <h4 class="section-title mb-2">
           {{
-            job.state === "accepted" &&
-            job.completion_policy === "runtime_completed"
+            job.state === "accepted" && job.completion_policy === "runtime_completed"
               ? "Runtime completion evidence"
               : "Recorded evidence"
           }}
@@ -307,45 +269,32 @@ async function control(action: "steer" | "interrupt") {
             : "Connect the observer in Settings for live activity."
         }}
       </p>
-      <div v-if="!activity.length" class="empty">
-        No matching events in the local buffer.
-      </div>
-      <article
-        v-for="event in activity"
-        :key="event.seq"
-        class="rounded-lg bg-canvas p-3"
-      >
+      <div v-if="!activity.length" class="empty">No matching events in the local buffer.</div>
+      <article v-for="event in activity" :key="event.seq" class="rounded-lg bg-canvas p-3">
         <p class="font-medium break-all">{{ event.kind }}</p>
         <p class="help">
           {{ formatTime(event.at) }} · #{{ event.seq }} ·
           {{ event.status || event.tool_name || "" }}
         </p>
-        <pre
-          v-if="captureAllowed && (event.delta || event.last_assistant_message)"
-          >{{ event.delta || event.last_assistant_message }}</pre>
+        <pre v-if="captureAllowed && (event.delta || event.last_assistant_message)">{{
+          event.delta || event.last_assistant_message
+        }}</pre>
       </article>
     </div>
     <div v-else-if="tab === 'Evidence'" role="tabpanel" class="grid gap-3">
       <p class="help">
-        Independently validate artifacts, tests and facts before accepting a
-        step. Evidence is an operator attestation.
+        Independently validate artifacts, tests and facts before accepting a step. Evidence is an
+        operator attestation.
       </p>
       <div v-if="evidence" class="rounded-lg bg-canvas p-3">
         <p class="font-medium">Runtime projection · {{ evidence.state }}</p>
         <p class="help mt-1">Turn status: {{ evidence.turn_status }}</p>
-        <p v-if="evidence.digest" class="mono mt-2">
-          SHA-256 {{ evidence.digest }}
-        </p>
+        <p v-if="evidence.digest" class="mono mt-2">SHA-256 {{ evidence.digest }}</p>
       </div>
-      <div
-        data-testid="recorded-review"
-        v-if="job.evidence"
-        class="rounded-lg bg-canvas p-3"
-      >
+      <div data-testid="recorded-review" v-if="job.evidence" class="rounded-lg bg-canvas p-3">
         <p class="section-title mb-2">
           {{
-            job.state === "accepted" &&
-            job.completion_policy === "runtime_completed"
+            job.state === "accepted" && job.completion_policy === "runtime_completed"
               ? "Runtime completion evidence"
               : "Recorded evidence"
           }}
@@ -403,9 +352,7 @@ async function control(action: "steer" | "interrupt") {
         v-if="operator.capabilities?.features.facts"
         :key="job.id"
         :review-reference="canReview"
-        :remaining="
-          Math.max(0, 4000 - review.trim().length - (review.trim() ? 1 : 0))
-        "
+        :remaining="Math.max(0, 4000 - review.trim().length - (review.trim() ? 1 : 0))"
         @reference="addFactReference"
       />
     </div>
@@ -443,18 +390,12 @@ async function control(action: "steer" | "interrupt") {
         >
           <span>{{
             dep.job ? titleOf(dep.job) : shortId(dep.id) + " · not in snapshot"
-          }}</span
-          ><StatusPill
-            :state="dep.job ? displayJobState(dep.job) : 'unknown'"
-          />
+          }}</span><StatusPill :state="dep.job ? displayJobState(dep.job) : 'unknown'" />
         </div>
       </div>
     </div>
     <details v-if="target && job.turn" class="mt-5 border-t border-line pt-3">
-      <summary
-        data-testid="open-turn-control"
-        class="cursor-pointer font-medium"
-      >
+      <summary data-testid="open-turn-control" class="cursor-pointer font-medium">
         Control active turn
       </summary>
       <label class="field mt-3"
@@ -484,17 +425,12 @@ async function control(action: "steer" | "interrupt") {
       </div>
     </details>
     <button
-      v-if="
-        tab !== 'Evidence' &&
-        ['verifying', 'uncertain', 'queued'].includes(job.state)
-      "
+      v-if="tab !== 'Evidence' && ['verifying', 'uncertain', 'queued'].includes(job.state)"
       class="btn mt-4"
       data-testid="open-review"
       @click="tab = 'Evidence'"
     >
-      {{
-        job.state === "queued" ? "Review / cancel" : "Open independent review"
-      }}
+      {{ job.state === "queued" ? "Review / cancel" : "Open independent review" }}
     </button>
   </div>
 </template>

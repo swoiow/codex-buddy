@@ -6,15 +6,15 @@ Codex is not authorization in Buddy. The current allowlist is defined in
 [`protocol.py`](../../src/codex_buddy/runtime/protocol.py); there is no generic
 RPC forwarding endpoint.
 
-| Method | Purpose |
-| --- | --- |
-| initialize, initialized | Connection handshake |
-| thread/resume | Resume a dedicated thread; changes loaded state |
-| model/list | Bounded provider-scoped runtime discovery |
-| thread/items/list | Exact-turn persisted evidence projection |
-| thread/start | Authorized workspace thread provisioning |
-| turn/start | Dispatch a claimed job |
-| turn/steer, turn/interrupt | Control an exact observed active turn |
+| Method                     | Purpose                                         |
+| -------------------------- | ----------------------------------------------- |
+| initialize, initialized    | Connection handshake                            |
+| thread/resume              | Resume a dedicated thread; changes loaded state |
+| model/list                 | Bounded provider-scoped runtime discovery       |
+| thread/items/list          | Exact-turn persisted evidence projection        |
+| thread/start               | Authorized workspace thread provisioning        |
+| turn/start                 | Dispatch a claimed job                          |
+| turn/steer, turn/interrupt | Control an exact observed active turn           |
 
 Global thread discovery, fork, native queues, arbitrary filesystem/process
 methods and arbitrary MCP invocation are not exposed. A compatible installed

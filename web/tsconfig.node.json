@@ -26,9 +26,5 @@
     "noUnusedParameters": true,
     "noImplicitReturns": true
   },
-  "include": [
-    "vite.config.ts",
-    "playwright.config.ts",
-    "playwright.integration.config.ts"
-  ]
+  "include": ["vite.config.ts", "playwright.config.ts", "playwright.integration.config.ts"]
 }

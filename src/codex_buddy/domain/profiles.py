@@ -6,7 +6,7 @@ from typing import Self
 from uuid import UUID
 
 from codex_buddy.domain.composition import ModelChoice, RoleContent, TeamComposition, bounded_text
-from codex_buddy.domain.errors import ProfileError
+from codex_buddy.domain.errors import ErrorSemantics, FailureKind, ProfileError, RecoveryPolicy
 from codex_buddy.wire import construct_record, encode
 
 
@@ -17,6 +17,8 @@ MAX_CONTENT_BYTES = 96000
 
 class ProfileConflict(ProfileError):
     """A stale or conflicting asset update must not overwrite a revision."""
+
+    semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
 class ProfileKind(StrEnum):

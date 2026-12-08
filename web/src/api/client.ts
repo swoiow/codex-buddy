@@ -47,12 +47,7 @@ export function operatorRequest<T = unknown>(
 }
 
 export function healthRequest(signal?: AbortSignal) {
-  return request<import("../types/operator").Health>(
-    "/health",
-    undefined,
-    undefined,
-    signal,
-  );
+  return request<import("../types/operator").Health>("/health", undefined, undefined, signal);
 }
 
 export function describeError(error: unknown): string {

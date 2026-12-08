@@ -575,3 +575,67 @@ def test_http_error_boundary_preserves_internal_failures(monkeypatch):
             await app.stop()
 
     asyncio.run(scenario())
+
+
+def test_blocked_dedicated_thread_parks_and_api_keeps_serving(tmp_path):
+    """A no-rollout dedicated thread is a visible state, not an API outage."""
+
+    async def scenario():
+        thread_id = str(uuid4())
+
+        async def runtime(ws):
+            async for raw in ws:
+                msg = json.loads(raw)
+                if "id" not in msg:
+                    continue
+                if msg["method"] == "thread/resume":
+                    response = {"error": {"code": -32600, "message": "no rollout found"}}
+                else:
+                    response = {"result": {}}
+                await ws.send(encode({"id": msg["id"], **response}))
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = Config(
+                str(tmp_path / "blocked.db"),
+                "h" * 32,
+                "r" * 32,
+                (),
+                enable_write=True,
+                operator_token="op" * 16,
+                app_server_url=f"ws://127.0.0.1:{port}",
+                thread_id=thread_id,
+            )
+            app = create_app(cfg)
+            await app.start()
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="http://test",
+                    headers={"Authorization": "Bearer " + "op" * 16},
+                ) as client:
+
+                    async def blocked():
+                        response = await client.get("/api/v1/threads")
+                        return response.json()
+
+                    # The supervisor reaches the blocked state and parks there.
+                    state = await wait_for(
+                        blocked, lambda value: thread_id in value["blocked_threads"]
+                    )
+                    assert "no rollout" in state["blocked_threads"][thread_id]
+
+                    # The rest of the API keeps serving: no blanket 503.
+                    health = await client.get("/health")
+                    assert health.status_code == 200
+                    assert health.json()["blocked_threads"] == 1
+                    # Unauthenticated health carries the count, never identities.
+                    assert thread_id not in health.text
+                    sessions = await client.get("/api/v1/sessions")
+                    assert sessions.status_code == 200
+                    jobs = await client.get("/api/v1/jobs")
+                    assert jobs.status_code == 200
+            finally:
+                await app.stop()
+
+    asyncio.run(scenario())

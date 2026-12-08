@@ -8,6 +8,7 @@
     "test:browser": "playwright test",
     "test:browser:integration": "playwright test --config playwright.integration.config.ts",
     "preview": "vite preview",
+    "format:check": "prettier --check \"src/**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
     "typecheck": "vue-tsc -p tsconfig.json && tsc -p tsconfig.node.json"
   },
   "dependencies": {
@@ -22,7 +23,8 @@
     "typescript": "~6",
     "vue-tsc": "~3.4.1",
     "@playwright/test": "^1.65.2",
-    "@types/node": "^24"
+    "@types/node": "^24",
+    "prettier": "^3.6.2"
   },
   "engines": {
     "node": ">=24.19.0 <25"

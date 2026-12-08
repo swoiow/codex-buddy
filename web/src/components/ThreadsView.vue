@@ -16,9 +16,7 @@ const workspace = ref("");
 const showRetired = ref(false);
 const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 const visible = computed(() =>
-  operator.sessions.filter(
-    (item) => showRetired.value || item.state !== "retired",
-  ),
+  operator.sessions.filter((item) => showRetired.value || item.state !== "retired"),
 );
 const valid = computed(
   () =>
@@ -32,16 +30,12 @@ const valid = computed(
 watch(
   workspaces,
   (list) => {
-    if (!list.some((item) => item.id === workspace.value))
-      workspace.value = list[0]?.id ?? "";
+    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
   },
   { immediate: true },
 );
 function label(item: ManagedSession) {
-  return (
-    workspaces.value.find((w) => w.id === item.workspace_id)?.label ??
-    item.workspace_id
-  );
+  return workspaces.value.find((w) => w.id === item.workspace_id)?.label ?? item.workspace_id;
 }
 async function create() {
   if (!valid.value) return;
@@ -59,10 +53,7 @@ async function create() {
   );
   if (result) name.value = "";
 }
-async function lifecycle(
-  item: ManagedSession,
-  action: "pause" | "resume" | "retire",
-) {
+async function lifecycle(item: ManagedSession, action: "pause" | "resume" | "retire") {
   const allowed = {
     pause: item.can_pause,
     resume: item.can_resume,
@@ -94,13 +85,12 @@ async function lifecycle(
       <div>
         <h3 class="title">Create reusable thread</h3>
         <p class="help mt-1">
-          A named, independent read-only conversation for multiple sequential
-          tasks in the same workspace.
+          A named, independent read-only conversation for multiple sequential tasks in the same
+          workspace.
         </p>
       </div>
       <p v-if="!operator.capabilities?.features.reusable_threads" class="alert">
-        Configure an authorized workspace and local App Server to create
-        threads.
+        Configure an authorized workspace and local App Server to create threads.
       </p>
       <form class="grid gap-4" @submit.prevent="create">
         <label class="field"
@@ -142,9 +132,8 @@ async function lifecycle(
         </button>
       </form>
       <p class="help">
-        Model selection is immutable for this thread; no permission escalation.
-        The backend creates the Codex thread and retains its identity across
-        Buddy restarts.
+        Model selection is immutable for this thread; no permission escalation. The backend creates
+        the Codex thread and retains its identity across Buddy restarts.
       </p>
     </section>
     <section class="panel grid gap-4">
@@ -152,8 +141,7 @@ async function lifecycle(
         <div>
           <h3 class="title">Managed threads</h3>
           <p class="help">
-            Lifecycle and connection are separate. Pausing does not interrupt a
-            running Codex turn.
+            Lifecycle and connection are separate. Pausing does not interrupt a running Codex turn.
           </p>
         </div>
         <button
@@ -166,15 +154,11 @@ async function lifecycle(
         </button>
       </div>
       <label class="flex gap-2 items-center text-sm"
-        ><input
-          data-testid="show-retired"
-          v-model="showRetired"
-          type="checkbox"
-        />Show retired threads</label
+        ><input data-testid="show-retired" v-model="showRetired" type="checkbox" />Show retired
+        threads</label
       >
       <div v-if="!visible.length" class="empty">
-        No reusable threads. Create one to keep conversation context between
-        tasks.
+        No reusable threads. Create one to keep conversation context between tasks.
       </div>
       <article
         v-for="item in visible"
@@ -185,9 +169,7 @@ async function lifecycle(
         <div class="flex flex-wrap gap-2 items-start justify-between">
           <div class="min-w-0">
             <h4 class="font-semibold break-words">{{ item.name }}</h4>
-            <p class="help">
-              {{ label(item) }} · {{ formatTime(item.created) }}
-            </p>
+            <p class="help">{{ label(item) }} · {{ formatTime(item.created) }}</p>
           </div>
           <div class="flex gap-1 flex-wrap">
             <StatusPill :state="item.state" /><StatusPill
@@ -206,26 +188,16 @@ async function lifecycle(
           {{ item.selection.provider || "Runtime default" }} ·
           {{ item.selection.model }}
         </p>
-        <p class="help mono" v-if="item.thread_id">
-          Thread {{ shortId(item.thread_id) }}
-        </p>
-        <p
-          v-if="item.recovery_error"
-          data-testid="session-recovery-blocked"
-          class="alert"
-        >
+        <p class="help mono" v-if="item.thread_id">Thread {{ shortId(item.thread_id) }}</p>
+        <p v-if="item.recovery_error" data-testid="session-recovery-blocked" class="alert">
           Native history unavailable. No new tasks can use this binding.
         </p>
-        <p
-          v-if="!item.configuration_available && item.state !== 'retired'"
-          class="alert"
-        >
-          Workspace or App Server binding no longer matches. New work is
-          blocked.
+        <p v-if="!item.configuration_available && item.state !== 'retired'" class="alert">
+          Workspace or App Server binding no longer matches. New work is blocked.
         </p>
         <p v-if="item.state === 'uncertain'" class="alert">
-          Creation outcome is uncertain. No automatic retry or reassignment.
-          Inspect the runtime before reconciliation.
+          Creation outcome is uncertain. No automatic retry or reassignment. Inspect the runtime
+          before reconciliation.
         </p>
         <p v-if="item.state === 'ready' && !item.can_pause" class="help">
           Active or unreviewed work prevents pausing and retirement.
@@ -234,9 +206,7 @@ async function lifecycle(
           <button
             v-if="item.state === 'ready'"
             class="btn btn-primary"
-            :disabled="
-              !operator.canMutate || !item.available || !item.thread_id
-            "
+            :disabled="!operator.canMutate || !item.available || !item.thread_id"
             data-testid="use-thread"
             @click="item.thread_id && emit('use', item.thread_id)"
           >

@@ -72,7 +72,7 @@ export type JobState =
   | "cancelled";
 export interface Job {
   id: string;
-  kind?: "task" | "summary" | "planner";
+  kind?: "task" | "summary" | "planner" | "superseded";
   assignment?: string | null;
   session: string;
   transport: "app-server" | "hook";
@@ -288,10 +288,7 @@ export type ProfileSave = {
   id: string;
   expected_revision: number;
   name: string;
-} & (
-  | { kind: "role"; content: RoleContent }
-  | { kind: "team"; content: TeamContent }
-);
+} & ({ kind: "role"; content: RoleContent } | { kind: "team"; content: TeamContent });
 
 export interface PlanningRequest {
   id: string;

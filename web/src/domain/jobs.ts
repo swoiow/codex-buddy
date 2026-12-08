@@ -29,14 +29,14 @@ export function jobRoleLabel(job: Job) {
     ? "Planning (proposal only)"
     : job.kind === "summary"
       ? "Summary"
-      : assignment
-        ? assignment.role_name + " · " + assignment.stage
-        : roleLabel[job.role];
+      : job.kind === "superseded"
+        ? "Superseded"
+        : assignment
+          ? assignment.role_name + " · " + assignment.stage
+          : roleLabel[job.role];
 }
 export function titleOf(job: Job) {
-  return (
-    job.prompt.trim().split(/\r?\n/, 1)[0].slice(0, 110) || roleLabel[job.role]
-  );
+  return job.prompt.trim().split(/\r?\n/, 1)[0].slice(0, 110) || roleLabel[job.role];
 }
 export function shortId(id: string) {
   return id.length > 16 ? id.slice(0, 8) + "…" + id.slice(-5) : id;
@@ -63,19 +63,12 @@ export function dependenciesOf(job: Job): string[] {
   }
 }
 export function displayJobState(job: Job): JobState | "completed" {
-  return job.state === "accepted" &&
-    job.completion_policy === "runtime_completed"
+  return job.state === "accepted" && job.completion_policy === "runtime_completed"
     ? "completed"
     : job.state;
 }
 export function stateOf(jobs: Job[]): JobState | "mixed" | "completed" {
-  for (const state of [
-    "uncertain",
-    "verifying",
-    "running",
-    "dispatching",
-    "queued",
-  ] as const) {
+  for (const state of ["uncertain", "verifying", "running", "dispatching", "queued"] as const) {
     if (jobs.some((job) => job.state === state)) return state;
   }
   if (jobs.every((job) => job.state === "accepted"))

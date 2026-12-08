@@ -58,8 +58,7 @@ async function retrieve() {
   busy.value = true;
   try {
     const args: unknown = JSON.parse(argumentsText.value);
-    if (!args || typeof args !== "object" || Array.isArray(args))
-      throw new SyntaxError();
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw new SyntaxError();
     const result = await operator.readFact(provider.value, args);
     if (current === generation) fact.value = result;
   } catch (cause) {
@@ -87,12 +86,9 @@ function addReference() {
   <section data-testid="fact-panel" class="panel grid gap-3">
     <h3 class="section-title">External facts</h3>
     <p class="help">
-      Read an allowlisted MCP tool. Retrieval alone never authorizes or accepts
-      work.
+      Read an allowlisted MCP tool. Retrieval alone never authorizes or accepts work.
     </p>
-    <div v-if="!operator.providers.length" class="empty">
-      No configured fact providers.
-    </div>
+    <div v-if="!operator.providers.length" class="empty">No configured fact providers.</div>
     <form v-else @submit.prevent="retrieve" class="grid gap-3">
       <label class="field"
         >Provider<select
@@ -114,11 +110,7 @@ function addReference() {
           :disabled="busy || !allowed"
         ></textarea>
       </label>
-      <button
-        data-testid="read-fact"
-        class="btn"
-        :disabled="!allowed || !provider || busy"
-      >
+      <button data-testid="read-fact" class="btn" :disabled="!allowed || !provider || busy">
         {{ busy ? "Reading…" : "Read fact" }}
       </button>
     </form>
@@ -126,12 +118,8 @@ function addReference() {
       {{ error }}
     </p>
     <div data-testid="fact-result" v-if="fact && allowed" class="grid gap-2">
-      <p class="help">
-        {{ fact.provider }} / {{ fact.tool }} · {{ fact.retrieved_at }}
-      </p>
-      <p class="mono break-all" data-testid="fact-digest">
-        SHA-256 {{ fact.sha256 }}
-      </p>
+      <p class="help">{{ fact.provider }} / {{ fact.tool }} · {{ fact.retrieved_at }}</p>
+      <p class="mono break-all" data-testid="fact-digest">SHA-256 {{ fact.sha256 }}</p>
       <pre class="rounded-lg bg-canvas p-3 max-h-96 overflow-auto">{{
         JSON.stringify(fact.data, null, 2)
       }}</pre>
@@ -146,8 +134,8 @@ function addReference() {
         Add digest to review evidence
       </button>
       <p v-if="reviewReference" class="help">
-        Adds only a reference to your editable attestation. Raw data is not
-        attached to the ledger; review still requires a separate decision.
+        Adds only a reference to your editable attestation. Raw data is not attached to the ledger;
+        review still requires a separate decision.
       </p>
     </div>
   </section>

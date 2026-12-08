@@ -39,16 +39,13 @@ export const useOperatorStore = defineStore("operator", () => {
   const reconciling = ref(false);
   const lastSync = ref<number | null>(null);
   const canMutate = computed(
-    () =>
-      connection.writeEnabled &&
-      status.value === "ready" &&
-      !busy.value &&
-      !uncertain.value,
+    () => connection.writeEnabled && status.value === "ready" && !busy.value && !uncertain.value,
   );
   const hasSession = computed(() => status.value !== "locked");
   let credential = "";
   let generation = 0;
   let read: AbortController | undefined;
+  let refreshQueued = false;
 
   watch(
     () => connection.writeEnabled,
@@ -96,8 +93,14 @@ export const useOperatorStore = defineStore("operator", () => {
     await refresh();
   }
   async function refresh() {
-    if (!connection.writeEnabled || !credential || read || busy.value)
+    if (!connection.writeEnabled || !credential) return false;
+    if (read || busy.value) {
+      // Coalesce instead of dropping: a poll tick during a long mutation
+      // schedules exactly one trailing refresh (see the finally below).
+      refreshQueued = true;
       return false;
+    }
+    refreshQueued = false;
     const current = generation;
     const controller = new AbortController();
     read = controller;
@@ -107,11 +110,7 @@ export const useOperatorStore = defineStore("operator", () => {
     try {
       // Authenticate once before retrieving any additional protected snapshot.
       const catalog = await get<Capabilities>("capabilities");
-      if (
-        catalog.contract !== 1 ||
-        !catalog.features ||
-        !Array.isArray(catalog.workspaces)
-      )
+      if (catalog.contract !== 1 || !catalog.features || !Array.isArray(catalog.workspaces))
         throw new Error("Unsupported capability contract");
       if (!valid() || !connection.writeEnabled) return false;
       const threads = await get<ThreadSnapshot>("threads");
@@ -119,9 +118,7 @@ export const useOperatorStore = defineStore("operator", () => {
       const [queue, facts, inbox, teams, managed] = await Promise.all([
         get<{ jobs: Job[] }>("jobs"),
         get<{ providers: Provider[] }>("facts"),
-        get<{ pending: ApprovalRequest[]; history: ApprovalRecord[] }>(
-          "approvals",
-        ),
+        get<{ pending: ApprovalRequest[]; history: ApprovalRecord[] }>("approvals"),
         get<{ enabled: boolean; workflows: TeamWorkflow[] }>("teams/dynamic"),
         get<{ sessions: ManagedSession[] }>("sessions"),
       ]);
@@ -151,6 +148,10 @@ export const useOperatorStore = defineStore("operator", () => {
       return false;
     } finally {
       if (read === controller) read = undefined;
+      if (refreshQueued) {
+        refreshQueued = false;
+        void refresh();
+      }
     }
   }
 
@@ -175,20 +176,16 @@ export const useOperatorStore = defineStore("operator", () => {
       };
       const selections = [
         plan.selection,
-        ...(path === "plans"
-          ? (plan.agents ?? []).map((agent) => agent.selection)
-          : []),
+        ...(path === "plans" ? (plan.agents ?? []).map((agent) => agent.selection) : []),
       ];
       const catalogs = new Map<string | null, ModelCatalog>();
       for (const selection of selections) {
         if (!selection) continue;
         let catalog = catalogs.get(selection.provider);
         if (!catalog) {
-          catalog = await operatorRequest<ModelCatalog>(
-            credential,
-            "models/discover",
-            { provider: selection.provider },
-          );
+          catalog = await operatorRequest<ModelCatalog>(credential, "models/discover", {
+            provider: selection.provider,
+          });
           if (current !== generation || !connection.writeEnabled) return;
           catalogs.set(selection.provider, catalog);
         }
@@ -201,12 +198,7 @@ export const useOperatorStore = defineStore("operator", () => {
           return;
         }
       }
-      if (
-        current !== generation ||
-        !connection.writeEnabled ||
-        status.value !== "ready"
-      )
-        return;
+      if (current !== generation || !connection.writeEnabled || status.value !== "ready") return;
       sent = true;
       const result = await operatorRequest<T>(credential, path, body);
       if (current !== generation) return;
@@ -223,8 +215,7 @@ export const useOperatorStore = defineStore("operator", () => {
         cause.status < 500 &&
         cause.status !== 408
       ) {
-        error.value =
-          describeError(cause) + " Refresh and inspect the current state.";
+        error.value = describeError(cause) + " Refresh and inspect the current state.";
       } else {
         uncertain.value =
           (reference ? reference + ": " : "") +
@@ -244,22 +235,15 @@ export const useOperatorStore = defineStore("operator", () => {
     body?: object,
     signal?: AbortSignal,
   ): Promise<T | null> {
-    if (!credential || !connection.writeEnabled || status.value !== "ready")
-      return null;
+    if (!credential || !connection.writeEnabled || status.value !== "ready") return null;
     const current = generation;
     try {
       const value = await operatorRequest<T>(credential, path, body, signal);
-      return current === generation &&
-        connection.writeEnabled &&
-        status.value === "ready"
+      return current === generation && connection.writeEnabled && status.value === "ready"
         ? value
         : null;
     } catch (cause) {
-      if (
-        current === generation &&
-        cause instanceof ApiError &&
-        [401, 403].includes(cause.status)
-      )
+      if (current === generation && cause instanceof ApiError && [401, 403].includes(cause.status))
         lock(describeError(cause));
       throw cause;
     }
@@ -288,11 +272,7 @@ export const useOperatorStore = defineStore("operator", () => {
       signal,
     );
   }
-  async function readProfileRevision(
-    id: string,
-    revision: number,
-    signal?: AbortSignal,
-  ) {
+  async function readProfileRevision(id: string, revision: number, signal?: AbortSignal) {
     if (!capabilities.value?.features.profile_assets) return null;
     const value = await readProtected<Profile>(
       "profiles/" + encodeURIComponent(id) + "/revisions/" + revision,
@@ -303,11 +283,7 @@ export const useOperatorStore = defineStore("operator", () => {
       throw new Error("Invalid profile revision");
     return value;
   }
-  async function readPlanRevision(
-    workflow: string,
-    revision: number,
-    signal?: AbortSignal,
-  ) {
+  async function readPlanRevision(workflow: string, revision: number, signal?: AbortSignal) {
     if (!capabilities.value?.features.plan_revisions) return null;
     const value = await readProtected<RevisionSnapshot>(
       "plans/" + encodeURIComponent(workflow) + "/revisions/" + revision,
@@ -325,20 +301,13 @@ export const useOperatorStore = defineStore("operator", () => {
       undefined,
       signal,
     );
-    if (
-      value &&
-      (value.workflow_id !== workflow || !Array.isArray(value.sources))
-    )
+    if (value && (value.workflow_id !== workflow || !Array.isArray(value.sources)))
       throw new Error("Invalid report");
     return value;
   }
   async function readModels(provider: string | null, signal?: AbortSignal) {
     if (!capabilities.value?.features.model_selection) return null;
-    const value = await readProtected<ModelCatalog>(
-      "models/discover",
-      { provider },
-      signal,
-    );
+    const value = await readProtected<ModelCatalog>("models/discover", { provider }, signal);
     if (value && (value.provider !== provider || !Array.isArray(value.models)))
       throw new Error("Invalid model catalog");
     return value;
@@ -350,20 +319,14 @@ export const useOperatorStore = defineStore("operator", () => {
       { thread_id: job.session, turn_id: job.turn },
       signal,
     );
-    if (
-      value &&
-      (value.thread_id !== job.session || value.turn_id !== job.turn)
-    )
+    if (value && (value.thread_id !== job.session || value.turn_id !== job.turn))
       throw new Error("Invalid evidence identity");
     return snapshot.value?.capture_text ? value : null;
   }
   async function readFact(provider: string, args: object) {
     const spec = providers.value.find((item) => item.name === provider);
     if (!capabilities.value?.features.facts || !spec) return null;
-    const value = await readProtected<FactEvidence>(
-      "facts/" + encodeURIComponent(provider),
-      args,
-    );
+    const value = await readProtected<FactEvidence>("facts/" + encodeURIComponent(provider), args);
     if (
       value &&
       (value.provider !== provider ||
@@ -376,8 +339,7 @@ export const useOperatorStore = defineStore("operator", () => {
     return capabilities.value?.features.facts ? value : null;
   }
   async function reconcile() {
-    if (reconciling.value || !uncertain.value || !connection.writeEnabled)
-      return;
+    if (reconciling.value || !uncertain.value || !connection.writeEnabled) return;
     const current = generation;
     reconciling.value = true;
     try {

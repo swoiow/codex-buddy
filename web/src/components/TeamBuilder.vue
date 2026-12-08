@@ -4,13 +4,7 @@ import ModelPicker from "./ModelPicker.vue";
 import type { ModelSelection } from "../types/operator";
 import { useOperatorStore } from "../stores/operator";
 import { roleLabel } from "../domain/jobs";
-import {
-  roles,
-  type Job,
-  type Role,
-  type Step,
-  type TeamWorkflow,
-} from "../types/operator";
+import { roles, type Job, type Role, type Step, type TeamWorkflow } from "../types/operator";
 const emit = defineEmits<{ queued: [workflow: string] }>();
 const operator = useOperatorStore();
 const selection = ref<ModelSelection>();
@@ -22,8 +16,7 @@ const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
   workspaces,
   (list) => {
-    if (!list.some((item) => item.id === workspace.value))
-      workspace.value = list[0]?.id ?? "";
+    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
   },
   { immediate: true },
 );
@@ -32,9 +25,7 @@ let ordinal = 0;
 const staticRoles = computed(() =>
   roles.filter((role) => Boolean(operator.snapshot?.role_threads[role])),
 );
-const availableRoles = computed(() =>
-  mode.value === "dynamic" ? [...roles] : staticRoles.value,
-);
+const availableRoles = computed(() => (mode.value === "dynamic" ? [...roles] : staticRoles.value));
 const maxSteps = computed(() => (mode.value === "dynamic" ? 8 : 32));
 const permitted = computed(() =>
   mode.value === "dynamic"
@@ -54,23 +45,16 @@ const valid = computed(
         availableRoles.value.includes(step.role) &&
         step.prompt.trim() &&
         promptFor(step).length <= 16000 &&
-        step.depends_on.every((dep) =>
-          steps.value.slice(0, index).some((item) => item.id === dep),
-        ),
+        step.depends_on.every((dep) => steps.value.slice(0, index).some((item) => item.id === dep)),
     ),
 );
 function promptFor(step: Step) {
   return (
-    (objective.value.trim()
-      ? "Workflow objective: " + objective.value.trim() + "\n\n"
-      : "") + step.prompt.trim()
+    (objective.value.trim() ? "Workflow objective: " + objective.value.trim() + "\n\n" : "") +
+    step.prompt.trim()
   );
 }
-function add(
-  role: Role = availableRoles.value[0] ?? "analyst",
-  prompt = "",
-  deps: string[] = [],
-) {
+function add(role: Role = availableRoles.value[0] ?? "analyst", prompt = "", deps: string[] = []) {
   if (steps.value.length >= maxSteps.value) return;
   steps.value.push({ id: "step-" + ++ordinal, role, prompt, depends_on: deps });
 }
@@ -82,55 +66,31 @@ function remove(index: number) {
     step.depends_on = step.depends_on.filter((id) => id !== removed.id);
 }
 function label(step: Step) {
-  return (
-    roleLabel[step.role] +
-    " · " +
-    (steps.value.findIndex((item) => item.id === step.id) + 1)
-  );
+  return roleLabel[step.role] + " · " + (steps.value.findIndex((item) => item.id === step.id) + 1);
 }
 function template(kind: "engineering" | "review") {
-  if (
-    steps.value.length &&
-    !window.confirm("Replace the current workflow draft?")
-  )
-    return;
+  if (steps.value.length && !window.confirm("Replace the current workflow draft?")) return;
   steps.value = [];
   if (kind === "engineering") {
-    add(
-      "architect",
-      "Define the architecture contract and acceptance criteria.",
-    );
-    add("analyst", "Evaluate evidence, trade-offs and alternatives.", [
-      steps.value[0].id,
+    add("architect", "Define the architecture contract and acceptance criteria.");
+    add("analyst", "Evaluate evidence, trade-offs and alternatives.", [steps.value[0].id]);
+    add("backend", "Implement the accepted backend contract; report reproducible tests.", [
+      steps.value[1].id,
     ]);
-    add(
-      "backend",
-      "Implement the accepted backend contract; report reproducible tests.",
-      [steps.value[1].id],
-    );
-    add(
-      "frontend",
-      "Implement the accepted interface; verify user workflows.",
-      [steps.value[1].id],
-    );
+    add("frontend", "Implement the accepted interface; verify user workflows.", [
+      steps.value[1].id,
+    ]);
     add("auditor", "Independently review both implementations and evidence.", [
       steps.value[2].id,
       steps.value[3].id,
     ]);
   } else {
-    add(
-      "analyst",
-      "Review the architecture and constraints without changing files.",
-    );
-    add(
-      "analyst",
-      "Review operational risks and uncertainty without changing files.",
-    );
-    add(
-      "auditor",
-      "Review accepted predecessor evidence and report findings.",
-      [steps.value[0].id, steps.value[1].id],
-    );
+    add("analyst", "Review the architecture and constraints without changing files.");
+    add("analyst", "Review operational risks and uncertainty without changing files.");
+    add("auditor", "Review accepted predecessor evidence and report findings.", [
+      steps.value[0].id,
+      steps.value[1].id,
+    ]);
   }
 }
 watch(
@@ -142,11 +102,7 @@ watch(
 watch(
   [staticRoles, () => operator.dynamicEnabled],
   () => {
-    if (
-      !steps.value.length &&
-      !staticRoles.value.length &&
-      operator.dynamicEnabled
-    )
+    if (!steps.value.length && !staticRoles.value.length && operator.dynamicEnabled)
       mode.value = "dynamic";
   },
   { immediate: true },
@@ -195,17 +151,12 @@ async function submit() {
       <div>
         <h2 class="title">Build a team</h2>
         <p class="help mt-1">
-          Compose role-specific steps and explicit dependencies. No JSON or
-          thread IDs required.
+          Compose role-specific steps and explicit dependencies. No JSON or thread IDs required.
         </p>
       </div>
       <form class="grid gap-4" @submit.prevent="submit">
         <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
-          <div
-            class="grid gap-2 sm:grid-cols-2"
-            role="group"
-            aria-label="Team mode"
-          >
+          <div class="grid gap-2 sm:grid-cols-2" role="group" aria-label="Team mode">
             <button
               type="button"
               class="btn"
@@ -229,8 +180,8 @@ async function submit() {
             </button>
           </div>
           <p v-if="!permitted" class="alert">
-            No role bindings configured. Configure role_threads, or enable a
-            local dynamic workspace on the backend.
+            No role bindings configured. Configure role_threads, or enable a local dynamic workspace
+            on the backend.
           </p>
           <template v-if="mode === 'dynamic'"
             ><label class="field"
@@ -241,11 +192,7 @@ async function submit() {
                 required
               >
                 <option value="">Select workspace</option>
-                <option
-                  v-for="item in workspaces"
-                  :key="item.id"
-                  :value="item.id"
-                >
+                <option v-for="item in workspaces" :key="item.id" :value="item.id">
                   {{ item.label }}
                 </option>
               </select></label
@@ -255,9 +202,8 @@ async function submit() {
               v-model:ready="selectionReady"
             />
             <p class="alert">
-              Each step gets a dedicated read-only Codex thread. External tools
-              are not covered by this sandbox. Workspace and policy are
-              controlled by the server.
+              Each step gets a dedicated read-only Codex thread. External tools are not covered by
+              this sandbox. Workspace and policy are controlled by the server.
             </p></template
           >
           <label class="field"
@@ -270,21 +216,15 @@ async function submit() {
             ></textarea>
           </label>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="section-title">
-              Steps · {{ steps.length }} / {{ maxSteps }}
-            </h3>
+            <h3 class="section-title">Steps · {{ steps.length }} / {{ maxSteps }}</h3>
             <div class="flex flex-wrap gap-2">
               <button
                 type="button"
                 class="btn text-xs"
                 :disabled="
-                  ![
-                    'architect',
-                    'analyst',
-                    'backend',
-                    'frontend',
-                    'auditor',
-                  ].every((r) => availableRoles.includes(r as Role))
+                  !['architect', 'analyst', 'backend', 'frontend', 'auditor'].every((r) =>
+                    availableRoles.includes(r as Role),
+                  )
                 "
                 data-testid="team-template-engineering"
                 @click="template('engineering')"
@@ -295,8 +235,7 @@ async function submit() {
                 type="button"
                 class="btn text-xs"
                 :disabled="
-                  !availableRoles.includes('analyst') ||
-                  !availableRoles.includes('auditor')
+                  !availableRoles.includes('analyst') || !availableRoles.includes('auditor')
                 "
                 data-testid="team-template-review"
                 @click="template('review')"
@@ -305,9 +244,7 @@ async function submit() {
               </button>
             </div>
           </div>
-          <div v-if="!steps.length" class="empty">
-            Add a step or select a template.
-          </div>
+          <div v-if="!steps.length" class="empty">Add a step or select a template.</div>
           <article
             data-testid="team-step"
             v-for="(step, index) in steps"
@@ -328,11 +265,7 @@ async function submit() {
             </div>
             <label class="field"
               >Role<select v-model="step.role">
-                <option
-                  v-if="!availableRoles.includes(step.role)"
-                  :value="step.role"
-                  disabled
-                >
+                <option v-if="!availableRoles.includes(step.role)" :value="step.role" disabled>
                   {{ roleLabel[step.role] }} (not configured)
                 </option>
                 <option v-for="r in availableRoles" :key="r" :value="r">
@@ -350,18 +283,14 @@ async function submit() {
             </label>
             <div>
               <p class="section-title mb-2">Wait for accepted steps</p>
-              <p v-if="index === 0" class="help">
-                No predecessors; eligible independently.
-              </p>
+              <p v-if="index === 0" class="help">No predecessors; eligible independently.</p>
               <label
                 v-for="prior in steps.slice(0, index)"
                 :key="prior.id"
                 class="flex gap-2 items-center mb-2 text-sm"
-                ><input
-                  v-model="step.depends_on"
-                  type="checkbox"
-                  :value="prior.id"
-                />{{ label(prior) }}</label
+                ><input v-model="step.depends_on" type="checkbox" :value="prior.id" />{{
+                  label(prior)
+                }}</label
               >
             </div>
           </article>
@@ -388,15 +317,11 @@ async function submit() {
     <aside class="panel self-start">
       <h2 class="title">Execution plan</h2>
       <p class="help mt-1 mb-4">
-        Independent roots may run concurrently. A join waits for all selected
-        predecessors to be accepted.
+        Independent roots may run concurrently. A join waits for all selected predecessors to be
+        accepted.
       </p>
       <div v-if="!steps.length" class="empty">Your plan will appear here.</div>
-      <div
-        v-for="(step, index) in steps"
-        :key="step.id"
-        class="mb-3 rounded-lg bg-canvas p-3"
-      >
+      <div v-for="(step, index) in steps" :key="step.id" class="mb-3 rounded-lg bg-canvas p-3">
         <p class="font-semibold">{{ index + 1 }}. {{ roleLabel[step.role] }}</p>
         <p class="help mt-1 break-words">
           {{ step.prompt || "Instruction required" }}
@@ -405,16 +330,14 @@ async function submit() {
           {{
             step.depends_on.length
               ? "Wait for " +
-                step.depends_on
-                  .map((id) => label(steps.find((s) => s.id === id)!))
-                  .join(", ")
+                step.depends_on.map((id) => label(steps.find((s) => s.id === id)!)).join(", ")
               : "Independent root"
           }}
         </p>
       </div>
       <p class="help mt-4">
-        No automatic summary or model/provider override is implied. Add an
-        explicit auditor step when independent review is required.
+        No automatic summary or model/provider override is implied. Add an explicit auditor step
+        when independent review is required.
       </p>
     </aside>
   </div>
