@@ -487,7 +487,8 @@ test('workflow report gates summary on independent review and preserves source i
   expect(model.reviews.at(-1)?.id).toBe(summary.id)
 })
 
-test('custom roles and separate stage assignments require explicit plan authorization',async({page})=>{
+test('phone composition keeps custom roles and stage authorization usable',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
   const model=await fixture(page)
   model.compositionEnabled=true
   await page.goto('/')
@@ -517,6 +518,7 @@ test('custom roles and separate stage assignments require explicit plan authoriz
   await page.getByTestId('plan-review').click()
   await expect(page.getByTestId('plan-preview-assignment')).toHaveCount(2)
   expect(model.plans).toHaveLength(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
   await page.getByTestId('plan-authorize').click()
   await expect.poll(()=>model.plans.length).toBe(1)
   const plan=model.plans[0]
@@ -772,7 +774,8 @@ test('AI planning proposal remains a draft until independent plan authorization'
   expect(plan.objective).toBe('Improve speaking')
 })
 
-test('revision preserves accepted stages and requires separate hold, authorization and resume',async({page})=>{
+test('phone revision preserves accepted stages and requires separate hold, authorization and resume',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
   const model=await fixture(page)
   model.revisionsEnabled=true
   const workflow='revision-fixture'
@@ -811,6 +814,7 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   await page.getByTestId('revision-reason').fill('Use reviewed example')
   await page.getByTestId('revision-preview').click()
   await expect(page.getByTestId('revision-preview-panel')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
   expect(model.revisionRequests).toHaveLength(0)
   page.once('dialog',dialog=>dialog.accept())
   await page.getByTestId('revision-apply').click()
@@ -1267,4 +1271,43 @@ test('observer filters by session and event, disconnects and clears the buffer',
   await expect(page.getByTestId('event-1')).toHaveCount(0)
   await expect(page.getByTestId('event-2')).toHaveCount(0)
   expect(requests).toEqual([0])
+})
+
+
+test('stale profile edits never overwrite a newer saved asset',async({page})=>{
+  const model=await fixture(page)
+  model.compositionEnabled=true
+  model.profilesEnabled=true
+  const original:Profile={id:'existing-profile',revision:1,kind:'role',name:'Reviewer',updated:now,content:{name:'Reviewer',base_prompt:'Review first version'}}
+  model.profiles.push(original)
+  model.profileHistory.set(original.id+':1',original)
+  await page.goto('/')
+  await unlock(page)
+  await page.getByTestId('nav-teams').click()
+  await page.getByTestId('team-composition').click()
+  await page.getByTestId('profile-select').selectOption(original.id)
+  await page.getByTestId('profile-load').click()
+  await expect(page.getByTestId('profile-save-revision')).toBeEnabled()
+  await page.getByTestId('plan-role-base').fill('Unsaved local edit')
+  const concurrent:Profile={...original,revision:2,content:{name:'Reviewer',base_prompt:'Concurrent reviewed version'}}
+  model.profiles[0]=concurrent
+  model.profileHistory.set(original.id+':2',concurrent)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('profile-save-revision').click()
+  await expect(page.getByTestId('operator-error')).toBeVisible()
+  expect(model.profiles[0]).toEqual(concurrent)
+  expect(model.profileSaves).toHaveLength(0)
+  await page.getByTestId('profile-refresh').click()
+  await page.getByTestId('profile-load').click()
+  await expect(page.getByTestId('plan-role')).toHaveCount(2)
+  await expect(page.getByTestId('plan-role-base').nth(1)).toHaveValue(concurrent.content.base_prompt)
+  await page.getByTestId('plan-role-base').nth(1).fill('Reviewed third version')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('profile-save-revision').click()
+  await expect.poll(()=>model.profiles[0].revision).toBe(3)
+  expect(model.profileSaves[0].expected_revision).toBe(2)
+  expect(model.profileHistory.get(original.id+':1')).toEqual(original)
+  expect(model.profileHistory.get(original.id+':2')).toEqual(concurrent)
+  expect(model.plans).toHaveLength(0)
+  expect(model.creations).toHaveLength(0)
 })
