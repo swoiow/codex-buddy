@@ -11,13 +11,13 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx2
+from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult
 
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.errors import FactRejected, FactResultError, FactTransportError, InputError
 from codex_buddy.wire import construct_record, encode
-from mcp import Client, MCPError
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
