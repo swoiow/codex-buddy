@@ -18,16 +18,8 @@ class ProfileRepository:
     """Own SQL, row restoration and the profile write transaction."""
 
     def __init__(self, store: Database) -> None:
-        """Create the profile persistence schema."""
+        """Bind the shared connection; schema is owned by Database.initialize()."""
         self.db = store.db
-        with self.db:
-            self.db.execute("""
-                CREATE TABLE IF NOT EXISTS profile_revisions (
-                    id TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,
-                    name TEXT NOT NULL, content TEXT NOT NULL, updated TEXT NOT NULL,
-                    PRIMARY KEY(id,revision)
-                )
-            """)
 
     def list(self) -> tuple[ProfileHeader, ...]:
         """Read current headers without loading prompt bodies."""

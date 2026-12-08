@@ -17,7 +17,9 @@ def load_role_prompts(overrides: Mapping[str, str] | None = None) -> Mapping[str
         if overrides.keys() - defaults.keys():
             raise ValueError("Unknown legacy routing role; use a composed team for custom roles")
         defaults.update(overrides)
-    return MappingProxyType({key: bounded_text(value, 8000) for key, value in defaults.items()})
+    return MappingProxyType(
+        {key: bounded_text(value, 8000, ValueError) for key, value in defaults.items()}
+    )
 
 
 DEFAULT_ROLE_PROMPTS = load_role_prompts()

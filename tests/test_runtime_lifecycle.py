@@ -7,10 +7,12 @@ from websockets.asyncio.server import serve
 
 from codex_buddy.config import Config
 from codex_buddy.domain.binding import ExecutionMode
-from codex_buddy.domain.errors import RuntimeProtocolError, RuntimeTransportError
+from codex_buddy.domain.errors import RuntimeProtocolError, RuntimeTransportError, SessionConflict
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.runtime import provisioning as runtime_provisioning
 from codex_buddy.runtime import rpc
+from codex_buddy.runtime.provisioning import RuntimeOwners
 from codex_buddy.runtime.rpc import (
     RpcConnection,
     ThreadRuntime,
@@ -85,6 +87,39 @@ def test_creator_connection_and_cancel_before_supervisor_starts(tmp_path):
                 assert methods == ["initialize", "thread/start"]
             finally:
                 await owner.close()
+
+    asyncio.run(scenario())
+
+
+def test_duplicate_owner_conflict_records_orphaned_native_thread(monkeypatch):
+    async def scenario():
+        closed = []
+
+        class Connection:
+            async def close(self):
+                closed.append(True)
+
+        async def allocate(*args, **kwargs):
+            return "thread-duplicate"
+
+        class Provisioning:
+            reserved_threads = frozenset()
+
+            def owns(self, _thread_id):
+                return True
+
+        monkeypatch.setattr(runtime_provisioning, "RpcConnection", lambda *a, **k: Connection())
+        monkeypatch.setattr(runtime_provisioning, "create_workspace_thread", allocate)
+        owners = RuntimeOwners(
+            Config(":memory:", "h" * 32, "r" * 32, ()), None, None, None, Provisioning(), None
+        )
+        with pytest.raises(SessionConflict):
+            await owners.create("/workspace")
+        # The local connection is closed, and the server-side thread that
+        # closing cannot delete is recorded for later reaping.
+        assert closed == [True]
+        assert owners.orphaned_threads == ["thread-duplicate"]
+        assert not owners.runtimes
 
     asyncio.run(scenario())
 

@@ -266,3 +266,27 @@ def test_planning_request_round_trip_and_strict_budget():
     data["max_agents"] = True
     with pytest.raises(ValueError):
         PlanningRequest.from_payload(data)
+
+
+from codex_buddy.domain.errors import PlanningConflict
+
+
+def test_planning_request_errors_use_planning_domain():
+    base = request()
+    with pytest.raises(PlanningConflict):
+        PlanningRequest.from_payload({**base, "objective": "  "})
+    with pytest.raises(PlanningConflict):
+        PlanningRequest.from_payload({**base, "workspace_id": "bad id!!"})
+    with pytest.raises(PlanningConflict):
+        PlanningRequest.from_payload({**base, "id": "not-a-uuid"})
+    fields = {
+        "id": uuid4(),
+        "session": "planner-session",
+        "workspace_id": "learning",
+        "objective": "Plan a team",
+        "max_agents": 2,
+        "max_stages": 4,
+        "profiles": (),
+    }
+    with pytest.raises(PlanningConflict):
+        PlanningRequest(**{**fields, "session": 123})

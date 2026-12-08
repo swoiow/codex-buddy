@@ -384,3 +384,78 @@ def test_selection_modes_and_completion_policy_have_one_authority():
         assert jobs.list() == []
     finally:
         store.close()
+
+
+from codex_buddy.domain.composition import Assignment
+from codex_buddy.domain.errors import CompositionError
+
+
+def _assignment(**overrides):
+    fields = {
+        "id": "practice",
+        "agent_id": "coach-a",
+        "stage": "Practice",
+        "task": "Give a speaking exercise.",
+        "acceptance": ("Include an example.",),
+        "depends_on": (),
+    }
+    fields.update(overrides)
+    return Assignment(**fields)
+
+
+def test_assignment_rejects_raw_string_policy_but_payload_boundary_converts():
+    with pytest.raises(CompositionError):
+        _assignment(completion_policy="manual")
+    parsed = Assignment.from_payload(
+        {
+            "id": "practice",
+            "agent_id": "coach-a",
+            "stage": "Practice",
+            "task": "Give a speaking exercise.",
+            "acceptance": ["Include an example."],
+            "depends_on": [],
+            "completion_policy": "manual",
+        }
+    )
+    assert parsed.completion_policy is CompletionPolicy.MANUAL
+    with pytest.raises(CompositionError):
+        Assignment.from_payload(
+            {
+                "id": "practice",
+                "agent_id": "coach-a",
+                "stage": "Practice",
+                "task": "Give a speaking exercise.",
+                "acceptance": ["Include an example."],
+                "depends_on": [],
+                "completion_policy": "bogus",
+            }
+        )
+
+
+def test_assignment_rejects_invalid_dependency_identity_at_construction():
+    with pytest.raises(CompositionError):
+        _assignment(depends_on=("not a valid id!!",))
+
+
+def test_super_team_rejects_raw_string_failure_policy_but_payload_converts():
+    authored = plan()
+    team = SuperTeam.from_payload(authored)
+    with pytest.raises(CompositionError):
+        SuperTeam(
+            id=team.id,
+            workspace_id=team.workspace_id,
+            objective=team.objective,
+            composition=team.composition,
+            failure_policy="stop_pending",
+        )
+    converted = SuperTeam.from_payload({**authored, "failure_policy": "stop_pending"})
+    assert converted.failure_policy is not None
+    with pytest.raises(CompositionError):
+        SuperTeam.from_payload({**authored, "failure_policy": "bogus"})
+
+
+def test_agent_explicit_null_selection_means_inherit():
+    authored = plan()
+    authored["agents"][0]["selection"] = None
+    team = SuperTeam.from_payload(authored)
+    assert team.composition.agent("coach-a").selection is ModelChoice.INHERIT

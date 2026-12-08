@@ -221,3 +221,27 @@ def test_outer_transaction_rolls_back_profile_and_event(tmp_path):
         assert store.events.read_records()[0].event == event
     finally:
         store.close()
+
+
+from codex_buddy.domain.errors import ProfileError
+from codex_buddy.domain.profiles import ProfileReference
+
+
+def test_profile_payload_errors_use_profile_domain():
+    role_content = {"name": "Coach", "base_prompt": "Use examples."}
+    with pytest.raises(ProfileError):
+        ProfileSaveRequest.from_payload({**request("role", role_content), "id": "not-a-uuid"})
+    with pytest.raises(ProfileError):
+        ProfileSaveRequest.from_payload({**request("role", role_content), "kind": "bogus"})
+    with pytest.raises(ProfileError):
+        ProfileSaveRequest.from_payload({**request("role", role_content), "name": "  "})
+    with pytest.raises(ProfileError):
+        ProfileReference.from_payload({"id": "not-a-uuid", "revision": 1})
+    with pytest.raises(ProfileError):
+        ProfileSaveRequest(
+            id=uuid4(),
+            kind="role",
+            name="Reusable asset",
+            content=None,
+            expected_revision=0,
+        )

@@ -6,6 +6,7 @@ from typing import Self
 from uuid import UUID
 
 from codex_buddy.domain.composition import MAX_ASSIGNMENTS, Assignment, SuperTeam, bounded_text
+from codex_buddy.domain.errors import RevisionConflict
 
 
 MAX_REVISIONS = 16
@@ -58,17 +59,21 @@ class RevisionRequest:
     def __post_init__(self) -> None:
         """Validate local revision intent without accessing execution state."""
         if type(self.id) is not UUID:
-            raise ValueError("Revision identity must be a UUID object")
+            raise RevisionConflict("Revision identity must be a UUID object")
         if (
             type(self.expected_revision) is not int
             or not 1 <= self.expected_revision <= MAX_REVISIONS
         ):
-            raise ValueError("Invalid expected revision")
-        if not 0 < len(self.boundary) <= 64:
-            raise ValueError("Invalid dispatch boundary")
-        if not 1 <= len(self.assignments) <= MAX_ASSIGNMENTS:
-            raise ValueError("Invalid assignment count")
-        object.__setattr__(self, "reason", bounded_text(self.reason, 2000))
+            raise RevisionConflict("Invalid expected revision")
+        if not isinstance(self.boundary, str) or not 0 < len(self.boundary) <= 64:
+            raise RevisionConflict("Invalid dispatch boundary")
+        if (
+            not isinstance(self.assignments, tuple)
+            or not 1 <= len(self.assignments) <= MAX_ASSIGNMENTS
+            or any(not isinstance(item, Assignment) for item in self.assignments)
+        ):
+            raise RevisionConflict("Invalid assignment count or element type")
+        object.__setattr__(self, "reason", bounded_text(self.reason, 2000, RevisionConflict))
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -82,15 +87,19 @@ class RevisionRequest:
                 "assignments": list(items),
                 **unexpected,
             } if not unexpected and 1 <= len(items) <= MAX_ASSIGNMENTS:
+                try:
+                    request_id = UUID(key)
+                except ValueError as exc:
+                    raise RevisionConflict("Invalid revision identity") from exc
                 return cls(
-                    id=UUID(key),
+                    id=request_id,
                     expected_revision=expected,
                     boundary=boundary,
                     reason=reason,
                     assignments=tuple(Assignment.from_payload(item) for item in items),
                 )
             case _:
-                raise ValueError("Invalid revision request")
+                raise RevisionConflict("Invalid revision request")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -101,6 +110,17 @@ class RevisionEvidence:
     job_id: UUID
     turn: str
     evidence: str
+
+    def __post_init__(self) -> None:
+        """Reject restored evidence whose identity fields have the wrong type."""
+        if (
+            not isinstance(self.assignment_id, str)
+            or not self.assignment_id
+            or type(self.job_id) is not UUID
+            or not isinstance(self.turn, str)
+            or not isinstance(self.evidence, str)
+        ):
+            raise RevisionConflict("Invalid restored revision evidence")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -113,3 +133,17 @@ class RevisionRecord:
     plan: SuperTeam
     evidence: tuple[RevisionEvidence, ...]
     created: str
+
+    def __post_init__(self) -> None:
+        """Reject restored records that cannot be an immutable revision."""
+        if (
+            type(self.workflow) is not UUID
+            or type(self.revision) is not int
+            or not 1 <= self.revision <= MAX_REVISIONS
+            or not isinstance(self.request, RevisionRequest)
+            or not isinstance(self.plan, SuperTeam)
+            or not isinstance(self.evidence, tuple)
+            or any(not isinstance(item, RevisionEvidence) for item in self.evidence)
+            or not isinstance(self.created, str)
+        ):
+            raise RevisionConflict("Invalid restored revision record")

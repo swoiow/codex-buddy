@@ -14,14 +14,8 @@ class PlanningRepository:
     """Own planning request SQL and typed request restoration."""
 
     def __init__(self, store: Database) -> None:
-        """Initialize the planning table on the shared database."""
+        """Bind the shared connection; schema is owned by Database.initialize()."""
         self.db = store.db
-        with self.db:
-            self.db.execute("""
-                CREATE TABLE IF NOT EXISTS planning_requests (
-                    id TEXT PRIMARY KEY, request TEXT NOT NULL, created TEXT NOT NULL
-                )
-            """)
 
     def get(self, key: UUID) -> PlanningRequest | None:
         """Restore the exact previously authorized command."""

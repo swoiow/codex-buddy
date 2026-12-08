@@ -55,7 +55,11 @@ class ProfileReference:
         """Decode a profile reference at the request boundary."""
         match data:
             case {"id": str(key), "revision": revision, **unexpected} if not unexpected:
-                return cls(id=UUID(key), revision=revision)
+                try:
+                    profile_id = UUID(key)
+                except ValueError as exc:
+                    raise ProfileError("Invalid profile identity") from exc
+                return cls(id=profile_id, revision=revision)
             case _:
                 raise ProfileError("Invalid profile reference")
 
@@ -74,7 +78,9 @@ class ProfileSaveRequest:
         """Enforce the asset discriminant, name, context and revision budget."""
         if type(self.id) is not UUID:
             raise ProfileError("Profile identity must be a UUID object")
-        object.__setattr__(self, "name", bounded_text(self.name, 100))
+        if not isinstance(self.kind, ProfileKind):
+            raise ProfileError("Invalid profile kind")
+        object.__setattr__(self, "name", bounded_text(self.name, 100, ProfileError))
         if (
             type(self.expected_revision) is not int
             or not 0 <= self.expected_revision <= MAX_REVISIONS
@@ -104,9 +110,13 @@ class ProfileSaveRequest:
                 "expected_revision": expected,
                 **unexpected,
             } if not unexpected:
-                variant = ProfileKind(kind)
+                try:
+                    variant = ProfileKind(kind)
+                    profile_id = UUID(key)
+                except ValueError as exc:
+                    raise ProfileError("Invalid profile kind or identity") from exc
                 return cls(
-                    id=UUID(key),
+                    id=profile_id,
                     kind=variant,
                     name=name,
                     content=decode_profile_content(variant, content),
@@ -114,6 +124,22 @@ class ProfileSaveRequest:
                 )
             case _:
                 raise ProfileError("Invalid profile request")
+
+
+def _validate_profile_identity(
+    id: object, revision: object, kind: object, name: object, updated: object
+) -> None:
+    """Reject restored profile metadata whose identity fields have wrong types."""
+    if (
+        type(id) is not UUID
+        or type(revision) is not int
+        or not 1 <= revision <= MAX_REVISIONS
+        or not isinstance(kind, ProfileKind)
+        or not isinstance(name, str)
+        or not name
+        or not isinstance(updated, str)
+    ):
+        raise ProfileError("Invalid restored profile metadata")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -127,6 +153,17 @@ class ProfileRevision:
     content: ProfileContent
     updated: str
 
+    def __post_init__(self) -> None:
+        """Reject restored revisions whose content disagrees with their kind."""
+        _validate_profile_identity(self.id, self.revision, self.kind, self.name, self.updated)
+        match self.kind, self.content:
+            case ProfileKind.ROLE, RoleContent():
+                pass
+            case ProfileKind.TEAM, TeamComposition():
+                pass
+            case _:
+                raise ProfileError("Restored profile kind and content disagree")
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ProfileHeader:
@@ -137,3 +174,7 @@ class ProfileHeader:
     kind: ProfileKind
     name: str
     updated: str
+
+    def __post_init__(self) -> None:
+        """Reject restored headers whose identity fields have wrong types."""
+        _validate_profile_identity(self.id, self.revision, self.kind, self.name, self.updated)

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from codex_buddy.domain.errors import DomainError
 from codex_buddy.domain.models import ModelSelection
 
 
@@ -29,6 +30,16 @@ class BindingOwner:
     owner_id: str
     workflow_id: str | None = None
 
+    def __post_init__(self) -> None:
+        """Reject owners whose discriminant or identity has the wrong type."""
+        if (
+            not isinstance(self.kind, OwnerKind)
+            or not isinstance(self.owner_id, str)
+            or not self.owner_id
+            or not (self.workflow_id is None or isinstance(self.workflow_id, str))
+        ):
+            raise DomainError("Invalid binding owner")
+
 
 @dataclass(frozen=True, slots=True)
 class RuntimeBinding:
@@ -41,3 +52,17 @@ class RuntimeBinding:
     workspace_root: str
     execution_mode: ExecutionMode
     selection: ModelSelection | None = None
+
+    def __post_init__(self) -> None:
+        """Reject bindings whose thread reference or mode has the wrong type."""
+        if (
+            not isinstance(self.owner, BindingOwner)
+            or not isinstance(self.thread_id, str)
+            or not self.thread_id
+            or not isinstance(self.runtime_url, str)
+            or not (self.workspace_id is None or isinstance(self.workspace_id, str))
+            or not isinstance(self.workspace_root, str)
+            or not isinstance(self.execution_mode, ExecutionMode)
+            or not (self.selection is None or isinstance(self.selection, ModelSelection))
+        ):
+            raise DomainError("Invalid runtime binding")

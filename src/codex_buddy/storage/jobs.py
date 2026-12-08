@@ -17,41 +17,12 @@ class JobRepository:
     """Own all job ledger SQL and restore canonical records; never decide business policy."""
 
     def __init__(self, store: Database) -> None:
-        """Bind the existing ledger connection without a second transaction owner."""
+        """Bind the existing ledger connection without a second transaction owner.
+
+        Schema, migrations and indexes are owned by Database.initialize() at
+        startup; this constructor must never commit or write.
+        """
         self.db = store.db
-        self.db.executescript("""
-        CREATE TABLE IF NOT EXISTS jobs(
-          id TEXT PRIMARY KEY, session TEXT NOT NULL, transport TEXT NOT NULL,
-          role TEXT NOT NULL, prompt TEXT NOT NULL, due TEXT NOT NULL,
-          dependencies TEXT NOT NULL, after_turn TEXT, state TEXT NOT NULL,
-          turn TEXT, evidence TEXT, created TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS workflow_failure_policies(
-          workflow TEXT PRIMARY KEY, policy TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS workflow_holds(
-          workflow TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS turn_results(
-          session TEXT NOT NULL, turn TEXT NOT NULL, status TEXT NOT NULL,
-          PRIMARY KEY(session,turn));
-        """)
-        if "workflow" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
-            self.db.execute("ALTER TABLE jobs ADD COLUMN workflow TEXT")
-            self.db.commit()
-        if "completion_policy" not in {
-            r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")
-        }:
-            self.db.execute(
-                "ALTER TABLE jobs ADD COLUMN completion_policy TEXT NOT NULL DEFAULT 'manual'"
-            )
-            self.db.commit()
-        if "kind" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
-            self.db.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
-            self.db.commit()
-        if "assignment" not in {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}:
-            self.db.execute("ALTER TABLE jobs ADD COLUMN assignment TEXT")
-        self.db.execute(
-            "CREATE INDEX IF NOT EXISTS jobs_workflow_idx ON jobs(workflow,kind,created,id)"
-        )
-        self.db.commit()
 
     @staticmethod
     def restore(row: Row) -> JobRecord:
@@ -341,11 +312,28 @@ class JobRepository:
         )
 
     def review(self, key: str, state: JobState, evidence: str) -> JobRecord:
-        """Persist the explicit review state chosen by the service."""
-        self.db.execute(
-            "UPDATE jobs SET state=?,evidence=? WHERE id=?", (state.value, evidence, key)
+        """Persist the review only from a state the service proved reviewable.
+
+        The expected-source predicate is folded into the UPDATE so the check
+        and the write are one atomic statement: accepted/failed reviews apply
+        only to verifying/uncertain rows, cancellation only to queued rows.
+        """
+        sources = (
+            (JobState.VERIFYING.value, JobState.UNCERTAIN.value)
+            if state in (JobState.ACCEPTED, JobState.FAILED)
+            else (JobState.QUEUED.value,)
+            if state is JobState.CANCELLED
+            else ()
+        )
+        if not sources:
+            raise JobConflict("Review state is not reachable by review")
+        result = self.db.execute(
+            "UPDATE jobs SET state=?,evidence=? WHERE id=? AND state IN (?,?)"
+            if len(sources) == 2
+            else "UPDATE jobs SET state=?,evidence=? WHERE id=? AND state=?",
+            (state.value, evidence, key, *sources),
         )
         record = self.lookup(key)
-        if record is None:
-            raise JobConflict("Unknown reviewed job")
+        if result.rowcount != 1 or record is None:
+            raise JobConflict("Review no longer available for this job state")
         return record

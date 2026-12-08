@@ -1,4 +1,8 @@
-"""One-shot synchronous native Stop hook; no retries or silent broad exception handling."""
+"""One-shot synchronous native Stop hook; no retries.
+
+Known failures allow native stop with a diagnostic; the last-resort guard
+mirrors the reporter: it logs only the fault class and still allows stop.
+"""
 
 import os
 import sys
@@ -41,7 +45,16 @@ def main() -> None:
         except (ValueError, TypeError, KeyError, OSError, URLError, HookDeliveryError):
             # Only diagnostic class information; never log raw input, prompt or token.
             print("buddy-stop: continuation unavailable; native stop allowed", file=sys.stderr)
-    print(encode(reply))
+        except Exception as exc:
+            # Last-resort guard, as in the reporter: an unexpected fault must
+            # not surface as a traceback with no decision on stdout. The reply
+            # stays the default, so native stop is allowed and no continuation
+            # can be manufactured by a failure.
+            print(f"buddy-stop: unexpected {type(exc).__name__}", file=sys.stderr)
+    try:
+        print(encode(reply))
+    except Exception as exc:
+        print(f"buddy-stop: unexpected {type(exc).__name__}", file=sys.stderr)
 
 
 if __name__ == "__main__":

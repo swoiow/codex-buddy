@@ -78,3 +78,23 @@ def test_history_isolation_and_page_bound():
             await read_turn_evidence(Connection(), "turn")
 
     asyncio.run(scenario())
+
+
+def test_history_page_larger_than_requested_limit_is_rejected():
+    class Connection:
+        thread = "thread"
+
+        async def request(self, method, params):
+            assert params["limit"] == 64
+            return {
+                "data": [
+                    {"turnId": "turn", "item": {"id": f"item-{index}"}} for index in range(65)
+                ],
+                "nextCursor": None,
+            }
+
+    async def scenario():
+        with pytest.raises(ValueError):
+            await read_turn_evidence(Connection(), "turn")
+
+    asyncio.run(scenario())

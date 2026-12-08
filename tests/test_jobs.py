@@ -118,3 +118,65 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
         assert jobs.handoff(claimed, evidence, capture_text=False)[0].result.text is None
     finally:
         store.close()
+
+
+from codex_buddy.domain.composition import CompletionPolicy
+from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.jobs import (
+    HandoffRecord,
+    JobKind,
+    JobRecord,
+    JobState,
+    JobTransport,
+    render_prompt,
+)
+
+
+def _record(**overrides):
+    fields = {
+        "id": uuid4(),
+        "session": "s",
+        "transport": JobTransport.APP_SERVER,
+        "role": "operator",
+        "prompt": "do work",
+        "due": "2030-01-01T00:00:00+00:00",
+        "dependencies": (),
+        "after_turn": None,
+        "state": JobState.QUEUED,
+        "turn": None,
+        "evidence": None,
+        "created": "2030-01-01T00:00:00+00:00",
+        "workflow": None,
+        "completion_policy": CompletionPolicy.MANUAL,
+        "kind": JobKind.TASK,
+        "assignment": None,
+    }
+    fields.update(overrides)
+    return JobRecord(**fields)
+
+
+def test_restored_job_record_rejects_wrong_typed_fields():
+    with pytest.raises(JobConflict):
+        _record(role="not-a-role")
+    with pytest.raises(JobConflict):
+        _record(state="queued")
+    with pytest.raises(JobConflict):
+        _record(id="not-a-uuid")
+
+
+def test_render_prompt_unknown_role_is_explicit_job_conflict():
+    with pytest.raises(JobConflict):
+        render_prompt(_record(), role_prompts={})
+
+
+def test_handoff_dict_gates_thread_and_turn_independently():
+    record = HandoffRecord(
+        job_id=uuid4(),
+        role="operator",
+        evidence=None,
+        completion_policy=CompletionPolicy.MANUAL,
+        thread_id="thread-only",
+    )
+    data = record.to_dict()
+    assert data["thread_id"] == "thread-only"
+    assert "turn_id" not in data

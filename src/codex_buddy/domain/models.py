@@ -11,6 +11,12 @@ from codex_buddy.domain.errors import RuntimeAuthorityError, RuntimeProtocolErro
 def validate_providers(providers):
     """Reject ambiguous or unbounded deployment provider configuration."""
     if (
+        providers is None
+        or isinstance(providers, (str, bytes))
+        or not isinstance(providers, Collection)
+    ):
+        raise ValueError("Invalid model provider allowlist")
+    if (
         len(providers) > 16
         or any(
             not isinstance(p, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", p) for p in providers

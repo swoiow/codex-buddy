@@ -6,6 +6,7 @@ from typing import Self
 from uuid import UUID
 
 from codex_buddy.domain.composition import bounded_text, identity
+from codex_buddy.domain.errors import SessionConflict
 from codex_buddy.domain.models import ModelSelection
 
 
@@ -21,9 +22,11 @@ class SessionCreateRequest:
     def __post_init__(self) -> None:
         """Normalize the name and validate the configured identity syntax."""
         if type(self.id) is not UUID:
-            raise ValueError("Session identity must be a UUID object")
-        object.__setattr__(self, "name", bounded_text(self.name, 100))
-        identity(self.workspace_id)
+            raise SessionConflict("Session identity must be a UUID object")
+        object.__setattr__(self, "name", bounded_text(self.name, 100, SessionConflict))
+        identity(self.workspace_id, SessionConflict)
+        if self.selection is not None and not isinstance(self.selection, ModelSelection):
+            raise SessionConflict("Invalid session model selection")
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -32,14 +35,19 @@ class SessionCreateRequest:
             case {"id": str(key), "name": str(name), "workspace_id": str(workspace), **extra} if (
                 not extra.keys() - {"selection"}
             ):
+                selection = extra.get("selection")
+                try:
+                    session_id = UUID(key)
+                except ValueError as exc:
+                    raise SessionConflict("Invalid session identity") from exc
                 return cls(
-                    id=UUID(key),
+                    id=session_id,
                     name=name,
                     workspace_id=workspace,
-                    selection=ModelSelection.from_payload(extra.get("selection", {})),
+                    selection=None if selection is None else ModelSelection.from_payload(selection),
                 )
             case _:
-                raise ValueError("Invalid session creation request")
+                raise SessionConflict("Invalid session creation request")
 
 
 class SessionAction(StrEnum):
@@ -70,6 +78,26 @@ class SessionRecord:
     updated: str
     selection: ModelSelection | None
     recovery_error: str | None
+
+    def __post_init__(self) -> None:
+        """Reject restored rows whose field types cannot be a session binding."""
+        if (
+            not isinstance(self.id, str)
+            or not self.id
+            or not isinstance(self.name, str)
+            or not isinstance(self.workspace_id, str)
+            or not self.workspace_id
+            or not isinstance(self.root, str)
+            or not isinstance(self.runtime_url, str)
+            or not (self.thread_id is None or isinstance(self.thread_id, str))
+            or not isinstance(self.state, str)
+            or not self.state
+            or not isinstance(self.created, str)
+            or not isinstance(self.updated, str)
+            or not (self.selection is None or isinstance(self.selection, ModelSelection))
+            or not (self.recovery_error is None or isinstance(self.recovery_error, str))
+        ):
+            raise SessionConflict("Invalid restored session record")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

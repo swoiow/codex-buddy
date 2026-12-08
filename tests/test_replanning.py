@@ -229,3 +229,49 @@ def test_hold_blocks_only_target_workflow_and_uncertain_work_cannot_revise(tmp_p
             store.close()
 
     asyncio.run(scenario())
+
+
+from codex_buddy.domain.composition import Assignment
+from codex_buddy.domain.errors import RevisionConflict
+
+
+def test_revision_request_validates_elements_boundary_and_reason():
+    good = {
+        "id": str(uuid4()),
+        "expected_revision": 1,
+        "boundary": "practice",
+        "reason": "Adapt future practice.",
+        "assignments": [
+            {
+                "id": "practice",
+                "agent_id": "coach-a",
+                "stage": "Practice",
+                "task": "Give a speaking exercise.",
+                "acceptance": ["Include an example."],
+                "depends_on": [],
+            }
+        ],
+    }
+    assert RevisionRequest.from_payload(good).boundary == "practice"
+    with pytest.raises(RevisionConflict):
+        RevisionRequest.from_payload({**good, "reason": "  "})
+    with pytest.raises(RevisionConflict):
+        RevisionRequest.from_payload({**good, "id": "not-a-uuid"})
+    parsed = RevisionRequest.from_payload(good)
+    with pytest.raises(RevisionConflict):
+        RevisionRequest(
+            id=parsed.id,
+            expected_revision=1,
+            boundary=123,
+            reason="Adapt future practice.",
+            assignments=parsed.assignments,
+        )
+    with pytest.raises(RevisionConflict):
+        RevisionRequest(
+            id=parsed.id,
+            expected_revision=1,
+            boundary="practice",
+            reason="Adapt future practice.",
+            assignments=("zzz",),
+        )
+    assert isinstance(parsed.assignments[0], Assignment)

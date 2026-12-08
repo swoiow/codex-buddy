@@ -44,6 +44,9 @@ class RuntimeOwners:
         self.cfg, self.store, self.jobs = cfg, store, jobs
         self.evidence, self.provisioning, self.approvals = evidence, provisioning, approvals
         self.runtimes: dict[str, ThreadRuntime] = {}
+        # Native thread ids that were allocated server-side but rejected here
+        # for already having an owner; see create() for why they are kept.
+        self.orphaned_threads: list[str] = []
 
     async def create(
         self,
@@ -70,6 +73,12 @@ class RuntimeOwners:
             or thread_id in self.provisioning.reserved_threads
             or self.provisioning.owns(thread_id)
         ):
+            # The thread id is assigned by the native server during
+            # allocation, so ownership cannot be checked beforehand. Closing
+            # our connection does not delete the server-side thread, so record
+            # its id explicitly: without this list the orphan is invisible and
+            # can never be reaped or reconciled later.
+            self.orphaned_threads.append(thread_id)
             await connection.close()
             raise SessionConflict("Provisioned thread already has an owner")
         self.runtimes[thread_id] = ThreadRuntime(connection)

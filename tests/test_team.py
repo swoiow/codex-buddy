@@ -68,3 +68,39 @@ def test_atomic_rollback():
     assert [job["id"] for job in jobs.list()] == [existing["id"]]
     assert jobs.get(str(workflow_job_id(manifest.id, "first"))) is None
     store.close()
+
+
+from codex_buddy.domain.errors import WorkflowError
+from codex_buddy.domain.team import WorkflowStep
+
+
+def _step_payload(**overrides):
+    payload = {"id": "a", "role": "architect", "prompt": "contract"}
+    payload.update(overrides)
+    return payload
+
+
+def test_step_payload_rejects_unknown_and_missing_fields():
+    with pytest.raises(WorkflowError):
+        WorkflowStep.from_payload(_step_payload(bogus=1))
+    with pytest.raises(WorkflowError):
+        WorkflowStep.from_payload({"id": "a", "role": "architect"})
+    with pytest.raises(WorkflowError):
+        WorkflowManifest.from_payload({"id": str(uuid4()), "steps": [_step_payload()], "bogus": 1})
+
+
+def test_step_payload_wraps_bad_due_and_bad_workflow_identity():
+    for due in (None, 123, "not-a-date"):
+        with pytest.raises(WorkflowError):
+            WorkflowStep.from_payload(_step_payload(due=due))
+    with pytest.raises(WorkflowError):
+        WorkflowManifest.from_payload({"id": "not-a-uuid", "steps": [_step_payload()]})
+    with pytest.raises(WorkflowError):
+        WorkflowManifest.from_payload({"steps": [_step_payload()]})
+
+
+def test_step_dict_round_trips_through_from_payload():
+    step = WorkflowStep.from_payload(_step_payload(depends_on=[], due="2030-01-02T03:04:05+00:00"))
+    assert WorkflowStep.from_payload(step.to_dict()) == step
+    manifest = WorkflowManifest.from_payload({"id": str(uuid4()), "steps": [step.to_dict()]})
+    assert manifest.steps == (step,)

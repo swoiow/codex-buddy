@@ -24,6 +24,10 @@ async def read_history(
         page = await rpc.request("thread/items/list", params)
         if not isinstance(page, dict) or not isinstance(page.get("data"), list):
             raise EvidenceUnavailable("Invalid history page")
+        if len(page["data"]) > 64:
+            # Same per-page bound the model catalog enforces: the requested
+            # limit is a contract, not a hint a misbehaving server may exceed.
+            raise EvidenceUnavailable("History page exceeds limit")
         for entry in page["data"]:
             if not isinstance(entry, dict):
                 raise EvidenceUnavailable("Invalid history entry")

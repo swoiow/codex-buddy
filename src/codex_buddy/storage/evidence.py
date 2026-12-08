@@ -9,22 +9,13 @@ class EvidenceRepository:
     """Own evidence SQL, row restoration and durable write operations."""
 
     def __init__(self, store: Database) -> None:
-        """Initialize projection storage and invalidate unfinished reads."""
+        """Bind the shared connection only.
+
+        Schema and restart recovery are owned by Database.initialize() at
+        startup, never by this constructor.
+        """
         self.db = store.db
         self.transaction = store.transaction
-        with self.transaction():
-            self.db.execute("""
-                CREATE TABLE IF NOT EXISTS turn_evidence (
-                    thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, turn_status TEXT NOT NULL,
-                    state TEXT NOT NULL, item_id TEXT, selection TEXT, text TEXT, digest TEXT,
-                    truncated INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL,
-                    PRIMARY KEY(thread_id,turn_id)
-                )
-            """)
-            self.db.execute(
-                "UPDATE turn_evidence SET state='unavailable',updated=? WHERE state='queued'",
-                (utcnow(),),
-            )
 
     def register(self, thread_id: str, turn_id: str, status: str, capture_text: bool) -> bool:
         """Register an observed terminal turn once; queue only with capture consent."""

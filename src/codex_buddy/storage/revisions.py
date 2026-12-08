@@ -16,17 +16,8 @@ class RevisionRepository:
     """Own the revision table, immutable snapshot serialization and row decoding."""
 
     def __init__(self, store: Database) -> None:
-        """Create revision storage before any workflow read."""
+        """Bind the shared connection; schema is owned by Database.initialize()."""
         self.db = store.db
-        with self.db:
-            self.db.execute("""
-CREATE TABLE IF NOT EXISTS plan_revisions (
-                    workflow TEXT NOT NULL, revision INTEGER NOT NULL,
-                    request_id TEXT NOT NULL UNIQUE, request TEXT NOT NULL,
-                    plan TEXT NOT NULL, evidence TEXT NOT NULL, created TEXT NOT NULL,
-                    PRIMARY KEY(workflow,revision)
-                );
-            """)
 
     @staticmethod
     def restore(row: Row) -> RevisionRecord:

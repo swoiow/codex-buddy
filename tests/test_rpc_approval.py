@@ -1,8 +1,11 @@
 import asyncio
 
+import pytest
 from cells import json
 
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod
+from codex_buddy.domain.errors import RuntimeTransportError
+from codex_buddy.runtime.protocol import RpcServerRequest
 from codex_buddy.runtime.rpc import Rpc
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.storage.database import Database
@@ -59,6 +62,44 @@ def test_reader_continues_while_human_decides():
             if not reader.done():
                 reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_server_request_replies_are_bounded_when_peer_stops_reading():
+    async def scenario():
+        store = Database(":memory:")
+        socket = Socket()
+        rpc = Rpc(socket, store, None, False, write_enabled=False)
+        rpc.thread = "owned"
+
+        async def hang(_frame):
+            await asyncio.sleep(60)
+
+        rpc.send_frame = hang
+        try:
+            # Unsupported-method (-32601) and auto-decline replies run inline
+            # in the reader; both must fail as transport loss, not stall it.
+            with pytest.raises(RuntimeTransportError):
+                await asyncio.wait_for(
+                    rpc._server_request(
+                        RpcServerRequest(id="a", method="unknown/method", params={})
+                    ),
+                    10,
+                )
+            with pytest.raises(RuntimeTransportError):
+                await asyncio.wait_for(
+                    rpc._server_request(
+                        RpcServerRequest(
+                            id="b",
+                            method=ApprovalMethod.COMMAND.value,
+                            params={"threadId": "owned", "turnId": "turn"},
+                        )
+                    ),
+                    10,
+                )
+        finally:
             store.close()
 
     asyncio.run(scenario())

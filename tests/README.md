@@ -67,8 +67,8 @@ Before App Server testing, record `codex --version` and run
    DAG, accept architecture and analysis evidence, confirm frontend/backend
    concurrency and that the auditor waits for both accepted results.
 10. Fact adapters: configure a real read-only credential and tool per source,
-   verify negotiated MCP protocol and digest. Confirm retrieval does not
-   accept any task or store raw provider content.
+    verify negotiated MCP protocol and digest. Confirm retrieval does not
+    accept any task or store raw provider content.
 11. Remote deployment: use a private network/TLS, exact Origin allowlist and
     separate credentials; verify rejected unauthorized ingress and WS.
 

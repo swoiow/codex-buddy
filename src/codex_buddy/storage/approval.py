@@ -15,26 +15,13 @@ class ApprovalAuditRepository:
     """Own metadata storage, SQL transitions and restart recovery."""
 
     def __init__(self, store: Database) -> None:
-        """Initialize audit persistence and invalidate non-replayable requests."""
+        """Bind the shared connection only.
+
+        Schema and restart recovery are owned by Database.initialize() at
+        startup, never by this constructor.
+        """
         self.db = store.db
         self.transaction = store.transaction
-        with self.transaction():
-            self.db.execute("""
-                CREATE TABLE IF NOT EXISTS approval_requests (
-                    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
-                    method TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
-                    decision TEXT, created TEXT NOT NULL, resolved TEXT
-                )
-            """)
-            self.db.execute(
-                "UPDATE approval_requests SET state='disconnected', resolved=? "
-                "WHERE state IN ('pending','decided')",
-                (utcnow(),),
-            )
-            self.db.execute(
-                "UPDATE approval_requests SET state='uncertain', resolved=? WHERE state='sending'",
-                (utcnow(),),
-            )
 
     def append(self, approval_id: str, request: ApprovalRequest) -> None:
         """Persist only metadata, never raw permission parameters."""
@@ -51,21 +38,55 @@ class ApprovalAuditRepository:
                 ),
             )
 
+    # @AI/HUMAN Audit states form a one-way lifecycle: terminal states
+    # (responded, uncertain, disconnected, expired) never regress, decided
+    # never regresses to disconnected, and expired is terminal so the fact
+    # that a decline was a timeout survives later delivery bookkeeping.
+    _TRANSITIONS: dict[ApprovalAuditState, tuple[ApprovalAuditState, ...]] = {
+        ApprovalAuditState.PENDING: (
+            ApprovalAuditState.DECIDED,
+            ApprovalAuditState.EXPIRED,
+            ApprovalAuditState.DISCONNECTED,
+        ),
+        ApprovalAuditState.DECIDED: (ApprovalAuditState.SENDING,),
+        ApprovalAuditState.EXPIRED: (),
+        ApprovalAuditState.SENDING: (
+            ApprovalAuditState.RESPONDED,
+            ApprovalAuditState.UNCERTAIN,
+        ),
+        ApprovalAuditState.RESPONDED: (),
+        ApprovalAuditState.UNCERTAIN: (),
+        ApprovalAuditState.DISCONNECTED: (),
+    }
+
     def record(
         self, approval_id: str, state: ApprovalAuditState, decision: ApprovalDecision | None = None
-    ) -> None:
-        """Persist the transition requested by the broker."""
+    ) -> bool:
+        """Persist one lifecycle transition, guarded by its legal predecessors.
+
+        Returns whether the transition applied. A transition that would
+        regress or overwrite a terminal state is refused (rowcount 0) rather
+        than destroying audit facts; the broker's live flow is unaffected.
+        """
+        predecessors = tuple(
+            source.value for source, targets in self._TRANSITIONS.items() if state in targets
+        )
+        if not predecessors:
+            return False
+        placeholders = ",".join("?" for _ in predecessors)
         with self.transaction():
-            self.db.execute(
+            result = self.db.execute(
                 "UPDATE approval_requests SET state=?,decision=COALESCE(?,decision),"
-                "resolved=? WHERE id=?",
+                f"resolved=? WHERE id=? AND state IN ({placeholders})",
                 (
                     state.value,
                     decision.value if decision is not None else None,
                     utcnow(),
                     approval_id,
+                    *predecessors,
                 ),
             )
+        return result.rowcount == 1
 
     def history(self) -> tuple[ApprovalAuditRecord, ...]:
         """Read bounded audit metadata with explicit state and decision types."""

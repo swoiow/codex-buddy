@@ -1,5 +1,7 @@
 """Verify hook outbox delivery and fail-open diagnostics without native steering."""
 
+import os
+import time
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -59,6 +61,58 @@ def test_unexpected_hook_fault_is_visible_without_payload_or_control(monkeypatch
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "AttributeError" in captured.err and "private data" not in captured.err
+
+
+def test_one_invocation_replays_a_batch_of_pending_events(tmp_path, monkeypatch):
+    monkeypatch.setenv("BUDDY_OUTBOX", str(tmp_path))
+    delivered = []
+    failing = [True]
+
+    def send(event):
+        if failing[0]:
+            raise HookDeliveryError("offline")
+        delivered.append(event.id)
+        return True
+
+    monkeypatch.setattr(reporter, "send", send)
+    for _ in range(3):
+        with pytest.raises(HookDeliveryError):
+            reporter.report(RAW)
+    assert len(list(tmp_path.glob("*.json"))) == 3
+    failing[0] = False
+    reporter.report(RAW)
+    # The new event plus all three pending events arrive in one invocation.
+    assert len(delivered) == 4
+    assert not list(tmp_path.glob("*.json"))
+
+
+def test_stale_tmp_is_swept_and_fresh_tmp_survives(tmp_path, monkeypatch):
+    monkeypatch.setenv("BUDDY_OUTBOX", str(tmp_path))
+    stale = tmp_path / "orphaned.tmp"
+    stale.write_text("partial", encoding="utf-8")
+    old = time.time() - reporter.TMP_STALE_SECONDS - 60
+    os.utime(stale, (old, old))
+    fresh = tmp_path / "in-progress.tmp"
+    fresh.write_text("partial", encoding="utf-8")
+    monkeypatch.setattr(reporter, "send", lambda event: True)
+    reporter.report(RAW)
+    assert not stale.exists()
+    assert fresh.exists()
+
+
+def test_stop_unexpected_fault_still_emits_allow(monkeypatch, capsys):
+    monkeypatch.setenv("BUDDY_STOP_WRITE", "1")
+    raw = encode({**RAW, "stop_hook_active": False}).encode()
+    monkeypatch.setattr(stop.sys, "stdin", SimpleNamespace(buffer=BytesIO(raw)))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("private data")
+
+    monkeypatch.setattr(stop, "continue_once", broken)
+    stop.main()
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {}
+    assert "RuntimeError" in captured.err and "private data" not in captured.err
 
 
 def test_stop_transport_failure_still_emits_allow(monkeypatch, capsys):

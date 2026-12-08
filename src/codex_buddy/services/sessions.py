@@ -201,18 +201,18 @@ class ManagedSessions:
             return False
         key = row.id
         with self.transaction():
-            self.repository.transition(key, "creating")
+            self.repository.transition(key, "creating", expected="queued")
         try:
             thread = await allocate(row.root, selection)
             with self.transaction():
                 self.repository.bind(key, thread)
         except (RuntimeTransportError, RuntimeRejected, RuntimeProtocolError, SessionConflict):
             with self.transaction():
-                self.repository.transition(key, "uncertain")
+                self.repository.transition(key, "uncertain", expected="creating")
         except BaseException:
             # Preserve uncertainty on unexpected faults and cancellation, then propagate.
             with self.transaction():
-                self.repository.transition(key, "uncertain")
+                self.repository.transition(key, "uncertain", expected="creating")
             raise
         return True
 
@@ -242,5 +242,5 @@ class ManagedSessions:
                 raise SessionConflict(
                     "Lifecycle action blocked by state, configuration or active work"
                 )
-            self.repository.transition(key, target)
+            self.repository.transition(key, target, expected=record.state)
         return self.get(key, live)

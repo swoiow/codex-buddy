@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -13,6 +14,26 @@ from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.network import hook_base_url
 from codex_buddy.wire import encode
+
+
+# One invocation drains a bounded batch of the backlog, in filename order;
+# the bound keeps a huge backlog from stretching a single short-lived hook
+# process, while still converging far faster than one file per invocation.
+REPLAY_BATCH = 50
+# A hook process lives for well under a minute, so a .tmp older than this was
+# left behind by a crash between the exclusive create and the atomic rename.
+TMP_STALE_SECONDS = 60
+
+
+def sweep_stale_tmp(outbox: Path) -> None:
+    """Remove orphaned .tmp files; fresh ones may belong to a live reporter."""
+    cutoff = time.time() - TMP_STALE_SECONDS
+    for tmp in outbox.glob("*.tmp"):
+        try:
+            if tmp.stat().st_mtime < cutoff:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            continue  # A racing reporter owns it; the next sweep retries.
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -67,6 +88,7 @@ def report(raw: object) -> None:
     event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
     outbox = Path(os.getenv("BUDDY_OUTBOX", str(Path.home() / ".codex-buddy" / "outbox")))
     outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sweep_stale_tmp(outbox)
     path = outbox / (str(event.id) + ".json")
     # Persist before attempting delivery. Atomic rename prevents partial reads.
     tmp = path.with_suffix(".tmp")
@@ -76,7 +98,7 @@ def report(raw: object) -> None:
     if not send(event):
         raise HookDeliveryError("Missing durable hook acknowledgment")
     path.unlink(missing_ok=True)
-    for pending in sorted(outbox.glob("*.json"))[:1]:
+    for pending in sorted(outbox.glob("*.json"))[:REPLAY_BATCH]:
         try:
             stored = Event.from_record(json.loads(pending.read_text(encoding="utf-8")))
         except FileNotFoundError:

@@ -38,39 +38,55 @@ class WorkflowStep:
         ):
             raise WorkflowError("Invalid dependency list")
         if self.due is not None:
-            if self.due.tzinfo is None:
+            if (
+                not isinstance(self.due, datetime)
+                or self.due.tzinfo is None
+                or self.due.utcoffset() is None
+            ):
                 raise WorkflowError("Timezone required")
             object.__setattr__(self, "due", self.due.astimezone(UTC))
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
         """Decode an explicit DAG step; runtime overrides are forbidden."""
-        if (
-            not isinstance(data, dict)
-            or {"selection", "model", "provider", "modelProvider"} & data.keys()
-        ):
+        if not isinstance(data, dict) or not set(data) <= {
+            "id",
+            "role",
+            "prompt",
+            "depends_on",
+            "due",
+        }:
             raise WorkflowError("Invalid step or runtime override")
+        if not {"id", "role", "prompt"} <= set(data):
+            raise WorkflowError("Missing step fields")
         deps = data.get("depends_on", [])
         if not isinstance(deps, list):
             raise WorkflowError("Invalid dependency list")
+        if "due" in data and not isinstance(data["due"], str):
+            raise WorkflowError("Invalid step due time")
+        due = data.get("due")
+        try:
+            parsed_due = datetime.fromisoformat(due) if due is not None else None
+        except ValueError as exc:
+            raise WorkflowError("Invalid step due time") from exc
         return cls(
             id=data["id"],
             role=data["role"],
             prompt=data["prompt"],
             depends_on=tuple(deps),
-            due=datetime.fromisoformat(data["due"]) if "due" in data else None,
+            due=parsed_due,
         )
 
     def to_dict(self) -> dict[str, object]:
         """Serialize only execution fields, not domain or runtime ownership."""
-        data = {
+        data: dict[str, object] = {
             "id": self.id,
             "role": self.role,
             "prompt": self.prompt,
-            "depends_on": self.depends_on,
+            "depends_on": list(self.depends_on),
         }
         if self.due is not None:
-            data["due"] = self.due
+            data["due"] = self.due.isoformat()
         return data
 
 
@@ -99,12 +115,24 @@ class WorkflowManifest:
     @classmethod
     def from_payload(cls, data: object, *, max_steps: int = MAX_ASSIGNMENTS) -> Self:
         """Decode a raw request or stored execution projection exactly once."""
-        if not isinstance(data, dict):
+        # @AI/HUMAN: workspace_id is the deployment selector the app layer
+        # consumes alongside the manifest; every other extra key is rejected.
+        if not isinstance(data, dict) or not {"id", "steps"} <= set(data) <= {
+            "id",
+            "steps",
+            "workspace_id",
+        }:
             raise WorkflowError("Invalid workflow")
         steps = data["steps"]
         if not isinstance(steps, list) or not 1 <= len(steps) <= max_steps:
             raise WorkflowError("Invalid team size")
-        return cls(id=UUID(data["id"]), steps=tuple(WorkflowStep.from_payload(s) for s in steps))
+        if not isinstance(data["id"], str):
+            raise WorkflowError("Invalid workflow identity")
+        try:
+            workflow_id = UUID(data["id"])
+        except ValueError as exc:
+            raise WorkflowError("Invalid workflow identity") from exc
+        return cls(id=workflow_id, steps=tuple(WorkflowStep.from_payload(s) for s in steps))
 
 
 def compile_team(team: SuperTeam) -> WorkflowManifest:

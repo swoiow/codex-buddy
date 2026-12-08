@@ -8,6 +8,7 @@ from cells import json
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.domain.errors import ProvisioningConflict
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workflows import PreparingThread, ProvisionRecord, WorkflowRecord
@@ -19,55 +20,12 @@ class WorkflowRepository:
     """Own workflow and allocation SQL, including cross-domain read projections."""
 
     def __init__(self, store: Database) -> None:
-        """Initialize and recover preparation storage."""
+        """Bind the shared connection only.
+
+        Schema and restart recovery are owned by Database.initialize() at
+        startup, never by this constructor.
+        """
         self.db = store.db
-        with self.db:
-            self.db.executescript("""
-                CREATE TABLE IF NOT EXISTS dynamic_workflows (
-                    id TEXT PRIMARY KEY, manifest TEXT NOT NULL, workspace TEXT NOT NULL,
-                    state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS thread_provisions (
-                    workflow TEXT NOT NULL, step TEXT NOT NULL, state TEXT NOT NULL,
-                    thread_id TEXT UNIQUE, PRIMARY KEY(workflow,step)
-                );
-            """)
-            if not any(
-                row[1] == "selection"
-                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
-            ):
-                self.db.execute(
-                    "ALTER TABLE dynamic_workflows ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
-                )
-            if not any(
-                row[1] == "plan" for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
-            ):
-                self.db.execute("ALTER TABLE dynamic_workflows ADD COLUMN plan TEXT")
-            if not any(
-                row[1] == "execution_mode"
-                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
-            ):
-                self.db.execute(
-                    "ALTER TABLE dynamic_workflows ADD COLUMN execution_mode "
-                    "TEXT NOT NULL DEFAULT 'read-only'"
-                )
-            # Existing rows have unknown runtime provenance; do not invent it on migration.
-            if not any(
-                row[1] == "runtime_url"
-                for row in self.db.execute("PRAGMA table_info(dynamic_workflows)")
-            ):
-                self.db.execute("ALTER TABLE dynamic_workflows ADD COLUMN runtime_url TEXT")
-            if not any(
-                row[1] == "recovery_error"
-                for row in self.db.execute("PRAGMA table_info(thread_provisions)")
-            ):
-                self.db.execute("ALTER TABLE thread_provisions ADD COLUMN recovery_error TEXT")
-            self.db.execute(
-                "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id IN "
-                "(SELECT workflow FROM thread_provisions WHERE state='creating')",
-                (utcnow(),),
-            )
-            self.db.execute("UPDATE thread_provisions SET state='uncertain' WHERE state='creating'")
 
     @staticmethod
     def restore(row: Row) -> WorkflowRecord:
@@ -202,11 +160,18 @@ class WorkflowRepository:
             [(key, owner) for owner in owners],
         )
 
-    def state(self, key: str, state: str) -> None:
-        """Persist the service-selected preparation state."""
-        self.db.execute(
-            "UPDATE dynamic_workflows SET state=?,updated=? WHERE id=?", (state, utcnow(), key)
+    def state(self, key: str, state: str, *, expected: str) -> None:
+        """Persist the service-selected state only from its expected predecessor.
+
+        The predicate is folded into the UPDATE so check and write are atomic;
+        a row that moved on raises the ProvisioningConflict the service expects.
+        """
+        result = self.db.execute(
+            "UPDATE dynamic_workflows SET state=?,updated=? WHERE id=? AND state=?",
+            (state, utcnow(), key, expected),
         )
+        if result.rowcount != 1:
+            raise ProvisioningConflict("Workflow state changed before the update applied")
 
     def allocation_state(self, key: str, step: str, state: str) -> None:
         """Persist the durable allocation transition before an external call."""

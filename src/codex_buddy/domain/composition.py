@@ -53,17 +53,25 @@ class AssignmentMetadata:
     completion_policy: CompletionPolicy
 
 
-def identity(value: object) -> str:
-    """Validate an opaque local identifier, independent of predefined roles."""
+def identity(value: object, error: type[ValueError] = CompositionError) -> str:
+    """Validate an opaque local identifier, independent of predefined roles.
+
+    Callers outside the composition domain pass their own domain error so a
+    shared helper never misclassifies another domain's rejection.
+    """
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
-        raise CompositionError("Invalid plan identity")
+        raise error("Invalid plan identity")
     return value
 
 
-def bounded_text(value: object, limit: int) -> str:
-    """Require bounded, nonempty authored instructions."""
+def bounded_text(value: object, limit: int, error: type[ValueError] = CompositionError) -> str:
+    """Require bounded, nonempty authored instructions.
+
+    Callers outside the composition domain pass their own domain error so a
+    shared helper never misclassifies another domain's rejection.
+    """
     if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
-        raise CompositionError("Invalid plan text")
+        raise error("Invalid plan text")
     return value.strip()
 
 
@@ -150,6 +158,8 @@ class Agent:
         """Parse an agent; reusable assets cannot bind execution settings."""
 
         def decode(*, id: str, role_id: str, selection: object = ModelChoice.INHERIT) -> Self:
+            if selection is None:
+                selection = ModelChoice.INHERIT
             if selection is ModelChoice.INHERIT:
                 return cls(id=id, role_id=role_id)
             if not allow_selection:
@@ -199,14 +209,16 @@ class Assignment:
         object.__setattr__(
             self, "acceptance", tuple(bounded_text(item, 1000) for item in self.acceptance)
         )
-        if (
-            not isinstance(self.depends_on, tuple)
-            or any(not isinstance(dep, str) for dep in self.depends_on)
-            or len(set(self.depends_on)) != len(self.depends_on)
-        ):
+        if not isinstance(self.depends_on, tuple):
             raise CompositionError("Invalid assignment dependencies")
-        if self.completion_policy is not None:
-            object.__setattr__(self, "completion_policy", CompletionPolicy(self.completion_policy))
+        for dep in self.depends_on:
+            identity(dep)
+        if len(set(self.depends_on)) != len(self.depends_on):
+            raise CompositionError("Invalid assignment dependencies")
+        if self.completion_policy is not None and not isinstance(
+            self.completion_policy, CompletionPolicy
+        ):
+            raise CompositionError("Invalid assignment completion policy")
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -225,7 +237,12 @@ class Assignment:
         ) -> Self:
             if not isinstance(acceptance, list) or not isinstance(depends_on, list):
                 raise CompositionError("Invalid assignment collections")
-            policy = None if completion_policy is missing else CompletionPolicy(completion_policy)
+            try:
+                policy = (
+                    None if completion_policy is missing else CompletionPolicy(completion_policy)
+                )
+            except ValueError as exc:
+                raise CompositionError("Invalid assignment completion policy") from exc
             return cls(
                 id=id,
                 agent_id=agent_id,
@@ -454,8 +471,8 @@ class SuperTeam:
             raise CompositionError("Invalid team identity or composition")
         identity(self.workspace_id)
         object.__setattr__(self, "objective", bounded_text(self.objective, 8000))
-        if self.failure_policy is not None:
-            object.__setattr__(self, "failure_policy", FailurePolicy(self.failure_policy))
+        if self.failure_policy is not None and not isinstance(self.failure_policy, FailurePolicy):
+            raise CompositionError("Invalid team failure policy")
         self.composition.validate_context_budget(self.objective)
 
     @classmethod
@@ -476,9 +493,13 @@ class SuperTeam:
         ) -> Self:
             if not isinstance(id, str) or type(version) is not int or version != 2:
                 raise CompositionError("Unsupported plan version")
-            policy = None if failure_policy is missing else FailurePolicy(failure_policy)
+            try:
+                policy = None if failure_policy is missing else FailurePolicy(failure_policy)
+                team_id = UUID(id)
+            except ValueError as exc:
+                raise CompositionError("Invalid team failure policy or identity") from exc
             return cls(
-                id=UUID(id),
+                id=team_id,
                 workspace_id=workspace_id,
                 objective=objective,
                 composition=TeamComposition.decode(

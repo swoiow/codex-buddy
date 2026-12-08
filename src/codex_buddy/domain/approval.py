@@ -176,9 +176,11 @@ class ApprovalRequest:
             available = data.get("availableDecisions")
             if method is ApprovalMethod.FILE and data.get("grantRoot") is not None:
                 error = "Session-wide file grants are not supported"
-            elif available is not None and (
-                not isinstance(available, list) or "accept" not in available
-            ):
+            elif not isinstance(available, list) or "accept" not in available:
+                # Fail closed, like every other unsupported shape in this
+                # decoder: a request that does not explicitly offer accept
+                # (including one that omits availableDecisions entirely) is
+                # decline-only, never accept-capable by default.
                 error = "Accept is not available for this request"
         return cls(
             method=method,

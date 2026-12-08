@@ -55,3 +55,28 @@ def test_persisted_event_identity_and_capture_survive_restart(tmp_path):
         assert store.events.append(event) == restored
     finally:
         store.close()
+
+
+from codex_buddy.domain.events import Event
+
+
+def test_from_record_rejects_unknown_and_missing_fields():
+    event = project_hook({"hook_event_name": "Stop", "session_id": "s", "turn_id": "t"})
+    record = {key: str(value) for key, value in event.to_dict().items()}
+    with pytest.raises(ValueError):
+        Event.from_record({**record, "bogus": "x"})
+    with pytest.raises(ValueError):
+        Event.from_record({key: value for key, value in record.items() if key != "source"})
+    with pytest.raises(ValueError):
+        Event.from_record({**record, "id": "not-a-uuid"})
+    restored = Event.from_record(record)
+    assert restored.id == event.id
+    assert restored.at == event.at
+
+
+def test_validate_hook_preserves_original_timestamp():
+    event = project_hook({"hook_event_name": "Stop", "session_id": "s", "turn_id": "t"})
+    envelope = {key: str(value) for key, value in event.to_dict().items()}
+    envelope["at"] = "2001-02-03T04:05:06+00:00"
+    validated = validate_hook(envelope)
+    assert validated.at == "2001-02-03T04:05:06+00:00"

@@ -16,7 +16,14 @@ def test_manual_approval_and_digest():
             item = broker.register(
                 ApprovalRequest.from_payload(
                     ApprovalMethod.COMMAND,
-                    {"threadId": "t", "turnId": "u", "command": "echo test"},
+                    {
+                        "threadId": "t",
+                        "turnId": "u",
+                        "command": "echo test",
+                        # Accept requires an explicit native offer; a request
+                        # without availableDecisions is decline-only.
+                        "availableDecisions": ["accept", "decline"],
+                    },
                     "t",
                 ),
             )
@@ -77,7 +84,9 @@ def test_permission_timeout_and_disconnect():
             with pytest.raises(asyncio.CancelledError):
                 await task
             assert not broker.pending
-            assert {row.state for row in broker.history()} == {"responded", "disconnected"}
+            # The timeout decline stays EXPIRED: it is a terminal audit state
+            # and delivery bookkeeping must not overwrite it with RESPONDED.
+            assert {row.state for row in broker.history()} == {"expired", "disconnected"}
         finally:
             store.close()
 
@@ -136,6 +145,9 @@ def test_permission_grant_is_detached_and_exactly_turn_scoped():
         (ApprovalMethod.FILE, {"grantRoot": "/work"}),
         (ApprovalMethod.COMMAND, {"availableDecisions": ["acceptForSession", "decline"]}),
         (ApprovalMethod.COMMAND, {"availableDecisions": "accept"}),
+        # Missing availableDecisions is not an implicit accept offer.
+        (ApprovalMethod.COMMAND, {}),
+        (ApprovalMethod.FILE, {}),
     ],
 )
 def test_unsupported_approval_options_remain_decline_only(method, fields):

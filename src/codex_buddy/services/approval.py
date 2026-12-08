@@ -99,19 +99,25 @@ class ApprovalBroker:
         """Wait outside the reader; decline on timeout and never retry a send."""
         decision = None
         sending = False
+        expired = False
         try:
             remaining = max(0, item.expires - asyncio.get_running_loop().time())
             try:
                 reply = await asyncio.wait_for(item.future, remaining)
             except TimeoutError:
                 reply = item.request.reply(ApprovalDecision.DECLINE)
+                expired = True
                 self.audit.record(item.id, ApprovalAuditState.EXPIRED, reply.decision)
             decision = reply.decision
             result = project(reply)
-            self.audit.record(item.id, ApprovalAuditState.SENDING, decision)
+            # EXPIRED is a terminal audit state: it records why this decline
+            # happened, so delivery bookkeeping must not overwrite it.
+            if not expired:
+                self.audit.record(item.id, ApprovalAuditState.SENDING, decision)
             sending = True
             await send(result)
-            self.audit.record(item.id, ApprovalAuditState.RESPONDED, decision)
+            if not expired:
+                self.audit.record(item.id, ApprovalAuditState.RESPONDED, decision)
         except (asyncio.CancelledError, Exception):
             self.audit.record(
                 item.id,

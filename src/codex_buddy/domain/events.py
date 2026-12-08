@@ -83,10 +83,26 @@ class Event:
         """Restore persisted metadata without regenerating the timestamp or identity."""
         if not isinstance(data, dict):
             raise ValueError("Invalid persisted event")
-        return cls(**(data | {"id": UUID(data["id"]), "source": EventSource(data["source"])}))
+        known = {field.name for field in fields(cls)}
+        if not set(data) <= known or not {"id", "source"} <= set(data):
+            raise ValueError("Invalid persisted event fields")
+        try:
+            restored = data | {
+                "id": UUID(data["id"]) if isinstance(data["id"], str) else data["id"],
+                "source": EventSource(data["source"]),
+            }
+            return cls(**restored)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("Invalid persisted event") from exc
 
 
-def project_hook(raw: object, capture_text: bool = False, event_id: UUID | None = None) -> Event:
+def project_hook(
+    raw: object,
+    capture_text: bool = False,
+    event_id: UUID | None = None,
+    *,
+    at: str | None = None,
+) -> Event:
     """Project a Codex hook payload onto the permitted event fields."""
     if not isinstance(raw, dict):
         raise ValueError("unsupported hook")
@@ -97,7 +113,7 @@ def project_hook(raw: object, capture_text: bool = False, event_id: UUID | None 
         "id": event_id if event_id is not None else uuid7(),
         "source": EventSource.HOOK,
         "kind": raw["hook_event_name"],
-        "at": datetime.now(UTC).isoformat(),
+        "at": at if at is not None else datetime.now(UTC).isoformat(),
     }
     for key in FIELDS:
         value = raw.get(key)
@@ -122,4 +138,9 @@ def validate_hook(event: object, capture_text: bool = False) -> Event:
     raw = {**event, "hook_event_name": event.get("kind")}
     if not isinstance(event.get("id"), str):
         raise ValueError("missing event id")
-    return project_hook(raw, capture_text, UUID(event["id"]))
+    try:
+        event_id = UUID(event["id"])
+    except ValueError as exc:
+        raise ValueError("invalid event id") from exc
+    at = event.get("at")
+    return project_hook(raw, capture_text, event_id, at=at if isinstance(at, str) else None)

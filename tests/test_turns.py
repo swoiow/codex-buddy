@@ -55,3 +55,29 @@ def test_invalid_turn_action_cannot_become_interrupt():
         TurnCommand.from_payload(
             {"thread_id": "thread", "turn_id": "turn", "action": "unsupported"}
         )
+
+
+from codex_buddy.domain.errors import TurnConflict
+
+
+def test_interrupt_rejects_text_and_ids_are_bounded():
+    with pytest.raises(TurnConflict):
+        TurnCommand(
+            thread_id="thread",
+            turn_id="turn",
+            action=TurnAction.INTERRUPT,
+            text="hello",
+        )
+    with pytest.raises(TurnConflict):
+        TurnCommand.from_payload(
+            {
+                "thread_id": "thread",
+                "turn_id": "turn",
+                "action": "interrupt",
+                "text": "hello",
+            }
+        )
+    with pytest.raises(TurnConflict):
+        TurnCommand(thread_id="x" * 257, turn_id="turn", action=TurnAction.INTERRUPT)
+    with pytest.raises(TurnConflict):
+        TurnCommand(thread_id="thread", turn_id="x" * 257, action=TurnAction.INTERRUPT)

@@ -109,6 +109,19 @@ class Rpc:
         """Send a protocol notification without allocating a request ID."""
         await self.send_frame(encode({"method": method, "params": params}))
 
+    async def _send_server_reply(self, payload: dict[str, object]) -> None:
+        """Send one server-request reply with a bounded wait.
+
+        @AI/HUMAN: these replies run inline in the single reader loop; an
+        unbounded send to a peer that stopped reading would stall every
+        correlated response and even the fail-closed decline itself, so a
+        timeout is a transport failure, exactly as on the broker path.
+        """
+        try:
+            await asyncio.wait_for(self.send_frame(encode(payload)), 5)
+        except TimeoutError as exc:
+            raise RuntimeTransportError("Native server-request reply timed out") from exc
+
     async def _server_request(self, msg: RpcServerRequest) -> None:
         method, key, params = msg.method, msg.id, msg.params
         if type(key) not in (str, int) or key in self.approval_tasks:
@@ -116,17 +129,15 @@ class Rpc:
         try:
             approval_method = ApprovalMethod(method)
         except ValueError:
-            await self.send_frame(
-                encode({"id": key, "error": {"code": -32601, "message": "Unsupported request"}})
+            await self._send_server_reply(
+                {"id": key, "error": {"code": -32601, "message": "Unsupported request"}}
             )
             return
         try:
             request = ApprovalRequest.from_payload(approval_method, params, self.thread)
         except ValueError:
-            await self.send_frame(
-                encode(
-                    {"id": key, "error": {"code": -32602, "message": "Invalid approval request"}}
-                )
+            await self._send_server_reply(
+                {"id": key, "error": {"code": -32602, "message": "Invalid approval request"}}
             )
             return
         broker = self.approval_broker
@@ -135,11 +146,11 @@ class Rpc:
             item = broker.register(request)
         if item is None:
             reply = request.reply(ApprovalDecision.DECLINE)
-            await self.send_frame(encode({"id": key, "result": project(reply)}))
+            await self._send_server_reply({"id": key, "result": project(reply)})
             return
 
         async def send(result):
-            await asyncio.wait_for(self.send_frame(encode({"id": key, "result": result})), 5)
+            await self._send_server_reply({"id": key, "result": result})
 
         async def respond():
             try:

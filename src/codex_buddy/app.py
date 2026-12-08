@@ -20,10 +20,12 @@ from codex_buddy.domain.errors import (
     FactResultError,
     FactTransportError,
     InputError,
+    JobConflict,
     RuntimeAuthorityError,
     RuntimeProtocolError,
     RuntimeRejected,
     RuntimeTransportError,
+    SessionConflict,
 )
 from codex_buddy.domain.events import validate_hook
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
@@ -106,6 +108,9 @@ class BuddyController:
     async def events_resource(self, resources: Resources) -> AsyncIterator[Database]:
         """Create and release the single ledger and its dependent services."""
         self.store = Database(self.cfg.database)
+        # Schema, migrations and restart recovery run exactly once here at
+        # startup (Database.initialize is idempotent); repositories never do.
+        self.store.initialize()
         try:
             self.jobs = Jobs(self.store)
             self.profiles = Profiles(self.store)
@@ -127,11 +132,14 @@ class BuddyController:
             self.store.close()
 
     async def health(self, request: Request) -> object:
-        """Report the configured control-plane mode and owned threads."""
+        """Report only non-sensitive control-plane status without authentication.
+
+        Managed thread identities are ownership keys for other endpoints, so
+        they are never part of this unauthenticated payload.
+        """
         return {
             "status": "ok",
             "mode": "write-enabled" if self.cfg.enable_write else "read-only",
-            "managed_threads": list(self.cfg.managed_threads),
         }
 
     async def hook(self, request: Request) -> object:
@@ -201,8 +209,10 @@ class BuddyController:
             command = decode_input(SessionCreateRequest.from_payload, await request.json())
             self.model_catalog.authorize(command.selection)
             return self.provisioning.enqueue_session(command)
+        except SessionConflict:
+            raise HTTPError(409, "Session identity or capacity conflict") from None
         except DomainError:
-            raise HTTPError(400, "Invalid session or capacity exceeded") from None
+            raise HTTPError(400, "Invalid session") from None
 
     async def session_lifecycle(self, request: Request) -> object:
         """Apply an explicit session lifecycle transition."""
@@ -228,8 +238,10 @@ class BuddyController:
                     )
                 case _:
                     raise InputError("Invalid lifecycle action")
+        except InputError:
+            raise HTTPError(400, "Invalid or unknown session lifecycle action") from None
         except DomainError:
-            raise HTTPError(409, "Invalid or blocked session lifecycle action") from None
+            raise HTTPError(409, "Blocked session lifecycle action") from None
 
     async def turn_control(self, request: Request) -> object:
         """Steer or interrupt the exact observed active turn."""
@@ -320,6 +332,8 @@ class BuddyController:
             ):
                 raise InputError("Hook cannot target a managed thread")
             return self.jobs.enqueue(command)
+        except JobConflict:
+            raise HTTPError(409, "Job identity, dependency or state conflict") from None
         except DomainError:
             raise HTTPError(400, "Invalid job or target") from None
 
@@ -342,17 +356,23 @@ class BuddyController:
         arguments = await request.json()
         if not isinstance(arguments, dict):
             raise HTTPError(400, "Invalid arguments")
-        if self.fact_slots.locked():
-            raise HTTPError(429, "Fact retrieval busy")
-        async with self.fact_slots:
-            try:
-                return project(await retrieve(name, spec, arguments))
-            except (FactRejected, FactResultError, FactTransportError):
-                raise HTTPError(
-                    502, "Fact retrieval failed; check local configuration and provider"
-                ) from None
-            except InputError:
-                raise HTTPError(400, "Invalid fact arguments") from None
+        # Acquire with a short timeout instead of a locked() pre-check: the
+        # pre-check is a TOCTOU race where callers queue indefinitely instead
+        # of receiving the contracted 429.
+        try:
+            await asyncio.wait_for(self.fact_slots.acquire(), timeout=0.1)
+        except TimeoutError:
+            raise HTTPError(429, "Fact retrieval busy") from None
+        try:
+            return project(await retrieve(name, spec, arguments))
+        except (FactRejected, FactResultError, FactTransportError):
+            raise HTTPError(
+                502, "Fact retrieval failed; check local configuration and provider"
+            ) from None
+        except InputError:
+            raise HTTPError(400, "Invalid fact arguments") from None
+        finally:
+            self.fact_slots.release()
 
     async def dynamic_teams(self, request: Request) -> object:
         """Return dynamic workflow preparation state."""

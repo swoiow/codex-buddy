@@ -29,13 +29,9 @@ class EventRepository:
     def __init__(
         self, db: Connection, transaction: Callable[[], AbstractContextManager[None]]
     ) -> None:
-        """Bind the shared connection and initialize the event schema."""
+        """Bind the shared connection; schema is owned by Database.initialize()."""
         self.db = db
         self.transaction = transaction
-        self.db.execute("""CREATE TABLE IF NOT EXISTS events (
-            seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
-            session TEXT NOT NULL, body TEXT NOT NULL)""")
-        self.db.commit()
 
     def append(self, event: Event) -> StoredEvent:
         """Commit an event idempotently and return its assigned sequence."""

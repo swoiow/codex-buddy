@@ -214,3 +214,48 @@ def test_recovery_block_preserves_reusable_identity_and_prevents_new_work(tmp_pa
             store.close()
 
     asyncio.run(scenario())
+
+
+from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
+from codex_buddy.domain.errors import DomainError, SessionConflict
+
+
+def test_session_request_errors_use_session_domain_and_null_selection_is_none():
+    payload = {
+        "id": str(uuid4()),
+        "name": "Research",
+        "workspace_id": "learning",
+        "selection": None,
+    }
+    assert SessionCreateRequest.from_payload(payload).selection is None
+    with pytest.raises(SessionConflict):
+        SessionCreateRequest.from_payload({**payload, "name": "  "})
+    with pytest.raises(SessionConflict):
+        SessionCreateRequest.from_payload({**payload, "id": "not-a-uuid"})
+    with pytest.raises(SessionConflict):
+        SessionCreateRequest.from_payload({**payload, "workspace_id": "bad id!!"})
+
+
+def test_binding_records_reject_wrong_typed_fields():
+    with pytest.raises(DomainError):
+        BindingOwner(kind="session", owner_id="s1")
+    with pytest.raises(DomainError):
+        BindingOwner(kind=OwnerKind.SESSION, owner_id="")
+    with pytest.raises(DomainError):
+        RuntimeBinding(
+            owner=BindingOwner(kind=OwnerKind.SESSION, owner_id="s1"),
+            thread_id="",
+            runtime_url="http://127.0.0.1:1",
+            workspace_id=None,
+            workspace_root="/tmp",
+            execution_mode=ExecutionMode.NATIVE,
+        )
+    with pytest.raises(DomainError):
+        RuntimeBinding(
+            owner=BindingOwner(kind=OwnerKind.SESSION, owner_id="s1"),
+            thread_id="t1",
+            runtime_url="http://127.0.0.1:1",
+            workspace_id=None,
+            workspace_root="/tmp",
+            execution_mode="native",
+        )

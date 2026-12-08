@@ -28,12 +28,14 @@ class TurnCommand:
         if (
             not isinstance(self.thread_id, str)
             or not isinstance(self.turn_id, str)
-            or not self.thread_id
-            or not self.turn_id
+            or not 0 < len(self.thread_id) <= 256
+            or not 0 < len(self.turn_id) <= 256
         ):
             raise TurnConflict("Thread and turn identifiers required")
         if not isinstance(self.action, TurnAction):
             raise TurnConflict("Unsupported turn control")
+        if self.action is TurnAction.INTERRUPT and self.text is not None:
+            raise TurnConflict("Interrupt cannot carry steering text")
         if self.action is TurnAction.STEER and (
             not isinstance(self.text, str) or not 0 < len(self.text.strip()) <= 16000
         ):

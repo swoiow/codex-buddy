@@ -245,7 +245,7 @@ class ThreadProvisioning:
             allowed = False
         if not allowed:
             with self.transaction():
-                self.repository.state(workflow, "uncertain")
+                self.repository.state(workflow, "uncertain", expected="queued")
             return
         allocations = self.repository.allocations(workflow)
         queued = {item.step for item in allocations if item.state == "queued"}
@@ -298,15 +298,15 @@ class ThreadProvisioning:
                     commit=False,
                     assignments=(team.composition.assignment_metadata() if team else None),
                 )
-                self.repository.state(workflow, "submitted")
+                self.repository.state(workflow, "submitted", expected="queued")
         except DomainError:
             with self.transaction():
-                self.repository.state(workflow, "failed")
+                self.repository.state(workflow, "failed", expected="queued")
 
     def _mark_uncertain(self, workflow: str, step: str) -> None:
         with self.transaction():
             self.repository.allocation_state(workflow, step, "uncertain")
-            self.repository.state(workflow, "uncertain")
+            self.repository.state(workflow, "uncertain", expected="queued")
 
     def mark_recovery_blocked(self, thread: str, reason: str) -> None:
         """Persist recovery failure without changing job history."""

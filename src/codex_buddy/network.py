@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from cells.cli import Argument, ArgumentSpec
 
 
-DEFAULT_API_PORT = 32009
-DEFAULT_WEB_PORT = 32010
+DEFAULT_API_PORT = 32102
+DEFAULT_WEB_PORT = 32103
 
 
 def validate_tcp_port(port: int) -> None:

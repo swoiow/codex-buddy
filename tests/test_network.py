@@ -48,14 +48,14 @@ def test_hook_and_browser_use_distinct_configured_ports(monkeypatch, ports):
 
 
 def test_port_conflicts_and_invalid_values(monkeypatch):
-    monkeypatch.setenv("BUDDY_WEB_PORT", "32009")
+    monkeypatch.setenv("BUDDY_WEB_PORT", "32102")
     with pytest.raises(ValueError):
         LocalPorts.load()
     monkeypatch.setenv("BUDDY_WEB_PORT", "65536")
     with pytest.raises(ValueError):
         LocalPorts.load()
-    monkeypatch.setenv("BUDDY_WEB_PORT", "32010")
-    monkeypatch.setenv("BUDDY_APP_SERVER_URL", "ws://127.0.0.1:32009")
+    monkeypatch.setenv("BUDDY_WEB_PORT", "32103")
+    monkeypatch.setenv("BUDDY_APP_SERVER_URL", "ws://127.0.0.1:32102")
     monkeypatch.setenv("BUDDY_THREAD_ID", "dedicated")
     with pytest.raises(ValueError):
         Config.load()
@@ -63,13 +63,13 @@ def test_port_conflicts_and_invalid_values(monkeypatch):
 
 def test_origin_admission_and_explicit_override(monkeypatch):
     origins = Config.load().origins
-    assert origin_allowed([(b"origin", b"http://127.0.0.1:32010")], origins)
-    assert origin_allowed([(b"Origin", b"http://localhost:32010")], origins)
+    assert origin_allowed([(b"origin", b"http://127.0.0.1:32103")], origins)
+    assert origin_allowed([(b"Origin", b"http://localhost:32103")], origins)
     assert not origin_allowed([(b"origin", b"http://localhost:5173")], origins)
     assert not origin_allowed([], origins)
-    assert not origin_allowed([(b"origin", b"http://localhost:32010")] * 2, origins)
+    assert not origin_allowed([(b"origin", b"http://localhost:32103")] * 2, origins)
     assert not origin_allowed([(b"origin", b"https://foreign.example")], origins)
     monkeypatch.setenv("BUDDY_ORIGINS", "https://buddy.example")
     origins = Config.load().origins
     assert origin_allowed([(b"origin", b"https://buddy.example")], origins)
-    assert not origin_allowed([(b"origin", b"http://localhost:32010")], origins)
+    assert not origin_allowed([(b"origin", b"http://localhost:32103")], origins)

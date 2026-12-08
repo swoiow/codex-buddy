@@ -88,6 +88,57 @@ def test_catalog_pagination_and_hidden_model_filter():
     asyncio.run(scenario())
 
 
+def test_truthy_hidden_never_surfaces_and_default_stays_strict():
+    async def scenario():
+        async def request(_method, _params):
+            return {
+                "data": [
+                    {"model": "int-hidden", "hidden": 1},
+                    {"model": "str-hidden", "hidden": "true"},
+                    {"model": "visible", "hidden": False, "isDefault": 1},
+                    {"model": "real-default", "isDefault": True},
+                ],
+                "nextCursor": None,
+            }
+
+        models = {item.model: item for item in await read_models(request, None)}
+        assert set(models) == {"visible", "real-default"}
+        assert models["visible"].default is False
+        assert models["real-default"].default is True
+
+    asyncio.run(scenario())
+
+
+def test_fresh_read_does_not_wait_for_other_provider_discovery():
+    async def scenario():
+        calls = []
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def discover(provider):
+            calls.append(provider)
+            if provider == "slow":
+                started.set()
+                await release.wait()
+            return (ModelEntry(model=provider + "-model", label=provider),)
+
+        catalog = ModelCatalog(("fast", "slow"), discover, ttl=60)
+        await catalog.list("fast")
+        slow = asyncio.create_task(catalog.list("slow"))
+        await asyncio.wait_for(started.wait(), 1)
+        # The fresh "fast" entry is served without queueing on the lock the
+        # in-flight "slow" discovery holds.
+        fresh = await asyncio.wait_for(catalog.list("fast"), 1)
+        assert [item.model for item in fresh.models] == ["fast-model"]
+        # A concurrent miss for the same provider shares that one discovery.
+        slow_too = asyncio.create_task(catalog.list("slow"))
+        release.set()
+        await asyncio.gather(slow, slow_too)
+        assert calls.count("slow") == 1
+
+    asyncio.run(scenario())
+
+
 def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
     async def scenario():
         root = str(tmp_path.resolve())
@@ -230,3 +281,27 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
 def test_invalid_selection_is_not_silently_interpreted_as_runtime_default(payload):
     with pytest.raises(ValueError):
         ModelSelection.from_payload(payload)
+
+
+from codex_buddy.domain.models import validate_providers
+
+
+def test_validate_providers_rejects_bare_string_and_none():
+    with pytest.raises(ValueError):
+        validate_providers("openai")
+    with pytest.raises(ValueError):
+        validate_providers(None)
+    with pytest.raises(ValueError):
+        validate_providers(123)
+    validate_providers(["openai", "local"])
+    validate_providers(("openai",))
+
+
+from codex_buddy.domain.errors import CompositionError
+from codex_buddy.domain.roles import load_role_prompts
+
+
+def test_role_prompt_override_errors_are_plain_value_errors():
+    with pytest.raises(ValueError) as caught:
+        load_role_prompts({"operator": "  "})
+    assert not isinstance(caught.value, CompositionError)

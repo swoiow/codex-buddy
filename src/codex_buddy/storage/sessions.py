@@ -3,6 +3,7 @@
 from cells import json
 
 from codex_buddy.clock import utcnow
+from codex_buddy.domain.errors import SessionConflict
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import SessionCreateRequest, SessionRecord
 from codex_buddy.storage.database import Database
@@ -13,33 +14,12 @@ class SessionRepository:
     """Own session persistence and its activity read model."""
 
     def __init__(self, store: Database) -> None:
-        """Initialize session storage without executing native RPC."""
+        """Bind the shared connection only.
+
+        Schema and restart recovery are owned by Database.initialize() at
+        startup, never by this constructor.
+        """
         self.db = store.db
-        with self.db:
-            self.db.execute("""
-                CREATE TABLE IF NOT EXISTS managed_sessions (
-                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
-                    workspace_id TEXT NOT NULL, root TEXT NOT NULL,
-                    runtime_url TEXT NOT NULL, thread_id TEXT UNIQUE,
-                    state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
-                )
-            """)
-            if not any(
-                row[1] == "selection"
-                for row in self.db.execute("PRAGMA table_info(managed_sessions)")
-            ):
-                self.db.execute(
-                    "ALTER TABLE managed_sessions ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
-                )
-            if not any(
-                row[1] == "recovery_error"
-                for row in self.db.execute("PRAGMA table_info(managed_sessions)")
-            ):
-                self.db.execute("ALTER TABLE managed_sessions ADD COLUMN recovery_error TEXT")
-            self.db.execute(
-                "UPDATE managed_sessions SET state='uncertain',updated=? WHERE state='creating'",
-                (utcnow(),),
-            )
 
     @staticmethod
     def restore(row) -> SessionRecord:
@@ -121,11 +101,18 @@ class SessionRepository:
             ),
         )
 
-    def transition(self, key: str, state: str) -> None:
-        """Apply the service-selected durable state."""
-        self.db.execute(
-            "UPDATE managed_sessions SET state=?,updated=? WHERE id=?", (state, utcnow(), key)
+    def transition(self, key: str, state: str, *, expected: str) -> None:
+        """Apply the service-selected state only from its expected predecessor.
+
+        The predicate is folded into the UPDATE so check and write are atomic;
+        a row that moved on raises the SessionConflict the service expects.
+        """
+        result = self.db.execute(
+            "UPDATE managed_sessions SET state=?,updated=? WHERE id=? AND state=?",
+            (state, utcnow(), key, expected),
         )
+        if result.rowcount != 1:
+            raise SessionConflict("Session state changed before the transition applied")
 
     def bind(self, key: str, thread: str) -> None:
         """Persist the successful external allocation exactly once."""

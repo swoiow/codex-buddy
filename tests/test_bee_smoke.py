@@ -26,7 +26,10 @@ def test_read_only_http():
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
-                assert (await client.get("/health")).json()["mode"] == "read-only"
+                health = (await client.get("/health")).json()
+                assert health["mode"] == "read-only"
+                # Unauthenticated health must not disclose managed thread IDs.
+                assert "managed_threads" not in health
                 event = {"id": str(uuid4()), "source": "hook", "kind": "Stop", "session_id": "s"}
                 assert (await client.post("/api/v1/hooks", json=event)).status_code == 401
                 response = await client.post(
@@ -556,7 +559,9 @@ def test_http_error_boundary_preserves_internal_failures(monkeypatch):
                 }
                 assert (await client.post(path, json=command)).status_code == 200
                 conflicting = {**command, "prompt": "Conflicting task"}
-                assert (await client.post(path, json=conflicting)).status_code == 400
+                # An idempotency conflict is a JobConflict, which the S-M1
+                # error mapping now classifies as 409, not malformed 400.
+                assert (await client.post(path, json=conflicting)).status_code == 409
 
                 def broken_enqueue(self, request):
                     raise AttributeError("Injected programming failure")

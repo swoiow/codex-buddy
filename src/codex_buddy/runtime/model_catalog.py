@@ -58,7 +58,9 @@ async def read_models(request: ModelRequest, provider: str | None) -> tuple[Mode
         for item in page["data"]:
             if not isinstance(item, dict):
                 raise RuntimeProtocolError("Invalid model entry")
-            if item.get("hidden") is True:
+            # Fail closed on visibility: a truthy non-boolean `hidden`
+            # (1, "true") must never surface a model the server meant to hide.
+            if item.get("hidden"):
                 continue
             model = item.get("model")
             if not isinstance(model, str) or not 0 < len(model) <= 200:
@@ -67,6 +69,9 @@ async def read_models(request: ModelRequest, provider: str | None) -> tuple[Mode
             result[model] = ModelEntry(
                 model=model,
                 label=label[:200] if isinstance(label, str) and label else model,
+                # Default stays strict by contrast: promoting a model to the
+                # default is an affirmative choice, so only a real boolean
+                # true may do it; a truthy encoding must not.
                 default=item.get("isDefault") is True,
             )
         cursor = page.get("nextCursor")
@@ -109,6 +114,13 @@ class ModelCatalog:
         """Share discovery calls and never publish incomplete results."""
         if provider is not None and provider not in self.providers:
             raise RuntimeAuthorityError("Provider is not authorized")
+        # Double-checked freshness: a cache-fresh read must not queue behind
+        # another provider's (up to 15s) discovery on the shared lock, while
+        # concurrent misses for the same provider still share one discovery
+        # via the re-check inside the lock.
+        models = self._fresh(provider)
+        if models is not None:
+            return ProviderCatalog(provider=provider, models=models)
         async with self.lock:
             models = self._fresh(provider)
             if models is None:

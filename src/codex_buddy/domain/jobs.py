@@ -64,6 +64,31 @@ class JobRecord:
     kind: JobKind
     assignment: AssignmentMetadata | None
 
+    def __post_init__(self) -> None:
+        """Reject restored rows whose identity or enum fields have wrong types."""
+        if (
+            type(self.id) is not UUID
+            or not isinstance(self.session, str)
+            or not self.session
+            or not isinstance(self.transport, JobTransport)
+            or not isinstance(self.role, str)
+            or self.role not in DEFAULT_ROLE_PROMPTS
+            or not isinstance(self.prompt, str)
+            or not isinstance(self.due, str)
+            or not isinstance(self.dependencies, tuple)
+            or any(type(dep) is not UUID for dep in self.dependencies)
+            or not (self.after_turn is None or isinstance(self.after_turn, str))
+            or not isinstance(self.state, JobState)
+            or not (self.turn is None or isinstance(self.turn, str))
+            or not (self.evidence is None or isinstance(self.evidence, str))
+            or not isinstance(self.created, str)
+            or not (self.workflow is None or type(self.workflow) is UUID)
+            or not isinstance(self.completion_policy, CompletionPolicy)
+            or not isinstance(self.kind, JobKind)
+            or not (self.assignment is None or isinstance(self.assignment, AssignmentMetadata))
+        ):
+            raise JobConflict("Invalid restored job record")
+
     def to_dict(self) -> dict[str, object]:
         """Preserve the existing job wire contract with JSON-encoded column fields."""
         return {
@@ -131,8 +156,9 @@ class HandoffRecord:
         }
         if self.assignment is not None:
             data["assignment"] = self.assignment
-        if self.turn_id is not None:
+        if self.thread_id is not None:
             data["thread_id"] = self.thread_id
+        if self.turn_id is not None:
             data["turn_id"] = self.turn_id
         if self.result is not None:
             data["result"] = self.result
@@ -297,6 +323,8 @@ def render_prompt(
     """Compose an authorized job and predecessor evidence without parsing wire data."""
     if job.kind is JobKind.PLANNER:
         return job.prompt
+    if job.assignment is None and job.role not in role_prompts:
+        raise JobConflict("Unknown job role")
     context = encode(handoff)
     role_context = (
         "" if job.assignment is not None else f" | role: {job.role}\n{role_prompts[job.role]}"
