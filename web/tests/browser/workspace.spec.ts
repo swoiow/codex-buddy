@@ -654,6 +654,15 @@ test('role assets are explicit copies and revisions do not implicitly execute',a
   await expect(page.getByTestId('profile-save-revision')).toBeDisabled()
   expect(model.profileSaves).toHaveLength(2)
   expect(model.profiles[0].revision).toBe(2)
+  await page.getByTestId('profile-name').fill('Historical coach copy')
+  await page.getByTestId('profile-save-new').click()
+  await expect.poll(()=>model.profiles.length).toBe(2)
+  const copy=model.profiles.find(item=>item.id!==id)!
+  expect(copy.revision).toBe(1)
+  expect(copy.content).toEqual(model.profileHistory.get(id+':1')!.content)
+  expect(model.profiles.find(item=>item.id===id)?.revision).toBe(2)
+  expect(model.profileSaves.at(-1)?.expected_revision).toBe(0)
+  expect(model.plans).toHaveLength(0)
 })
 
 test('team asset import remaps identities and strips execution context before authorization',async({page})=>{
@@ -725,13 +734,24 @@ test('AI planning proposal remains a draft until independent plan authorization'
   expect(model.plans).toHaveLength(0)
   await expect(page.getByTestId('planner-result')).toBeVisible()
   const item=model.planning[0]
-  item.state='invalid'
-  await page.getByTestId('planner-refresh').click()
-  await expect(page.getByTestId('planner-import')).toHaveCount(0)
+  for(const state of ['invalid','failed','uncertain','cancelled','unavailable'] as const){
+    item.state=state
+    await page.getByTestId('planner-refresh').click()
+    await expect(page.getByTestId('planner-import')).toHaveCount(0)
+    expect(model.plans).toHaveLength(0)
+    expect(model.planningRequests).toHaveLength(1)
+  }
   item.state='proposed'
   item.digest='a'.repeat(64)
   item.proposal={rationale:'One coach',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'practice',agent_id:'agent',stage:'Practice',task:'Practice speaking',acceptance:['Example'],depends_on:[]}]}
   await page.getByTestId('planner-refresh').click()
+  await expect(page.getByTestId('planner-import')).toBeEnabled()
+  model.captureText=false
+  await expect(page.getByTestId('planning-panel')).toHaveCount(0,{timeout:7000})
+  expect(model.plans).toHaveLength(0)
+  model.captureText=true
+  await expect(page.getByTestId('planning-panel')).toBeVisible({timeout:7000})
+  await page.getByTestId('planner-request').selectOption(item.request.id)
   await expect(page.getByTestId('planner-import')).toBeEnabled()
   await page.getByTestId('planner-import').click()
   await expect(page.getByTestId('plan-agent')).toHaveCount(1)
@@ -756,10 +776,10 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   const model=await fixture(page)
   model.revisionsEnabled=true
   const workflow='revision-fixture'
-  const plan:ExecutionPlan={id:workflow,version:2,workspace_id:'alpha',objective:'Practice',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'first',agent_id:'agent',stage:'First',task:'Accepted task',acceptance:['Example'],depends_on:[]},{id:'second',agent_id:'agent',stage:'Second',task:'Future task',acceptance:['Feedback'],depends_on:['first']}]}
+  const plan:ExecutionPlan={id:workflow,version:2,workspace_id:'alpha',objective:'Practice',roles:[{id:'coach',name:'Coach',base_prompt:'Teach'}],agents:[{id:'agent',role_id:'coach'}],assignments:[{id:'first',agent_id:'agent',stage:'First',task:'Accepted task',acceptance:['Example'],depends_on:[]},{id:'second',agent_id:'agent',stage:'Second',task:'Future task',acceptance:['Feedback'],depends_on:['first']},{id:'third',agent_id:'agent',stage:'Third',task:'Obsolete work',acceptance:['Old output'],depends_on:['second']}]}
   model.workflows.push({id:workflow,workspace_id:'alpha',state:'submitted',plan_revision:1,held:false,threads:[]})
   model.revisionHistory.set(1,{revision:1,plan,request:null,evidence:[]})
-  model.revision={plan,revision:1,held:false,boundary:'boundary-1',can_revise:false,can_resume:false,stages:[{id:'first',job_id:'accepted-job',state:'accepted',turn:'first-turn',evidence:'Verified example'},{id:'second',job_id:'queued-job',state:'queued',turn:null,evidence:null}],history:[{revision:1,created:now,reason:'Original'}]}
+  model.revision={plan,revision:1,held:false,boundary:'boundary-1',can_revise:false,can_resume:false,stages:[{id:'first',job_id:'accepted-job',state:'accepted',turn:'first-turn',evidence:'Verified example'},{id:'second',job_id:'queued-job',state:'queued',turn:null,evidence:null},{id:'third',job_id:'obsolete-job',state:'queued',turn:null,evidence:null}],history:[{revision:1,created:now,reason:'Original'}]}
   await page.goto('/')
   await unlock(page)
   await page.getByTestId('task-row-'+workflow).click()
@@ -779,7 +799,15 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   await page.getByTestId('revision-edit').click()
   await expect(page.getByTestId('revision-locked-stage')).toHaveCount(1)
   await expect(page.getByTestId('revision-locked-stage').getByTestId('revision-task')).toHaveCount(0)
-  await page.getByTestId('revision-future-stage').getByTestId('revision-task').fill('Revise future work')
+  await page.getByTestId('revision-future-stage').first().getByTestId('revision-task').fill('Revise future work')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByTestId('revision-future-stage').nth(1).getByTestId('revision-remove').click()
+  await page.getByTestId('revision-add').click()
+  const replacement=page.getByTestId('revision-future-stage').nth(1)
+  await replacement.getByTestId('revision-stage').fill('Replacement')
+  await replacement.getByTestId('revision-task').fill('Verify the revised deliverable')
+  await replacement.getByTestId('revision-acceptance').fill('Independent test evidence')
+  await expect(replacement.getByTestId('revision-required-dependency')).toBeChecked()
   await page.getByTestId('revision-reason').fill('Use reviewed example')
   await page.getByTestId('revision-preview').click()
   await expect(page.getByTestId('revision-preview-panel')).toBeVisible()
@@ -790,6 +818,10 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   expect(model.revisionRequests[0].boundary).toBe('boundary-fresh')
   expect(model.revisionRequests[0].assignments[0]).toEqual(plan.assignments[0])
   expect(model.revisionRequests[0].assignments[1].task).toBe('Revise future work')
+  const added=model.revisionRequests[0].assignments[2]
+  expect(added.id).not.toBe('third')
+  expect(added.depends_on).toEqual(['second'])
+  expect(model.revisionRequests[0].assignments.some(item=>item.id==='third')).toBe(false)
   expect(model.revision?.held).toBe(true)
   expect(model.revisionControls).toEqual(['hold'])
   await page.getByTestId('revision-history-open').click()
@@ -798,6 +830,8 @@ test('revision preserves accepted stages and requires separate hold, authorizati
   await expect(page.getByTestId('revision-history-result')).toBeVisible()
   await expect(page.getByTestId('revision-diff-first').getByTestId('revision-change-unchanged')).toBeVisible()
   await expect(page.getByTestId('revision-diff-second').getByTestId('revision-change-modified')).toBeVisible()
+  await expect(page.getByTestId('revision-diff-third').getByTestId('revision-change-removed')).toBeVisible()
+  await expect(page.getByTestId('revision-diff-'+added.id).getByTestId('revision-change-added')).toBeVisible()
   expect(model.revisionRequests).toHaveLength(1)
   await expect(page.getByTestId('revision-resume')).toBeEnabled()
   page.once('dialog',dialog=>dialog.accept())
