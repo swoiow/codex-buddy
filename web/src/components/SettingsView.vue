@@ -1,27 +1,136 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useConnectionStore } from '../stores/connection'
-import { useOperatorStore } from '../stores/operator'
-import { useObserverStore } from '../stores/observer'
-import FactPanel from './FactPanel.vue'
-import StatusPill from './StatusPill.vue'
-import ThreadControls from './ThreadControls.vue'
-const connection=useConnectionStore()
-const operator=useOperatorStore()
-const observer=useObserverStore()
-const observerToken=ref('')
-function connect(){observer.connect(observerToken.value);observerToken.value=''}
+import { ref } from "vue";
+import { useConnectionStore } from "../stores/connection";
+import { useOperatorStore } from "../stores/operator";
+import { useObserverStore } from "../stores/observer";
+import FactPanel from "./FactPanel.vue";
+import StatusPill from "./StatusPill.vue";
+import ThreadControls from "./ThreadControls.vue";
+const connection = useConnectionStore();
+const operator = useOperatorStore();
+const observer = useObserverStore();
+const observerToken = ref("");
+function connect() {
+  observer.connect(observerToken.value);
+  observerToken.value = "";
+}
 </script>
 <template>
   <div class="grid gap-4 lg:grid-cols-2">
-    <section class="panel grid gap-3 self-start"><h2 class="title">Connection & credentials</h2><div class="flex justify-between items-center"><span>Backend</span><StatusPill :state="connection.status"/></div><div class="flex justify-between items-center"><span>Server mode</span><StatusPill :state="connection.writeEnabled?'ready':'idle'" :label="connection.status==='online'?(connection.health?.mode||'Unknown'):'Unavailable'"/></div><p class="help">Same-origin API and WebSocket. Tokens remain in browser memory, not local storage.</p><button class="btn" data-testid="check-backend" @click="connection.refresh()">Check backend</button>
-      <div class="border-t border-line pt-3"><div class="flex justify-between items-center gap-2 mb-3"><h3 class="section-title">Observer</h3><StatusPill :state="observer.status"/></div>
-      <form class="grid gap-2" @submit.prevent="connect"><label class="field">Observer token<input data-testid="observer-token" v-model="observerToken" type="password" autocomplete="off" required placeholder="BUDDY_READ_TOKEN"></label><div class="flex flex-wrap gap-2"><button data-testid="connect-observer" class="btn btn-primary" :disabled="!observerToken.trim()||connection.status!=='online'">Connect observer</button><button data-testid="disconnect-observer" class="btn" type="button" @click="observer.disconnect()">Disconnect</button><button data-testid="clear-observer" class="btn" type="button" @click="observer.clear()">Clear buffer</button></div></form>
-      <p v-if="observer.detail" class="help mt-2" role="status">{{observer.detail}}</p><p class="help mt-2">The operator token is separate; it cannot authenticate the event stream.</p></div>
-      <div v-if="operator.hasSession" class="border-t border-line pt-3"><h3 class="section-title mb-2">Operator</h3><button data-testid="lock-operator" class="btn" @click="operator.lock()">Lock operator</button></div>
+    <section class="panel grid gap-3 self-start">
+      <h2 class="title">Connection & credentials</h2>
+      <div class="flex justify-between items-center">
+        <span>Backend</span><StatusPill :state="connection.status" />
+      </div>
+      <div class="flex justify-between items-center">
+        <span>Server mode</span
+        ><StatusPill
+          :state="connection.writeEnabled ? 'ready' : 'idle'"
+          :label="
+            connection.status === 'online'
+              ? connection.health?.mode || 'Unknown'
+              : 'Unavailable'
+          "
+        />
+      </div>
+      <p class="help">
+        Same-origin API and WebSocket. Tokens remain in browser memory, not
+        local storage.
+      </p>
+      <button
+        class="btn"
+        data-testid="check-backend"
+        @click="connection.refresh()"
+      >
+        Check backend
+      </button>
+      <div class="border-t border-line pt-3">
+        <div class="flex justify-between items-center gap-2 mb-3">
+          <h3 class="section-title">Observer</h3>
+          <StatusPill :state="observer.status" />
+        </div>
+        <form class="grid gap-2" @submit.prevent="connect">
+          <label class="field"
+            >Observer token<input
+              data-testid="observer-token"
+              v-model="observerToken"
+              type="password"
+              autocomplete="off"
+              required
+              placeholder="BUDDY_READ_TOKEN"
+          /></label>
+          <div class="flex flex-wrap gap-2">
+            <button
+              data-testid="connect-observer"
+              class="btn btn-primary"
+              :disabled="
+                !observerToken.trim() || connection.status !== 'online'
+              "
+            >
+              Connect observer</button
+            ><button
+              data-testid="disconnect-observer"
+              class="btn"
+              type="button"
+              @click="observer.disconnect()"
+            >
+              Disconnect</button
+            ><button
+              data-testid="clear-observer"
+              class="btn"
+              type="button"
+              @click="observer.clear()"
+            >
+              Clear buffer
+            </button>
+          </div>
+        </form>
+        <p v-if="observer.detail" class="help mt-2" role="status">
+          {{ observer.detail }}
+        </p>
+        <p class="help mt-2">
+          The operator token is separate; it cannot authenticate the event
+          stream.
+        </p>
+      </div>
+      <div v-if="operator.hasSession" class="border-t border-line pt-3">
+        <h3 class="section-title mb-2">Operator</h3>
+        <button
+          data-testid="lock-operator"
+          class="btn"
+          @click="operator.lock()"
+        >
+          Lock operator
+        </button>
+      </div>
     </section>
-    <ThreadControls v-if="operator.hasSession"/>
-    <section v-if="operator.capabilities" class="panel grid gap-3 lg:col-span-2"><h2 class="title">Authorized workspaces</h2><p class="help">Configured on the server. New threads are independent and read-only; filesystem paths are not exposed.</p><div v-if="!operator.capabilities.workspaces.length" class="empty">No workspace roots configured.</div><div v-for="item in operator.capabilities.workspaces" :key="item.id" class="flex justify-between items-center rounded-lg border border-line p-3"><span>{{item.label}}</span><StatusPill state="idle" :label="item.policy"/></div><p class="help">Model selection is available for new workspace threads when enabled; explicit provider IDs are deployment-owned. Schedule editing is not yet available.</p></section>
-    <FactPanel v-if="operator.hasSession" class="lg:col-span-2"/>
+    <ThreadControls v-if="operator.hasSession" />
+    <section
+      v-if="operator.capabilities"
+      class="panel grid gap-3 lg:col-span-2"
+    >
+      <h2 class="title">Authorized workspaces</h2>
+      <p class="help">
+        Configured on the server. New threads are independent and read-only;
+        filesystem paths are not exposed.
+      </p>
+      <div v-if="!operator.capabilities.workspaces.length" class="empty">
+        No workspace roots configured.
+      </div>
+      <div
+        v-for="item in operator.capabilities.workspaces"
+        :key="item.id"
+        class="flex justify-between items-center rounded-lg border border-line p-3"
+      >
+        <span>{{ item.label }}</span
+        ><StatusPill state="idle" :label="item.policy" />
+      </div>
+      <p class="help">
+        Model selection is available for new workspace threads when enabled;
+        explicit provider IDs are deployment-owned. Schedule editing is not yet
+        available.
+      </p>
+    </section>
+    <FactPanel v-if="operator.hasSession" class="lg:col-span-2" />
   </div>
 </template>
