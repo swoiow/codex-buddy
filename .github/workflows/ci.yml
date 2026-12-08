@@ -3,7 +3,7 @@ name: Codex Buddy CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -17,6 +17,8 @@ concurrency:
 jobs:
   source:
     runs-on: self-hosted
+    # @AI/HUMAN Self-hosted runners execute checked-out code: fork PR code must never run here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - run: python -m pip install ruff
       - run: python -m compileall -q src tests
       - name: Ruff lint
@@ -36,6 +38,8 @@ jobs:
   unit:
     name: Public unit / Python 3.14
     runs-on: self-hosted
+    # @AI/HUMAN Self-hosted runners execute checked-out code: fork PR code must never run here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -43,10 +47,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - name: Install public dependencies and Buddy without private Bee
         run: |
-          python -m pip install 'cells-json>=0.3.2,<0.4' 'websockets>=14' 'croniter>=6,<7' 'pytest>=8'
+          python -m pip install 'cells-json>=0.3.2,<0.4' 'cells-cli>=0.2.1,<0.3' 'websockets>=14' 'croniter>=6,<7' 'httpx2>=2' 'mcp>=2.3,<3' 'pytest>=8'
           python -m pip install --no-deps -e .
       - name: Unit suite (Bee integration deliberately separate)
         run: |
@@ -62,6 +66,8 @@ jobs:
 
   web:
     runs-on: self-hosted
+    # @AI/HUMAN Self-hosted runners execute checked-out code: fork PR code must never run here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -69,7 +75,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.19.0'
+          node-version: "24.19.0"
       - working-directory: web
         run: |
           npm install --no-audit --no-fund
@@ -90,6 +96,8 @@ jobs:
 
   wheel:
     runs-on: self-hosted
+    # @AI/HUMAN Self-hosted runners execute checked-out code: fork PR code must never run here.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -97,14 +105,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - run: |
           python -m pip install build twine
           python -m build --wheel --sdist
           python -m twine check dist/*
 
   required:
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [source, unit, web, wheel]
     runs-on: self-hosted
     timeout-minutes: 5

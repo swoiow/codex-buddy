@@ -4,13 +4,14 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.capabilities import capabilities
 from codex_buddy.config import Config
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.store import Store
-from codex_buddy.workspaces import select_workspace, workspace_catalog
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.domain.workspaces import WorkspaceSpec, select_workspace
+from codex_buddy.services.capabilities import capabilities
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
 
 
 def config(tmp_path):
@@ -27,8 +28,8 @@ def config(tmp_path):
         operator_token="o" * 32,
         app_server_url="ws://127.0.0.1:32008",
         workspaces=(
-            ("alpha", {"path": str(a), "label": "Alpha"}),
-            ("beta", {"path": str(b), "label": "Beta"}),
+            WorkspaceSpec(id="alpha", path=str(a), label="Alpha"),
+            WorkspaceSpec(id="beta", path=str(b), label="Beta"),
         ),
     )
 
@@ -36,7 +37,7 @@ def config(tmp_path):
 def test_catalog_authority_and_projection(tmp_path):
     cfg = config(tmp_path).validated()
     assert not cfg.managed_threads
-    catalog = workspace_catalog(cfg)
+    catalog = cfg.workspace_catalog
     assert select_workspace(catalog, {"workspace_id": "alpha"}) == str(
         (tmp_path / "alpha").resolve()
     )
@@ -55,7 +56,9 @@ def test_catalog_authority_and_projection(tmp_path):
     with pytest.raises(ValueError):
         replace(cfg, enable_write=False).validated()
     with pytest.raises(ValueError):
-        replace(cfg, workspaces=(("bad", {"path": "relative"}),)).validated()
+        replace(
+            cfg, workspaces=(WorkspaceSpec(id="bad", path="relative", label="Bad"),)
+        ).validated()
     with pytest.raises(ValueError):
         replace(cfg, dynamic_workspace=str(tmp_path / "alpha")).validated()
 
@@ -63,13 +66,13 @@ def test_catalog_authority_and_projection(tmp_path):
 def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
     async def run():
         cfg = config(tmp_path).validated()
-        catalog = workspace_catalog(cfg)
-        store = Store(":memory:")
+        catalog = cfg.workspace_catalog
+        store = Database(":memory:")
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog)
-            roots = {item["path"] for item in catalog.values()}
+            roots = {item.path for item in catalog.values()}
             manifests = [
                 {
                     "id": str(uuid4()),
@@ -80,7 +83,7 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
             ]
             for manifest in manifests:
                 path = select_workspace(catalog, manifest)
-                provision.enqueue(manifest, path)
+                provision.enqueue(WorkflowManifest.from_payload(manifest), path)
             calls = []
 
             async def create(path, selection):
@@ -99,13 +102,23 @@ def test_two_workspaces_share_one_provisioning_ledger(tmp_path):
                 thread = workflow["threads"][0]["thread_id"]
                 assert provision.active_threads(select_workspace(catalog, manifest)) == [thread]
             with pytest.raises(ValueError):
-                provision.enqueue(manifests[0], select_workspace(catalog, manifests[1]))
+                provision.enqueue(
+                    WorkflowManifest.from_payload(manifests[0]),
+                    select_workspace(catalog, manifests[1]),
+                )
             removed = {"id": str(uuid4()), "steps": manifests[0]["steps"]}
-            provision.enqueue(removed, catalog["alpha"]["path"])
-            await provision.advance({catalog["beta"]["path"]}, create)
+            provision.enqueue(WorkflowManifest.from_payload(removed), catalog["alpha"].path)
+            await provision.advance({catalog["beta"].path}, create)
             assert provision.get(removed["id"])["state"] == "uncertain"
             assert len(calls) == 2
         finally:
             store.close()
 
     asyncio.run(run())
+
+
+def test_execution_binding_does_not_create_a_second_catalog_entry(tmp_path):
+    cfg = config(tmp_path)
+    bound = replace(cfg, execution_root=cfg.workspace_catalog["alpha"].path)
+    assert bound.runtime_root == cfg.workspace_catalog["alpha"].path
+    assert bound.workspace_catalog == cfg.workspace_catalog

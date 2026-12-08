@@ -11,13 +11,34 @@ Keep one task ledger and one dispatch owner per session. Do not introduce
 a competing scheduler or generic RPC forwarding API. Use native Bee-ASGI
 lifespan and services.
 
+Do not nest functions without a concrete lexical-lifetime or callback requirement.
+Prefer named module functions or methods on a real state/resource owner; do not
+replace closures with a generic framework. Business functions and methods must
+state their parameter and return contracts and carry domain objects through
+callers, not merely annotate an unstructured dictionary. Mandatory dependencies
+use normal module imports; optional adapters must have an actual product need.
+
+Place business contracts in `domain/`, repositories and connection ownership
+in `storage/`, application orchestration in `services/`, native runtime
+adapters in `runtime/`, and hook entry points in `hooks/`. Keep the root
+package for application assembly, configuration and shared utilities.
+Domain modules must not import persistence, services or native runtime adapters.
+Persistence repositories own SQL and row restoration. Services own business
+decisions and use explicit transaction scopes spanning repositories when necessary.
+Do not pass a database connection or raw SQL rows between domain services.
+Translate external errors at the relevant adapter/decoder. Only explicitly
+classified transient transport failures may trigger reconnect; programming
+errors, rejected authority and malformed protocol responses must not become
+ordinary retry events. Cleanup may catch and re-raise failures without
+reclassifying them.
+
 ## Documentation
 
 Assign each subject one owner. The root README is the user entry;
 [docs/README.md](docs/README.md) is navigation; versionless
 `docs/contracts/*-CONTRACT.md` defines current behavior; `docs/adr/`
 records accepted architectural rationale. Maintainer procedures live in
-[.github/README.md](.github/README.md) and [tests/README.md](tests/README.md).
+[.github/GH-Action-README.md](.github/GH-Action-README.md) and [tests/README.md](tests/README.md).
 Do not put plans, drafts, development reports, CI histories, handoffs, risks
 or external research articles into formal documentation. Record them in
 Plan-X. Link to the authoritative owner instead of copying its rules.

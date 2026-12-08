@@ -12,7 +12,9 @@ pytest.importorskip("beeapi")
 httpx = pytest.importorskip("httpx")
 from codex_buddy.app import create_app
 from codex_buddy.config import Config
-from codex_buddy.store import encode
+from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.wire import encode
 
 
 def test_read_only_http():
@@ -24,7 +26,10 @@ def test_read_only_http():
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
-                assert (await client.get("/health")).json()["mode"] == "read-only"
+                health = (await client.get("/health")).json()
+                assert health["mode"] == "read-only"
+                # Unauthenticated health must not disclose managed thread IDs.
+                assert "managed_threads" not in health
                 event = {"id": str(uuid4()), "source": "hook", "kind": "Stop", "session_id": "s"}
                 assert (await client.post("/api/v1/hooks", json=event)).status_code == 401
                 response = await client.post(
@@ -230,7 +235,9 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                 app_server_url=f"ws://127.0.0.1:{port}",
                 capture_text=True,
                 enable_approvals=True,
-                workspaces=(("project", {"path": str(tmp_path.resolve())}),),
+                workspaces=(
+                    WorkspaceSpec(id="project", path=str(tmp_path.resolve()), label="Project"),
+                ),
             )
             app = create_app(cfg)
             await app.start()
@@ -458,6 +465,176 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
                     )
                     assert accepted.status_code == 200
                     assert (await report())["summary"]["job"]["state"] == "accepted"
+            finally:
+                await app.stop()
+
+    asyncio.run(scenario())
+
+
+def test_independent_application_lifespans_keep_credentials_and_events_isolated():
+    async def scenario():
+        first = create_app(Config(":memory:", "a" * 32, "b" * 32, ()))
+        second = create_app(Config(":memory:", "c" * 32, "d" * 32, ()))
+        await first.start()
+        try:
+            await second.start()
+            try:
+                async with (
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=first), base_url="http://first"
+                    ) as left,
+                    httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=second), base_url="http://second"
+                    ) as right,
+                ):
+                    for index in range(2):
+                        event = {
+                            "id": str(uuid4()),
+                            "source": "hook",
+                            "kind": "Stop",
+                            "session_id": "left",
+                        }
+                        left_auth = {"Authorization": "Bearer " + "a" * 32}
+                        right_auth = {"Authorization": "Bearer " + "c" * 32}
+                        rejected = await right.post("/api/v1/hooks", json=event, headers=left_auth)
+                        assert rejected.status_code == 401
+                        accepted = await left.post("/api/v1/hooks", json=event, headers=left_auth)
+                        assert accepted.status_code == 200
+                        assert accepted.json()["seq"] == index + 1
+                        if index == 1:
+                            accepted = await right.post(
+                                "/api/v1/hooks", json=event, headers=right_auth
+                            )
+                            assert accepted.status_code == 200
+                            assert accepted.json()["seq"] == 1
+            finally:
+                await second.stop()
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=first), base_url="http://first"
+            ) as left:
+                accepted = await left.post(
+                    "/api/v1/hooks",
+                    json={
+                        "id": str(uuid4()),
+                        "source": "hook",
+                        "kind": "Stop",
+                        "session_id": "left",
+                    },
+                    headers={"Authorization": "Bearer " + "a" * 32},
+                )
+                assert accepted.status_code == 200
+                assert accepted.json()["seq"] == 3
+        finally:
+            await first.stop()
+
+    asyncio.run(scenario())
+
+
+def test_http_error_boundary_preserves_internal_failures(monkeypatch):
+    async def scenario():
+        cfg = Config(
+            ":memory:",
+            "a" * 32,
+            "b" * 32,
+            ("http://127.0.0.1:5173",),
+            enable_write=True,
+            operator_token="c" * 32,
+        )
+        app = create_app(cfg)
+        await app.start()
+        try:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://test",
+                headers={"Authorization": "Bearer " + "c" * 32},
+            ) as client:
+                path = "/api/v1/jobs"
+                assert (await client.post(path, json=[])).status_code == 400
+                command = {
+                    "id": str(uuid4()),
+                    "session": "unmanaged",
+                    "prompt": "First task",
+                    "transport": "hook",
+                    "after_turn": "predecessor",
+                }
+                assert (await client.post(path, json=command)).status_code == 200
+                conflicting = {**command, "prompt": "Conflicting task"}
+                # An idempotency conflict is a JobConflict, which the S-M1
+                # error mapping now classifies as 409, not malformed 400.
+                assert (await client.post(path, json=conflicting)).status_code == 409
+
+                def broken_enqueue(self, request):
+                    raise AttributeError("Injected programming failure")
+
+                monkeypatch.setattr(Jobs, "enqueue", broken_enqueue)
+                response = await client.post(path, json={**command, "id": str(uuid4())})
+                assert response.status_code == 500
+                assert "Injected programming failure" not in response.text
+                assert len((await client.get(path)).json()["jobs"]) == 1
+        finally:
+            await app.stop()
+
+    asyncio.run(scenario())
+
+
+def test_blocked_dedicated_thread_parks_and_api_keeps_serving(tmp_path):
+    """A no-rollout dedicated thread is a visible state, not an API outage."""
+
+    async def scenario():
+        thread_id = str(uuid4())
+
+        async def runtime(ws):
+            async for raw in ws:
+                msg = json.loads(raw)
+                if "id" not in msg:
+                    continue
+                if msg["method"] == "thread/resume":
+                    response = {"error": {"code": -32600, "message": "no rollout found"}}
+                else:
+                    response = {"result": {}}
+                await ws.send(encode({"id": msg["id"], **response}))
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = Config(
+                str(tmp_path / "blocked.db"),
+                "h" * 32,
+                "r" * 32,
+                (),
+                enable_write=True,
+                operator_token="op" * 16,
+                app_server_url=f"ws://127.0.0.1:{port}",
+                thread_id=thread_id,
+            )
+            app = create_app(cfg)
+            await app.start()
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="http://test",
+                    headers={"Authorization": "Bearer " + "op" * 16},
+                ) as client:
+
+                    async def blocked():
+                        response = await client.get("/api/v1/threads")
+                        return response.json()
+
+                    # The supervisor reaches the blocked state and parks there.
+                    state = await wait_for(
+                        blocked, lambda value: thread_id in value["blocked_threads"]
+                    )
+                    assert "no rollout" in state["blocked_threads"][thread_id]
+
+                    # The rest of the API keeps serving: no blanket 503.
+                    health = await client.get("/health")
+                    assert health.status_code == 200
+                    assert health.json()["blocked_threads"] == 1
+                    # Unauthenticated health carries the count, never identities.
+                    assert thread_id not in health.text
+                    sessions = await client.get("/api/v1/sessions")
+                    assert sessions.status_code == 200
+                    jobs = await client.get("/api/v1/jobs")
+                    assert jobs.status_code == 200
             finally:
                 await app.stop()
 

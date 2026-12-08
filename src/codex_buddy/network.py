@@ -1,41 +1,59 @@
 """Local network defaults and exact browser-origin admission."""
 
 import os
-import re
+from dataclasses import dataclass
+
+from cells.cli import Argument, ArgumentSpec
 
 
-DEFAULT_API_PORT = 32009
-DEFAULT_WEB_PORT = 32010
+DEFAULT_API_PORT = 32102
+DEFAULT_WEB_PORT = 32103
 
 
-def port_from_env(name, default):
-    """Resolve an explicit TCP port without silently changing invalid input."""
-    value = os.getenv(name, str(default))
-    if not re.fullmatch(r"[0-9]+", value) or not 1 <= int(value) <= 65535:
-        raise ValueError(f"{name} must be a TCP port from 1 to 65535")
-    return int(value)
+def validate_tcp_port(port: int) -> None:
+    """Reject integer ports outside the TCP endpoint range."""
+    if not 1 <= port <= 65535:
+        raise ValueError("TCP port must be from 1 to 65535")
 
 
-def local_ports():
-    """Return distinct API and frontend development ports."""
-    api = port_from_env("BUDDY_API_PORT", DEFAULT_API_PORT)
-    web = port_from_env("BUDDY_WEB_PORT", DEFAULT_WEB_PORT)
-    if api == web:
-        raise ValueError("BUDDY_API_PORT and BUDDY_WEB_PORT must be distinct")
-    return api, web
+@dataclass(frozen=True, slots=True)
+class LocalPorts:
+    """Distinct loopback API and browser development endpoints."""
+
+    api: int
+    web: int
+
+    def __post_init__(self) -> None:
+        """Prevent the two services from binding the same endpoint."""
+        if self.api == self.web:
+            raise ValueError("BUDDY_API_PORT and BUDDY_WEB_PORT must be distinct")
+
+    @classmethod
+    def load(cls) -> "LocalPorts":
+        """Resolve typed environment settings with Cells-cli converters."""
+        return cls(
+            api=API_PORT.convert(os.getenv("BUDDY_API_PORT", str(DEFAULT_API_PORT))),
+            web=WEB_PORT.convert(os.getenv("BUDDY_WEB_PORT", str(DEFAULT_WEB_PORT))),
+        )
 
 
-def default_origins(web_port):
+API_PORT = ArgumentSpec("api_port", int, Argument(env="BUDDY_API_PORT", validate=validate_tcp_port))
+WEB_PORT = ArgumentSpec("web_port", int, Argument(env="BUDDY_WEB_PORT", validate=validate_tcp_port))
+
+
+def default_origins(web_port: int) -> tuple[str, str]:
     """Allow only the two explicit local browser names at the configured port."""
     return (f"http://127.0.0.1:{web_port}", f"http://localhost:{web_port}")
 
 
-def hook_base_url():
+def hook_base_url() -> str:
     """Use an explicit hook destination or the shared local API port."""
     override = os.getenv("BUDDY_URL")
     if override is not None:
         return override
-    return f"http://127.0.0.1:{port_from_env('BUDDY_API_PORT', DEFAULT_API_PORT)}"
+    return (
+        f"http://127.0.0.1:{API_PORT.convert(os.getenv('BUDDY_API_PORT', str(DEFAULT_API_PORT)))}"
+    )
 
 
 def origin_allowed(headers, allowed):

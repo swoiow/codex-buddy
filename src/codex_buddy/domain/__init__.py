@@ -1,0 +1,1 @@
+"""Codex Buddy domain package."""

@@ -6,17 +6,26 @@ from cells import json
 from websockets.asyncio.server import serve
 
 from codex_buddy.config import Config
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.rpc import (
+from codex_buddy.domain.binding import ExecutionMode
+from codex_buddy.domain.errors import RuntimeProtocolError, RuntimeTransportError, SessionConflict
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.runtime import provisioning as runtime_provisioning
+from codex_buddy.runtime import rpc
+from codex_buddy.runtime.provisioning import RuntimeOwners
+from codex_buddy.runtime.rpc import (
     RpcConnection,
     ThreadRuntime,
     create_workspace_thread,
+    run_connection,
     supervise_connection,
 )
-from codex_buddy.store import Store, encode
-from codex_buddy.turns import ThreadConnections
+from codex_buddy.runtime.turns import ThreadConnections
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode
 
 
 class Context:
@@ -82,12 +91,45 @@ def test_creator_connection_and_cancel_before_supervisor_starts(tmp_path):
     asyncio.run(scenario())
 
 
+def test_duplicate_owner_conflict_records_orphaned_native_thread(monkeypatch):
+    async def scenario():
+        closed = []
+
+        class Connection:
+            async def close(self):
+                closed.append(True)
+
+        async def allocate(*args, **kwargs):
+            return "thread-duplicate"
+
+        class Provisioning:
+            reserved_threads = frozenset()
+
+            def owns(self, _thread_id):
+                return True
+
+        monkeypatch.setattr(runtime_provisioning, "RpcConnection", lambda *a, **k: Connection())
+        monkeypatch.setattr(runtime_provisioning, "create_workspace_thread", allocate)
+        owners = RuntimeOwners(
+            Config(":memory:", "h" * 32, "r" * 32, ()), None, None, None, Provisioning(), None
+        )
+        with pytest.raises(SessionConflict):
+            await owners.create("/workspace")
+        # The local connection is closed, and the server-side thread that
+        # closing cannot delete is recorded for later reaping.
+        assert closed == [True]
+        assert owners.orphaned_threads == ["thread-duplicate"]
+        assert not owners.runtimes
+
+    asyncio.run(scenario())
+
+
 def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
     async def scenario():
         calls = []
         thread_id = str(uuid4())
         root = str(tmp_path.resolve())
-        catalog = {"test": {"path": root, "label": "Test"}}
+        catalog = {"test": WorkspaceSpec(id="test", path=root, label="Test")}
 
         async def runtime(ws):
             async for raw in ws:
@@ -114,7 +156,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                 thread_id=thread_id,
                 enable_write=True,
             )
-            store = Store(str(tmp_path / "runtime.db"))
+            store = Database(str(tmp_path / "runtime.db"))
             jobs = Jobs(store)
             evidence = TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
@@ -127,7 +169,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                 return thread_id
 
             try:
-                provision.enqueue(workflow, root)
+                provision.enqueue(WorkflowManifest.from_payload(workflow), root)
                 await provision.advance({root}, allocated)
                 await provision.advance({root}, allocated)
                 job = jobs.workflow_jobs(workflow["id"])[0]
@@ -139,7 +181,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                         jobs,
                         ThreadConnections(),
                         evidence=evidence,
-                        readonly_thread=True,
+                        mode=ExecutionMode.READ_ONLY,
                         on_blocked=provision.mark_recovery_blocked,
                     ),
                     3,
@@ -154,7 +196,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
             finally:
                 store.close()
 
-            store = Store(str(tmp_path / "runtime.db"))
+            store = Database(str(tmp_path / "runtime.db"))
             try:
                 jobs = Jobs(store)
                 TurnEvidence(store)
@@ -175,7 +217,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
     async def scenario():
         database = str(tmp_path / "binding.db")
         root = str(tmp_path.resolve())
-        catalog = {"test": {"path": root, "label": "Test"}}
+        catalog = {"test": WorkspaceSpec(id="test", path=root, label="Test")}
         url = "ws://127.0.0.1:32008"
         workflow = {
             "id": str(uuid4()),
@@ -185,12 +227,12 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
         async def create(workspace, selection):
             return "thread-original"
 
-        store = Store(database)
+        store = Database(database)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, catalog=catalog, runtime_url=url)
-            provision.enqueue(workflow, root)
+            provision.enqueue(WorkflowManifest.from_payload(workflow), root)
             await provision.advance({root}, create)
             await provision.advance({root}, create)
             binding = provision.binding_for_thread("thread-original")
@@ -201,7 +243,7 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
         finally:
             store.close()
 
-        store = Store(database)
+        store = Database(database)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -225,5 +267,112 @@ def test_workflow_binding_rejects_runtime_drift_and_unknown_provenance(tmp_path)
             assert not provision.get(workflow["id"])["runtime_available"]
         finally:
             store.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [AttributeError, TypeError, KeyError, RuntimeError, ValueError])
+def test_supervisor_does_not_retry_programming_errors(monkeypatch, failure):
+    async def scenario():
+        ctx = Context()
+        store = Database(":memory:")
+        cfg = Config(":memory:", "h" * 32, "r" * 32, ())
+        calls = []
+
+        async def fail(*args, **kwargs):
+            calls.append(1)
+            raise failure("fault")
+
+        monkeypatch.setattr(rpc, "run_connection", fail)
+        try:
+            with pytest.raises(failure):
+                await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
+            assert len(calls) == 1
+            assert not store.events.read()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_supervisor_retries_classified_transport_loss(monkeypatch):
+    async def scenario():
+        ctx = Context()
+        store = Database(":memory:")
+        cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned-thread")
+        calls = []
+
+        async def reconnect(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeTransportError("disconnect")
+            ctx.stopping = True
+
+        monkeypatch.setattr(rpc, "run_connection", reconnect)
+        try:
+            await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
+            assert len(calls) == 2
+            assert len(store.events.read()) == 1
+            assert store.events.read()[0]["kind"] == "connection/retry"
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_dead_prepared_reader_does_not_become_transport_retry():
+    async def scenario():
+        store = Database(":memory:")
+        cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned")
+        connection = RpcConnection(cfg)
+
+        async def failed_reader():
+            raise RuntimeProtocolError("Malformed native envelope")
+
+        connection.reader = asyncio.create_task(failed_reader())
+        await asyncio.gather(connection.reader, return_exceptions=True)
+        try:
+            with pytest.raises(RuntimeProtocolError):
+                await run_connection(
+                    Context(), cfg, store, Jobs(store), initial_connection=connection
+                )
+            assert not store.events.read()
+        finally:
+            store.close()
+
+    asyncio.run(scenario())
+
+
+def test_clean_native_close_is_classified_as_transport_loss():
+    async def scenario():
+        async def runtime(ws):
+            async for raw in ws:
+                message = json.loads(raw)
+                if "id" not in message:
+                    continue
+                result = {}
+                if message["method"] == "thread/resume":
+                    result = {"thread": {"id": "owned", "status": {"type": "idle"}}}
+                await ws.send(encode({"id": message["id"], "result": result}))
+                if message["method"] == "thread/resume":
+                    await ws.close()
+                    return
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = Config(
+                ":memory:",
+                "h" * 32,
+                "r" * 32,
+                (),
+                thread_id="owned",
+                app_server_url=f"ws://127.0.0.1:{port}",
+            )
+            store = Database(":memory:")
+            try:
+                with pytest.raises(RuntimeTransportError):
+                    await asyncio.wait_for(run_connection(Context(), cfg, store, Jobs(store)), 2)
+            finally:
+                store.close()
 
     asyncio.run(scenario())

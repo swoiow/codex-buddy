@@ -3,7 +3,7 @@
 # model_providers = ["openai", "custom_provider"]
 # BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
 database = "data/buddy.sqlite3"
-# Local ports: App Server 32008, Buddy API 32009, frontend 32010.
+# Local ports: App Server 32101, Buddy API 32102, frontend 32103.
 # Override Buddy ports in both launch environments: BUDDY_API_PORT, BUDDY_WEB_PORT.
 # Default origins follow BUDDY_WEB_PORT; only set an explicit list for custom ingress.
 # origins = "https://your-trusted-buddy-host.example"
@@ -16,7 +16,7 @@ request_timeout = 15
 # dynamic_workspace = "/absolute/path/to/project"  # legacy single default
 # Alternatively use the named workspace catalog below; no thread ID is needed for fresh threads.
 # Set distinct BUDDY_HOOK_TOKEN, BUDDY_READ_TOKEN and (write mode) BUDDY_OPERATOR_TOKEN.
-# app_server_url = "ws://127.0.0.1:32008"
+# app_server_url = "ws://127.0.0.1:32101"
 # thread_id = "DEDICATED_THREAD_ID"
 
 # Authorized read-only workspace roots; paths must be existing absolute directories.
@@ -49,3 +49,7 @@ request_timeout = 15
 # tool = "YOUR_VERIFIED_READ_TOOL"
 # token_env = "BUDDY_PLAN_X_READ_TOKEN"
 # Define facts.codatlas and facts.gad_mem independently if available.
+
+# Override packaged legacy routing prompts. Composed teams retain their own role instructions.
+# [roles]
+# auditor = "Review against the agreed contract; report evidence and limitations."

@@ -5,11 +5,34 @@
 With Node.js >=24.19.0 <25, from web/, run `npm install`, `npm run build`,
 `npx playwright install chromium`, then `npm run test:browser`.
 The Chromium tests use the built UI and controlled HTTP/WebSocket fixtures.
-They cover read-only gating, token failure, target selection, queue/review,
-ambiguous delivery, visual team dependencies, exact approval decisions,
-observer cursor replay, named workspace selection without an existing
-thread, reusable thread lifecycle, provider-scoped model selection and a phone viewport. These tests do not prove
-compatibility with a real Bee-ASGI or Codex runtime.
+They cover authority, read-only and offline gating, exact turn controls,
+Stop continuation selection, task cancellation and reconciliation, one-shot
+scheduling, static and dynamic team dependencies, approval restrictions,
+provider-scoped model selection, evidence and capture policy, fact references,
+immutable profile copies and stale edits, plan revision add/remove and history,
+bounded AI planning with capture revocation and unsuccessful proposals, observer
+controls, reusable session lifecycle, and phone-sized task, approval, composition
+and revision controls.
+These tests do not prove compatibility with a real Bee-ASGI or Codex runtime.
+
+## Browser contract integration
+
+In the authorized Bee environment, build the web client and install Chromium,
+then run from `web/`:
+
+```sh
+npm run test:browser:integration
+```
+
+The test launches a real Bee-ASGI server on loopback port 32119 and the built
+frontend on 32120 with an isolated temporary database and an ephemeral local
+controlled Codex WebSocket peer. No deployment credentials, existing database
+or real model inference are used. It exercises browser authentication, reusable
+thread allocation, task dispatch, evidence and independent review, and the real
+observer stream. A second scenario submits authenticated synthetic Hook events,
+selects the exact predecessor in the browser, and verifies one Stop claim and
+no replay through the actual HTTP endpoint. This does not execute the installed
+native CLI hooks, installed Codex or real MCP acceptance.
 
 ## Live acceptance
 
@@ -44,8 +67,8 @@ Before App Server testing, record `codex --version` and run
    DAG, accept architecture and analysis evidence, confirm frontend/backend
    concurrency and that the auditor waits for both accepted results.
 10. Fact adapters: configure a real read-only credential and tool per source,
-   verify negotiated MCP protocol and digest. Confirm retrieval does not
-   accept any task or store raw provider content.
+    verify negotiated MCP protocol and digest. Confirm retrieval does not
+    accept any task or store raw provider content.
 11. Remote deployment: use a private network/TLS, exact Origin allowlist and
     separate credentials; verify rejected unauthorized ingress and WS.
 

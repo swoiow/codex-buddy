@@ -1,7 +1,7 @@
 # External Facts Contract
 
-The optional `facts` package extra enables a Streamable HTTP MCP client
-for deployment-configured fact providers, such as Plan-X or Codatlas.
+The Streamable HTTP MCP client is installed with Buddy. Fact retrieval
+is enabled only for deployment-configured providers, such as Plan-X or Codatlas.
 The application server remains Bee-ASGI. Each provider specifies one
 allowlisted tool, a URL and, when required, a credential environment key
 in [the configuration](../../config.example.toml). Remote providers need

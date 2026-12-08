@@ -2,13 +2,21 @@
 
 import os
 import tomllib
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .jobs import ROLES
-from .models import validate_providers
-from .network import default_origins, local_ports
-from .workspaces import workspace_catalog
+from cells.cli import get_env
+
+from codex_buddy.domain.models import validate_providers
+from codex_buddy.domain.roles import load_role_prompts
+from codex_buddy.domain.workspaces import (
+    WorkspaceCatalog,
+    WorkspaceSpec,
+    build_workspace_catalog,
+    decode_workspace_specs,
+)
+from codex_buddy.network import LocalPorts, default_origins
 
 
 @dataclass(frozen=True)
@@ -24,26 +32,42 @@ class Config:
     operator_token: str = ""
     app_server_url: str = ""
     thread_id: str = ""
-    schedules: tuple = ()
+    schedules: tuple[Mapping[str, object], ...] = ()
     role_threads: tuple[tuple[str, str], ...] = ()
-    fact_providers: tuple = ()
+    fact_providers: tuple[tuple[str, object], ...] = ()
     enable_approvals: bool = False
     approval_timeout: int = 120
     request_timeout: int = 15
     dynamic_workspace: str = ""
-    workspaces: tuple = ()
-    model_providers: tuple = ()
+    workspaces: tuple[WorkspaceSpec, ...] = ()
+    model_providers: tuple[str, ...] = ()
+    role_prompts: Mapping[str, str] = field(default_factory=load_role_prompts)
+    workspace_catalog: WorkspaceCatalog = field(init=False, repr=False)
+    execution_root: str = ""
+
+    @property
+    def runtime_root(self) -> str:
+        """Return the bound runtime root, not a new deployment workspace declaration."""
+        return self.execution_root or self.dynamic_workspace
+
+    def __post_init__(self) -> None:
+        """Build the immutable workspace authority once for this configuration."""
+        object.__setattr__(
+            self,
+            "workspace_catalog",
+            build_workspace_catalog(self.workspaces, self.dynamic_workspace),
+        )
 
     @classmethod
-    def load(cls):
+    def load(cls) -> "Config":
         """Load explicit TOML settings and apply environment overrides."""
-        path = os.getenv("BUDDY_CONFIG")
+        path = get_env("BUDDY_CONFIG")
         doc = {}
         if path:
             with open(path, "rb") as f:
                 doc = tomllib.load(f)
         settings = doc.get("server", {})
-        api_port, web_port = local_ports()
+        ports = LocalPorts.load()
 
         def setting(key, default):
             return os.getenv("BUDDY_" + key.upper(), settings.get(key, default))
@@ -62,7 +86,7 @@ class Config:
             str(setting("read_token", "")),
             tuple(
                 x.strip()
-                for x in str(setting("origins", ",".join(default_origins(web_port)))).split(",")
+                for x in str(setting("origins", ",".join(default_origins(ports.web)))).split(",")
             ),
             flag("capture_text"),
             flag("enable_write"),
@@ -76,21 +100,22 @@ class Config:
             int(setting("approval_timeout", 120)),
             int(setting("request_timeout", 15)),
             str(setting("dynamic_workspace", "")),
-            tuple(doc.get("workspaces", {}).items()),
+            decode_workspace_specs(doc.get("workspaces", {})),
             tuple(providers),
+            role_prompts=load_role_prompts(doc.get("roles")),
         ).validated()
-        if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (api_port, web_port):
+        if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (ports.api, ports.web):
             raise ValueError("App Server port conflicts with the Buddy API or frontend port")
         return cfg
 
     @property
-    def managed_threads(self):
+    def managed_threads(self) -> tuple[str, ...]:
         """Return the unique thread IDs owned by this control plane."""
         return tuple(
             dict.fromkeys(t for t in (self.thread_id, *(v for _, v in self.role_threads)) if t)
         )
 
-    def validated(self):
+    def validated(self) -> "Config":
         """Validate authentication and thread ownership before startup."""
         if (
             min(len(self.hook_token), len(self.read_token)) < 32
@@ -107,7 +132,7 @@ class Config:
         if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
             raise ValueError("Invalid RPC or approval timeout")
         validate_providers(self.model_providers)
-        catalog = workspace_catalog(self)
+        catalog = self.workspace_catalog
         if catalog and (not self.enable_write or not self.app_server_url):
             raise ValueError("Dynamic teams need explicit local workspaces and write mode")
         if self.thread_id and not self.app_server_url:
@@ -130,7 +155,7 @@ class Config:
             values = [v for k, v in self.role_threads]
             if (
                 len(keys) != len(set(keys))
-                or any(k not in ROLES for k in keys)
+                or any(k not in self.role_prompts for k in keys)
                 or any(not isinstance(v, str) or not 0 < len(v) <= 256 for v in values)
                 or len(values) != len(set(values))
             ):

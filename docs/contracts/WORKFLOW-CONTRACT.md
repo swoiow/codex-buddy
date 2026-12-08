@@ -40,8 +40,8 @@ For a normal TUI session, install `buddy-stop` as a separate synchronous
 Stop hook command and set `BUDDY_STOP_WRITE=1` in Codex's environment.
 A Hook job must name the exact predecessor turn. The same predecessor
 cannot be consumed twice, and an active Stop hook cannot recursively
-continue. A claimed response is marked uncertain because delivery is
-not proven. An idle CLI cannot be awakened by this mechanism. Never use
+continue. A native Stop claim enters uncertain in the same durable claim
+transaction, before a response is emitted, because delivery is not proven. An idle CLI cannot be awakened by this mechanism. Never use
 Hook and App Server dispatch for the same session.
 
 ## Scheduling
@@ -103,7 +103,6 @@ Examples: [static DAG](../../examples/team-dag.json),
 [dynamic DAG](../../examples/dynamic-team.json),
 [sequential workflow](../../examples/team-workflow.json).
 
-
 ## Result aggregation and summary
 
 GET /api/v1/workflows/{workflow_id}/report reads the full bounded workflow
@@ -160,15 +159,17 @@ is not exposed.
 
 ## Explicit task-driven composition
 
-POST /api/v1/plans accepts an authenticated operator-authorized version 1 or 2
+POST /api/v1/plans accepts an authenticated operator-authorized version 2
 execution plan: UUID id, workspace_id, objective, role definitions
 (id, name, base_prompt), agent instances (id, role_id), stage assignments
 (id, agent_id, stage, task, acceptance, depends_on), and optional shared
 runtime selection. No role registration is required. Each role may have
-multiple agents; version 1 requires one assignment per agent and at most
-8 agents. Version 2 accepts up to 8 agents and 32 stage assignments. Each
+multiple agents. A plan accepts up to 8 agents and 32 stage assignments. Each
 agent has its own optional model/provider selection; an omitted selection
 inherits the shared selection, an explicit empty object uses runtime defaults.
+The input boundary parses model choices into typed values; the catalog,
+provisioning, session and RPC layers use the validated selection object
+directly. JSON projections are restricted to wire and persistence boundaries.
 Assignments for the same agent run in authored order: the compiler adds the
 previous same-agent assignment as a mandatory accepted predecessor. Cycles
 including these implicit dependencies are rejected. Every role and agent
@@ -179,18 +180,25 @@ inherit the installed Codex sandbox and approval policy: Buddy does not supply
 sandbox or approval overrides at start, resume or dispatch. Native allocation
 mode is persisted; pre-existing plans and reusable sessions remain read-only.
 The existing Approval Broker handles supported runtime requests only when
-operator approval mode is enabled. Otherwise requests are declined.
+operator approval mode is enabled. Otherwise valid requests are declined.
+Approval requests are decoded once into an immutable request with a review digest;
+the broker resolves a typed turn-scoped reply without reparsing the wire parameters.
+Permission acceptance supports only validated network.enabled and filesystem
+read/write path lists. Unknown permission fields (including richer filesystem
+entries), malformed grants and session-wide approvals remain decline-only.
+Malformed or foreign-thread request identities receive a protocol error.
 
 The normalized plan and selection are persisted with the existing dynamic
 workflow intent. GET /api/v1/plans/{workflow_id} reads that snapshot with
 operator authentication. Reusing an ID requires identical normalized plan,
 workspace and runtime selection. Each assignment compiles to a job on its
-owning agent's independent thread (one per assignment in v1). New UI plans
+owning agent's independent thread. New UI plans
 use `runtime_completed` for ordinary stages; select `manual` at necessary
-operator decision gates. Omitted stage policy retains legacy manual review.
+operator decision gates. Omitted stage policy defaults to manual review at execution; reusable content
+retains an omitted choice until task authorization.
 The authorization preview shows the policy for every stage; failure strategy
 must be selected explicitly in the editor.
-Version 2 reserves capacity by unique agents rather than assignments, and
+Capacity is reserved by unique agents rather than assignments, and
 restores the exact thread and per-agent runtime binding after restart. A
 failed or unaccepted stage blocks subsequent stages of that agent. Different
 agents can run concurrently when their predecessors are accepted. The generic
@@ -200,9 +208,9 @@ objective, stage, task and acceptance criteria. Job assignment metadata
 preserves agent, role and stage identity in reports and accepted handoff.
 
 The Teams workspace supports manual composition and explicit authorization
-preview. No execution occurs during drafting. Version 2 exposes agent instances separately from stage assignments in the
-editor and records effective selection in the authorization preview. Adaptive replanning and reuse of a plan-owned agent across separate workflows
-are not yet supported.
+preview. No execution occurs during drafting. The editor exposes agent instances separately from stage assignments in the
+editor and records effective selection in the authorization preview. Replanning changes only future assignments within the existing team; reuse of a
+plan-owned agent across separate workflows is not supported.
 
 ## Optional profile assets
 
@@ -212,7 +220,13 @@ execution authorization. It stores explicit user-authored role bases
 Team structures include reusable stage instructions, acceptance criteria
 and DAG dependencies, not a run objective, workspace, model binding,
 thread identity, execution state, credentials or captured evidence.
-Templates use the same structural compiler and limits as version-2 plans.
+Templates and planner proposals reuse the same TeamComposition domain model as
+execution plans, without fabricating a task identity or workspace. SuperTeam
+adds the actual task identity, workspace, objective and failure policy.
+The immutable domain model has no ledger or transport ownership; compilation
+projects it into an immutable WorkflowManifest and typed assignment metadata.
+The ledger consumes the assignment's completion policy directly; it does not
+accept a competing completion-policy field for a composed assignment.
 Saving and reading assets never enqueue jobs or allocate threads.
 
 All routes are operator-authenticated. GET /api/v1/profiles lists current

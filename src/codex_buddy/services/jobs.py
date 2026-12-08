@@ -1,0 +1,336 @@
+"""Business rules and durable dispatch orchestration."""
+
+from contextlib import nullcontext
+from uuid import UUID
+
+from codex_buddy.clock import utcnow
+from codex_buddy.domain.composition import AssignmentMetadata, FailurePolicy
+from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.jobs import (
+    EvidenceReader,
+    HandoffRecord,
+    HandoffResult,
+    JobKind,
+    JobRecord,
+    JobRequest,
+    JobState,
+    JobTransport,
+)
+from codex_buddy.storage.database import Database
+from codex_buddy.storage.jobs import JobRepository
+from codex_buddy.wire import project
+
+
+class Jobs:
+    """Decide job authority, dependencies and state transitions independently of SQL."""
+
+    def __init__(self, store: Database) -> None:
+        """Bind the ledger repository and recover ambiguous dispatches."""
+        self.store = store
+        self.transaction = store.transaction
+        self.job_repository = JobRepository(store)
+        self.recover()
+
+    def recover(self, transport: JobTransport | None = None, session: str | None = None) -> None:
+        """Mark interrupted dispatches uncertain instead of repeating them."""
+        with self.transaction():
+            self.job_repository.recover(transport, session)
+
+    def get_record(self, key: UUID) -> JobRecord | None:
+        """Return a domain job by its established identity."""
+        return self.job_repository.get(key)
+
+    def get(self, key: str) -> dict[str, object] | None:
+        """Project one job for existing wire consumers."""
+        record = self.job_repository.lookup(key)
+        return project(record) if record is not None else None
+
+    def list(self) -> list[dict[str, object]]:
+        """Return the bounded queue snapshot."""
+        return project(self.job_repository.recent())
+
+    def enqueue(self, request: JobRequest, *, commit: bool = True) -> dict[str, object]:
+        """Enforce immutable job identity and predecessor authority before persistence."""
+        with self.transaction() if commit else nullcontext():
+            old = self.job_repository.get(request.id)
+            if old is not None:
+                if (
+                    old.session,
+                    old.transport,
+                    old.role,
+                    old.prompt,
+                    old.dependencies,
+                    old.after_turn,
+                    old.workflow,
+                    old.completion_policy,
+                    old.kind,
+                    old.assignment,
+                ) != (
+                    request.session,
+                    request.transport,
+                    request.role,
+                    request.prompt,
+                    request.depends_on,
+                    request.after_turn,
+                    request.workflow,
+                    request.effective_completion_policy,
+                    request.kind,
+                    request.assignment,
+                ) or (request.due is not None and old.due != request.due.isoformat()):
+                    raise JobConflict("Idempotency conflict")
+                return project(old)
+            for dependency in request.depends_on:
+                previous = self.job_repository.get(dependency)
+                if (
+                    previous is None
+                    or previous.kind in (JobKind.PLANNER, JobKind.SUPERSEDED)
+                    or (previous.session != request.session and request.workflow is None)
+                    or (request.workflow is not None and previous.workflow != request.workflow)
+                ):
+                    raise JobConflict("Dependency must belong to the same workflow or session")
+            due = request.due.isoformat() if request.due is not None else utcnow()
+            return project(self.job_repository.insert(request, due))
+
+    def enqueue_workflow(
+        self, workflow: UUID, entries: tuple[JobRequest, ...], *, commit: bool = True
+    ) -> list[dict[str, object]]:
+        """Submit one immutable job set inside the caller's transaction."""
+        ids = {item.id for item in entries}
+        with self.transaction() if commit else nullcontext():
+            existing = self.job_repository.task_ids(workflow)
+            if existing and existing != ids:
+                raise JobConflict("A submitted workflow cannot change its step set")
+            if len(ids) != len(entries) or any(
+                item.workflow != workflow or item.kind is not JobKind.TASK for item in entries
+            ):
+                raise JobConflict("Invalid workflow job set")
+            return [self.enqueue(item, commit=False) for item in entries]
+
+    def workflow_count(self, workflow: UUID) -> int:
+        """Return the durable historical identity count."""
+        return self.job_repository.workflow_count(workflow)
+
+    def workflow_records(self, workflow: UUID) -> tuple[JobRecord, ...]:
+        """Return domain job records with restored UUIDs and state."""
+        return self.job_repository.read(str(workflow))
+
+    def workflow_jobs(self, workflow: str) -> list[dict[str, object]]:
+        """Project the workflow ledger for existing wire consumers."""
+        return project(self.job_repository.read(workflow))
+
+    def failure_policy(self, workflow: str | None) -> FailurePolicy | None:
+        """Read the authorized policy; legacy workflows have no automatic failure handling."""
+        return self.job_repository.failure_policy(workflow)
+
+    def authorize_failure_policy(self, workflow: str, policy: FailurePolicy | None) -> None:
+        """Compile the immutable plan policy in the same transaction as job submission."""
+        if policy is not None:
+            self.job_repository.insert_policy(workflow, policy)
+            if self.failure_policy(workflow) is not policy:
+                raise JobConflict("Workflow failure policy conflict")
+
+    def _settle_failure(self, workflow: str | None) -> None:
+        policy = self.failure_policy(workflow)
+        if policy is None or workflow is None:
+            return
+        sources = [row for row in self.job_repository.read(workflow) if row.kind is JobKind.TASK]
+        failed = {row.id for row in sources if row.state in (JobState.FAILED, JobState.CANCELLED)}
+        if not failed:
+            return
+        while True:
+            cancelled = {
+                row.id
+                for row in sources
+                if row.state is JobState.QUEUED
+                and row.id not in failed
+                and (policy is FailurePolicy.STOP_PENDING or failed.intersection(row.dependencies))
+            }
+            if not cancelled:
+                break
+            for key in cancelled:
+                self.job_repository.cancel_queued(
+                    key, "Not dispatched under authorized failure policy: " + policy.value
+                )
+            failed.update(cancelled)
+
+    def handoff(
+        self, job: JobRecord, evidence: EvidenceReader | None = None, *, capture_text: bool = False
+    ) -> tuple[HandoffRecord, ...]:
+        """Read predecessor identities, review evidence and bounded runtime results."""
+        result: list[HandoffRecord] = []
+        limit = 16000 // max(1, len(job.dependencies))
+        for key in job.dependencies:
+            predecessor = self.job_repository.get(key)
+            if predecessor is None:
+                raise ValueError("Missing predecessor")
+            runtime = None
+            thread = None
+            turn = None
+            if evidence is not None and predecessor.turn:
+                thread = predecessor.session
+                turn = predecessor.turn
+                projection = evidence.read(thread, turn, capture_text=capture_text)
+                if projection is not None:
+                    text = projection.text
+                    runtime = HandoffResult(
+                        state=projection.state,
+                        turn_status=projection.turn_status,
+                        selection=projection.selection,
+                        text=text[:limit] if text is not None else None,
+                        digest=projection.digest,
+                        truncated=bool(projection.truncated or (text and len(text) > limit)),
+                    )
+            result.append(
+                HandoffRecord(
+                    job_id=predecessor.id,
+                    role=predecessor.role,
+                    evidence=predecessor.evidence,
+                    completion_policy=predecessor.completion_policy,
+                    assignment=predecessor.assignment,
+                    thread_id=thread,
+                    turn_id=turn,
+                    result=runtime,
+                )
+            )
+        return tuple(result)
+
+    def workflow_held(self, workflow: str | None) -> bool:
+        """Read the durable dispatch gate."""
+        return self.job_repository.held(workflow)
+
+    def set_workflow_hold(self, workflow: str, held: bool) -> None:
+        """Change the gate inside the caller's revision transaction."""
+        self.job_repository.set_hold(workflow, held)
+
+    def _require_queued_revision(self, key: str) -> None:
+        row = self.job_repository.lookup(key)
+        if (
+            row is None
+            or row.kind is not JobKind.TASK
+            or not self.workflow_held(str(row.workflow) if row.workflow is not None else None)
+            or row.state is not JobState.QUEUED
+            or row.turn is not None
+            or row.evidence is not None
+        ):
+            raise JobConflict("Revision requires an untouched queued job")
+
+    def supersede_queued(self, key: str, *, revision: int) -> None:
+        """Cancel a replaced assignment inside the existing revision transaction."""
+        self._require_queued_revision(key)
+        if not self.job_repository.supersede(key, revision):
+            raise JobConflict("Queued job changed during revision")
+
+    def revise_queued(
+        self,
+        key: str,
+        *,
+        session: str,
+        prompt: str,
+        dependencies: list[str],
+        assignment: AssignmentMetadata,
+    ) -> None:
+        """Replace future work without changing executed history."""
+        self._require_queued_revision(key)
+        if not self.job_repository.revise(key, session, prompt, dependencies, assignment):
+            raise JobConflict("Queued job changed during revision")
+
+    def claim(
+        self,
+        session: str,
+        transport: JobTransport | str,
+        after_turn: str | None = None,
+        *,
+        evidence: EvidenceReader | None = None,
+    ) -> JobRecord | None:
+        """Authorize and durably claim one dependency-ready job."""
+        channel = JobTransport(transport)
+        with self.transaction(immediate=True):
+            if self.job_repository.session_busy(session):
+                return None
+            if channel is JobTransport.HOOK and self.job_repository.predecessor_consumed(
+                session, after_turn
+            ):
+                return None
+            for job in self.job_repository.candidates(session, channel, after_turn, utcnow()):
+                predecessors = tuple(self.job_repository.get(key) for key in job.dependencies)
+                if not all(
+                    item is not None and item.state is JobState.ACCEPTED for item in predecessors
+                ):
+                    continue
+                if evidence is not None and any(
+                    item is not None
+                    and item.turn
+                    and (projection := evidence.read(item.session, item.turn))
+                    and projection.state == "queued"
+                    for item in predecessors
+                ):
+                    continue
+                state = JobState.UNCERTAIN if channel is JobTransport.HOOK else JobState.DISPATCHING
+                return self.job_repository.claim(job.id, state)
+        return None
+
+    def uncertain(self, key: str) -> None:
+        """Mark a possibly delivered job as requiring reconciliation."""
+        with self.transaction():
+            self.job_repository.uncertain(key)
+
+    def bind(self, key: str, turn: str) -> None:
+        """Associate a claimed job with the returned runtime turn ID."""
+        if not isinstance(turn, str) or not turn:
+            raise JobConflict("Missing turn identity")
+        with self.transaction():
+            record = self.job_repository.bind(key, turn)
+            status = self.job_repository.turn_status(record.session, turn)
+            if status is not None:
+                self._finish(record.session, turn, status)
+
+    def _finish(self, session: str, turn: str, status: str) -> None:
+        state = {
+            "completed": JobState.VERIFYING,
+            "failed": JobState.FAILED,
+            "interrupted": JobState.FAILED,
+        }.get(status, JobState.UNCERTAIN)
+        if status == "completed":
+            self.job_repository.accept_runtime(
+                session,
+                turn,
+                "Runtime completed under explicit operator policy; "
+                "no business acceptance or artifact verification.",
+            )
+        self.job_repository.finish(session, turn, state)
+        if state is JobState.FAILED:
+            for workflow in self.job_repository.affected_workflows(session, turn):
+                self._settle_failure(workflow)
+
+    def completed(self, session: str, turn: str, status: str) -> None:
+        """Apply the first durable terminal notification under its completion policy."""
+        with self.transaction():
+            observed = self.job_repository.record_turn(
+                session, turn, status if isinstance(status, str) else "unknown"
+            )
+            self._finish(session, turn, observed)
+
+    def review(self, key: str, decision: JobState | str, evidence: str) -> dict[str, object]:
+        """Apply an explicit operator decision supported by evidence."""
+        with self.transaction():
+            row = self.job_repository.lookup(key)
+            try:
+                state = JobState(decision)
+            except ValueError as exc:
+                raise JobConflict("Invalid review decision") from exc
+            if row is None:
+                raise JobConflict("Unknown job")
+            permitted = (
+                row.state in (JobState.VERIFYING, JobState.UNCERTAIN)
+                and state in (JobState.ACCEPTED, JobState.FAILED)
+            ) or (row.state is JobState.QUEUED and state is JobState.CANCELLED)
+            if (
+                not permitted
+                or not isinstance(evidence, str)
+                or not 0 < len(evidence.strip()) <= 4000
+            ):
+                raise JobConflict("Review requires valid state and evidence")
+            updated = self.job_repository.review(key, state, evidence)
+            if row.kind is JobKind.TASK and state in (JobState.FAILED, JobState.CANCELLED):
+                self._settle_failure(str(row.workflow) if row.workflow is not None else None)
+            return project(updated)

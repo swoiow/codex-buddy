@@ -4,8 +4,8 @@ name: Authorized Bee integration
 on:
   workflow_dispatch:
   push:
-    branches: [feat/adaptive-composition]
-    paths: ['.github/workflows/bee-integration.yml']
+    branches: [refactor/super-team-domain]
+    paths: [".github/workflows/bee-integration.yml"]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   integration:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/adaptive-composition'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/super-team-domain'
     runs-on: self-hosted
     environment: bee-integration
     timeout-minutes: 15
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - name: Install authorized Bee wheel and Buddy dependencies
         env:
           GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
@@ -42,6 +42,8 @@ jobs:
           export PIP_INDEX_URL=https://pypi.org/simple
           temp="$(mktemp -d)"
           trap 'rm -rf "$temp"' EXIT
+          python -m pip install build
+          python -m build --wheel --outdir "$temp/buddy"
           diagnose() {
             python - "$temp/pip.log" <<'PY'
           import pathlib, re, sys
@@ -105,7 +107,17 @@ jobs:
               if re.fullmatch(r"[0-9][A-Za-z0-9.+!-]{0,79}", version):
                   print("Downloaded Bee-ASGI version:", version)
           PY
-            if ! python -m pip install "${wheels[0]}[rt-dev]" -e '.[test]' >"$temp/pip.log" 2>&1; then
+            buddy_wheels=("$temp/buddy/"*.whl)
+            if [[ "${#buddy_wheels[@]}" != 1 ]]; then
+              echo 'Expected exactly one Buddy wheel.'
+              exit 1
+            fi
+            if ! python -m pip install "${wheels[0]}[rt-dev]" "${buddy_wheels[0]}[test]" >"$temp/pip.log" 2>&1; then
+              diagnose
+              exit 1
+            fi
+            # Replace any same-version editable install left by a previous runner job.
+            if ! python -m pip install --force-reinstall --no-deps "${buddy_wheels[0]}" >"$temp/pip.log" 2>&1; then
               diagnose
               exit 1
             fi
@@ -119,9 +131,54 @@ jobs:
           fi
       - name: Require actual framework and run full strict suite
         run: |
-          python -c 'from importlib.metadata import version; import beeapi, httpx; print("Bee-ASGI", version("bee-asgi"), "imports OK")'
-          python -m pytest -q -W error --tb=no tests
+          python - <<'PY'
+          from importlib.metadata import distribution, version
+          from importlib.resources import files
+          import beeapi
+          import httpx
+          import httpx2
+          from mcp import Client
+          from mcp.client.streamable_http import streamable_http_client
+          from mcp.types import CallToolResult
+          from codex_buddy.domain.roles import load_role_prompts
+          for package in ("bee-asgi", "httpx2", "mcp", "codex-buddy"):
+              print(package, version(package), "imports OK")
+          assert files("codex_buddy.domain").joinpath("roles.toml").is_file()
+          assert load_role_prompts()
+          entries = {entry.name: entry for entry in distribution("codex-buddy").entry_points if entry.group == "console_scripts"}
+          for name in ("buddy-server", "buddy-hook", "buddy-stop"):
+              assert callable(entries[name].load())
+          print("Installed Buddy wheel role resource and CLI entry points OK")
+          PY
+          python -m pytest -q -W error --tb=no tests --junitxml=bee-results.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+          cases = ElementTree.parse('bee-results.xml').findall('.//testcase')
+          smoke = [case for case in cases if 'test_bee_smoke' in case.get('classname', '')]
+          if not smoke or any(case.find('skipped') is not None for case in smoke):
+              raise SystemExit('Real Bee-ASGI HTTP integration must run without skips')
+          print(f'Executed {len(smoke)} real Bee-ASGI HTTP integration tests')
+          PY
       # Parallel audit scenarios exercise native policy inheritance and human approval
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
       # Restricted model-selection and immutable profile regression tests also run here.
-      # Exercise creator-connection and durable binding recovery regressions.
+      # Exercise immutable manifests, typed model bindings and creator-connection regressions.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.19.0"
+      - name: Build browser contract client
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npx playwright install --with-deps chromium
+      - name: Browser contract against real Bee and controlled native runtime
+        working-directory: web
+        run: npm run test:browser:integration
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: real-backend-browser-failures
+          path: web/test-results/
+          retention-days: 3
+          if-no-files-found: ignore

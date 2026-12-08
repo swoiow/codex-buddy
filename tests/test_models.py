@@ -6,12 +6,19 @@ import pytest
 from cells import json
 from websockets.asyncio.server import serve
 
-from codex_buddy.evidence import TurnEvidence
-from codex_buddy.jobs import Jobs
-from codex_buddy.models import ModelCatalog, read_models, verify_selection
-from codex_buddy.provisioning import ThreadProvisioning
-from codex_buddy.rpc import create_workspace_thread, discover_models, run_connection
-from codex_buddy.store import Store, encode
+from codex_buddy.domain.binding import ExecutionMode
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.domain.models import ModelSelection, verify_selection
+from codex_buddy.domain.sessions import SessionCreateRequest
+from codex_buddy.domain.team import WorkflowManifest
+from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry, read_models
+from codex_buddy.runtime.rpc import create_workspace_thread, discover_models, run_connection
+from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.database import Database
+from codex_buddy.wire import encode, project
 
 
 def test_provider_catalog_isolation_expiration_and_no_partial_publish():
@@ -23,31 +30,31 @@ def test_provider_catalog_isolation_expiration_and_no_partial_publish():
             calls.append(provider)
             if provider == "bad":
                 raise RuntimeError()
-            return [{"model": provider + "-model"}]
+            return (ModelEntry(model=provider + "-model", label=provider),)
 
         catalog = ModelCatalog(("a", "b", "bad"), discover, ttl=10, clock=lambda: now[0])
-        selected = {"provider": "a", "model": "a-model"}
+        selected = ModelSelection(model="a-model", provider="a")
         with pytest.raises(ValueError):
             catalog.authorize(selected)
         await asyncio.gather(catalog.list("a"), catalog.list("a"))
         assert calls == ["a"]
-        assert catalog.authorize(selected) == selected
+        catalog.authorize(selected)
         await catalog.list("b")
         with pytest.raises(ValueError):
-            catalog.authorize({**selected, "provider": "b"})
+            catalog.authorize(ModelSelection(model=selected.model, provider="b"))
         with pytest.raises(ValueError):
             await catalog.list("untrusted")
         with pytest.raises(RuntimeError):
             await catalog.list("bad")
         with pytest.raises(ValueError):
-            catalog.authorize({"provider": "bad", "model": "bad-model"})
+            catalog.authorize(ModelSelection(model="bad-model", provider="bad"))
         now[0] = 11
         with pytest.raises(ValueError):
             catalog.authorize(selected)
         await catalog.list("a")
         assert calls.count("a") == 2
         assert "untrusted" not in calls
-        assert catalog.authorize(selected) == selected
+        catalog.authorize(selected)
 
     asyncio.run(scenario())
 
@@ -68,7 +75,7 @@ def test_catalog_pagination_and_hidden_model_filter():
             return {"data": [{"model": "next"}, {"model": "visible"}], "nextCursor": None}
 
         models = await read_models(request, "a")
-        assert {item["model"] for item in models} == {"visible", "next"}
+        assert {item.model for item in models} == {"visible", "next"}
         assert len(models) == 2
         assert requests[1]["cursor"] == "page2"
 
@@ -81,14 +88,65 @@ def test_catalog_pagination_and_hidden_model_filter():
     asyncio.run(scenario())
 
 
+def test_truthy_hidden_never_surfaces_and_default_stays_strict():
+    async def scenario():
+        async def request(_method, _params):
+            return {
+                "data": [
+                    {"model": "int-hidden", "hidden": 1},
+                    {"model": "str-hidden", "hidden": "true"},
+                    {"model": "visible", "hidden": False, "isDefault": 1},
+                    {"model": "real-default", "isDefault": True},
+                ],
+                "nextCursor": None,
+            }
+
+        models = {item.model: item for item in await read_models(request, None)}
+        assert set(models) == {"visible", "real-default"}
+        assert models["visible"].default is False
+        assert models["real-default"].default is True
+
+    asyncio.run(scenario())
+
+
+def test_fresh_read_does_not_wait_for_other_provider_discovery():
+    async def scenario():
+        calls = []
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def discover(provider):
+            calls.append(provider)
+            if provider == "slow":
+                started.set()
+                await release.wait()
+            return (ModelEntry(model=provider + "-model", label=provider),)
+
+        catalog = ModelCatalog(("fast", "slow"), discover, ttl=60)
+        await catalog.list("fast")
+        slow = asyncio.create_task(catalog.list("slow"))
+        await asyncio.wait_for(started.wait(), 1)
+        # The fresh "fast" entry is served without queueing on the lock the
+        # in-flight "slow" discovery holds.
+        fresh = await asyncio.wait_for(catalog.list("fast"), 1)
+        assert [item.model for item in fresh.models] == ["fast-model"]
+        # A concurrent miss for the same provider shares that one discovery.
+        slow_too = asyncio.create_task(catalog.list("slow"))
+        release.set()
+        await asyncio.gather(slow, slow_too)
+        assert calls.count("slow") == 1
+
+    asyncio.run(scenario())
+
+
 def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
     async def scenario():
         root = str(tmp_path.resolve())
         db = str(tmp_path / "models.db")
-        catalog = {"p": {"path": root, "label": "Project"}}
+        catalog = {"p": WorkspaceSpec(id="p", path=root, label="Project")}
         url = "ws://127.0.0.1:32008"
-        selected = {"model": "model-a", "provider": "a"}
-        other = {"model": "model-b", "provider": "b"}
+        selected = ModelSelection(model="model-a", provider="a")
+        other = ModelSelection(model="model-b", provider="b")
         session = {"id": str(uuid4()), "name": "review", "workspace_id": "p"}
         workflow = {
             "id": str(uuid4()),
@@ -100,21 +158,25 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
             calls.append((path, selection))
             return f"thread-{len(calls)}"
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url, ("a", "b"))
-            provision.enqueue_session(session, selected)
-            provision.enqueue(workflow, root, other)
+            provision.enqueue_session(
+                SessionCreateRequest.from_payload({**session, "selection": project(selected)})
+            )
+            provision.enqueue(WorkflowManifest.from_payload(workflow), root, other)
             with pytest.raises(ValueError):
-                provision.enqueue_session(session, other)
+                provision.enqueue_session(
+                    SessionCreateRequest.from_payload({**session, "selection": project(other)})
+                )
             with pytest.raises(ValueError):
-                provision.enqueue(workflow, root, selected)
+                provision.enqueue(WorkflowManifest.from_payload(workflow), root, selected)
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -123,14 +185,14 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
                 await provision.advance({root}, create)
             assert calls == [(root, selected), (root, other)]
             thread = provision.sessions.get(session["id"])["thread_id"]
-            assert provision.selection_for_thread(thread) == selected
+            assert provision.binding_for_thread(thread).selection == selected
             step_thread = provision.get(workflow["id"])["threads"][0]["thread_id"]
-            assert provision.selection_for_thread(step_thread) == other
+            assert provision.binding_for_thread(step_thread).selection == other
             assert jobs.claim(step_thread, "app-server") is not None
         finally:
             store.close()
 
-        store = Store(db)
+        store = Database(db)
         try:
             jobs = Jobs(store)
             TurnEvidence(store)
@@ -138,7 +200,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
             assert not provision.sessions.eligible(thread)
             assert thread not in provision.sessions.active({root})
             with pytest.raises(ValueError):
-                provision.selection_for_thread(thread)
+                provision.binding_for_thread(thread).selection
         finally:
             store.close()
 
@@ -147,7 +209,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
 
 def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
     async def scenario():
-        selection = {"model": "selected", "provider": "allowed"}
+        selection = ModelSelection(model="selected", provider="allowed")
         responses = []
         mismatch = [False]
 
@@ -176,7 +238,7 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             cfg = SimpleNamespace(
                 app_server_url=f"ws://127.0.0.1:{port}",
                 request_timeout=2,
-                dynamic_workspace=str(tmp_path),
+                runtime_root=str(tmp_path),
                 thread_id="owned",
                 capture_text=False,
                 enable_write=True,
@@ -186,20 +248,24 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
             assert [method for method, _ in responses] == ["initialize", "model/list"]
             assert await create_workspace_thread(cfg, selection) == "owned"
             start = responses[-1][1]
-            assert start["model"] == selection["model"]
-            assert start["modelProvider"] == selection["provider"]
+            assert start["model"] == selection.model
+            assert start["modelProvider"] == selection.provider
             assert start["sandbox"] == "read-only"
             mismatch[0] = True
             with pytest.raises(ValueError):
                 await create_workspace_thread(cfg, selection)
-            store = Store(":memory:")
+            store = Database(":memory:")
             try:
                 jobs = Jobs(store)
-                job = jobs.enqueue({"id": str(uuid4()), "session": "owned", "prompt": "review"})
+                job = jobs.enqueue(
+                    JobRequest.from_payload(
+                        {"id": str(uuid4()), "session": "owned", "prompt": "review"}
+                    )
+                )
                 ctx = SimpleNamespace(stopping=False)
                 with pytest.raises(ValueError):
                     await run_connection(
-                        ctx, cfg, store, jobs, readonly_thread=True, selection=selection
+                        ctx, cfg, store, jobs, mode=ExecutionMode.READ_ONLY, selection=selection
                     )
                 assert jobs.get(job["id"])["state"] == "queued"
                 assert not any(method == "turn/start" for method, _ in responses)
@@ -209,3 +275,33 @@ def test_runtime_rejects_mismatched_selection_before_dispatch(tmp_path):
                 store.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("payload", [None, False, 0, [], "", {"model": "x"}])
+def test_invalid_selection_is_not_silently_interpreted_as_runtime_default(payload):
+    with pytest.raises(ValueError):
+        ModelSelection.from_payload(payload)
+
+
+from codex_buddy.domain.models import validate_providers
+
+
+def test_validate_providers_rejects_bare_string_and_none():
+    with pytest.raises(ValueError):
+        validate_providers("openai")
+    with pytest.raises(ValueError):
+        validate_providers(None)
+    with pytest.raises(ValueError):
+        validate_providers(123)
+    validate_providers(["openai", "local"])
+    validate_providers(("openai",))
+
+
+from codex_buddy.domain.errors import CompositionError
+from codex_buddy.domain.roles import load_role_prompts
+
+
+def test_role_prompt_override_errors_are_plain_value_errors():
+    with pytest.raises(ValueError) as caught:
+        load_role_prompts({"operator": "  "})
+    assert not isinstance(caught.value, CompositionError)

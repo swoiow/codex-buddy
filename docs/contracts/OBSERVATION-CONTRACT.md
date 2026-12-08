@@ -7,8 +7,8 @@ owns startup and shutdown of the event resource and supervised services.
 
 ## Local network
 
-The default endpoints are App Server `127.0.0.1:32008`, Buddy API
-`127.0.0.1:32009`, and Vite frontend `127.0.0.1:32010`.
+The default endpoints are App Server `127.0.0.1:32101`, Buddy API
+`127.0.0.1:32102`, and Vite frontend `127.0.0.1:32103`.
 Run `buddy-server` for the API and `npm run dev` in web/ for the
 frontend. Both bind loopback and fail if their chosen port is occupied;
 neither searches for a free port. App Server is launched separately.
@@ -46,8 +46,12 @@ No tool arguments, tool outputs, environment values, transcript paths or
 working directories are projected from hooks. Prompt/message capture
 requires opt-in at both hook and server. The hook subprocess retains
 undelivered events in a local outbox and retries on later invocations;
-this is not guaranteed delivery. Protect the DB and outbox, and manage
-retention locally. Captured text and queued prompts may contain secrets.
+this is not guaranteed delivery. Failed deliveries remain in the outbox;
+malformed pending records are retained with an `.invalid` suffix rather
+than blocking later replay. Hook diagnostics contain no raw payload or
+credentials and never emit a native control response. Protect the DB and
+outbox, and manage retention locally. Captured text and queued prompts may
+contain secrets.
 
 ## Observer stream
 
@@ -58,7 +62,6 @@ The server sends bounded batches of committed events as
 committed sequence number. Reconnect using the last received sequence to
 replay subsequent rows. The cursor is not an execution acknowledgment.
 The browser keeps credentials in memory; it does not provide OIDC login.
-
 
 ## Browser capability state
 

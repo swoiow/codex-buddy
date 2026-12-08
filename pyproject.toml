@@ -4,18 +4,17 @@ build-backend = "hatchling.build"
 
 [project]
 name = "codex-buddy"
-version = "0.6.0.dev4"
+version = "0.7.0"
 requires-python = ">=3.14"
-dependencies = ["bee-asgi[rt-dev]>=0.5,<0.6", "cells-json>=0.3.2,<0.4", "websockets>=14", "croniter>=6,<7"]
+dependencies = ["bee-asgi[rt-dev]>=0.5,<0.6", "cells-json>=0.3.2,<0.4", "cells-cli>=0.2.1,<0.3", "websockets>=14", "croniter>=6,<7", "httpx2>=2", "mcp>=2.3,<3"]
 
 [project.optional-dependencies]
 test = ["pytest>=8", "httpx>=0.28,<0.29"]
-facts = ["mcp>=2,<3"]
 
 [project.scripts]
 buddy-server = "codex_buddy.server:main"
-buddy-hook = "codex_buddy.hook:main"
-buddy-stop = "codex_buddy.stop:main"
+buddy-hook = "codex_buddy.hooks.reporter:main"
+buddy-stop = "codex_buddy.hooks.stop:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/codex_buddy"]

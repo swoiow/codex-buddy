@@ -1,0 +1,223 @@
+"""Own one SQLite connection and shared transaction scope."""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from codex_buddy.clock import utcnow
+from codex_buddy.storage.events import EventRepository
+
+
+class Database:
+    """Own the shared SQLite connection and transaction boundary."""
+
+    def __init__(self, path: str) -> None:
+        """Open the shared connection, bind its event repository and initialize storage."""
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=1000")
+        self.events = EventRepository(self.db, self.transaction)
+        self._initialized = False
+        self.initialize()
+
+    def initialize(self) -> None:
+        """Create schema, apply migrations and run restart recovery exactly once.
+
+        This is the single startup owner of DDL and recovery writes: repository
+        constructors only bind the connection and must never commit or recover.
+        It runs during Database construction (the one Database created by the
+        application resource setup) and any later call is a no-op. It must run
+        outside any caller transaction, which startup construction guarantees.
+        """
+        if self._initialized:
+            return
+        if self.db.in_transaction:
+            raise RuntimeError("Database.initialize must run outside a transaction")
+        self._initialized = True
+        db = self.db
+        # Events (formerly EventRepository.__init__).
+        db.execute("""CREATE TABLE IF NOT EXISTS events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+            session TEXT NOT NULL, body TEXT NOT NULL)""")
+        # Jobs ledger (formerly JobRepository.__init__).
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS jobs(
+          id TEXT PRIMARY KEY, session TEXT NOT NULL, transport TEXT NOT NULL,
+          role TEXT NOT NULL, prompt TEXT NOT NULL, due TEXT NOT NULL,
+          dependencies TEXT NOT NULL, after_turn TEXT, state TEXT NOT NULL,
+          turn TEXT, evidence TEXT, created TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workflow_failure_policies(
+          workflow TEXT PRIMARY KEY, policy TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS workflow_holds(
+          workflow TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS turn_results(
+          session TEXT NOT NULL, turn TEXT NOT NULL, status TEXT NOT NULL,
+          PRIMARY KEY(session,turn));
+        """)
+        if "workflow" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+            db.execute("ALTER TABLE jobs ADD COLUMN workflow TEXT")
+        if "completion_policy" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+            db.execute(
+                "ALTER TABLE jobs ADD COLUMN completion_policy TEXT NOT NULL DEFAULT 'manual'"
+            )
+        if "kind" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+            db.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
+        if "assignment" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
+            db.execute("ALTER TABLE jobs ADD COLUMN assignment TEXT")
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_workflow_idx ON jobs(workflow,kind,created,id)")
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS jobs_session_state_idx ON jobs(session,state,due,created)"
+        )
+        # Managed sessions (formerly SessionRepository.__init__), including the
+        # restart recovery that marks interrupted creations uncertain.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS managed_sessions (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                workspace_id TEXT NOT NULL, root TEXT NOT NULL,
+                runtime_url TEXT NOT NULL, thread_id TEXT UNIQUE,
+                state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
+            )
+        """)
+        if not any(
+            row[1] == "selection" for row in db.execute("PRAGMA table_info(managed_sessions)")
+        ):
+            db.execute(
+                "ALTER TABLE managed_sessions ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
+            )
+        if not any(
+            row[1] == "recovery_error" for row in db.execute("PRAGMA table_info(managed_sessions)")
+        ):
+            db.execute("ALTER TABLE managed_sessions ADD COLUMN recovery_error TEXT")
+        db.execute(
+            "UPDATE managed_sessions SET state='uncertain',updated=? WHERE state='creating'",
+            (utcnow(),),
+        )
+        # Dynamic workflows (formerly WorkflowRepository.__init__), including recovery.
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS dynamic_workflows (
+                id TEXT PRIMARY KEY, manifest TEXT NOT NULL, workspace TEXT NOT NULL,
+                state TEXT NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS thread_provisions (
+                workflow TEXT NOT NULL, step TEXT NOT NULL, state TEXT NOT NULL,
+                thread_id TEXT UNIQUE, PRIMARY KEY(workflow,step)
+            );
+        """)
+        if not any(
+            row[1] == "selection" for row in db.execute("PRAGMA table_info(dynamic_workflows)")
+        ):
+            db.execute(
+                "ALTER TABLE dynamic_workflows ADD COLUMN selection TEXT NOT NULL DEFAULT '{}'"
+            )
+        if not any(row[1] == "plan" for row in db.execute("PRAGMA table_info(dynamic_workflows)")):
+            db.execute("ALTER TABLE dynamic_workflows ADD COLUMN plan TEXT")
+        if not any(
+            row[1] == "execution_mode" for row in db.execute("PRAGMA table_info(dynamic_workflows)")
+        ):
+            db.execute(
+                "ALTER TABLE dynamic_workflows ADD COLUMN execution_mode "
+                "TEXT NOT NULL DEFAULT 'read-only'"
+            )
+        # Existing rows have unknown runtime provenance; do not invent it on migration.
+        if not any(
+            row[1] == "runtime_url" for row in db.execute("PRAGMA table_info(dynamic_workflows)")
+        ):
+            db.execute("ALTER TABLE dynamic_workflows ADD COLUMN runtime_url TEXT")
+        if not any(
+            row[1] == "recovery_error" for row in db.execute("PRAGMA table_info(thread_provisions)")
+        ):
+            db.execute("ALTER TABLE thread_provisions ADD COLUMN recovery_error TEXT")
+        db.execute(
+            "UPDATE dynamic_workflows SET state='uncertain',updated=? WHERE id IN "
+            "(SELECT workflow FROM thread_provisions WHERE state='creating')",
+            (utcnow(),),
+        )
+        db.execute("UPDATE thread_provisions SET state='uncertain' WHERE state='creating'")
+        # Turn evidence (formerly EvidenceRepository.__init__), including recovery.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS turn_evidence (
+                thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, turn_status TEXT NOT NULL,
+                state TEXT NOT NULL, item_id TEXT, selection TEXT, text TEXT, digest TEXT,
+                truncated INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL,
+                PRIMARY KEY(thread_id,turn_id)
+            )
+        """)
+        db.execute(
+            "UPDATE turn_evidence SET state='unavailable',updated=? WHERE state='queued'",
+            (utcnow(),),
+        )
+        # Approval audit (formerly ApprovalAuditRepository.__init__), including recovery.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS approval_requests (
+                id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+                method TEXT NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
+                decision TEXT, created TEXT NOT NULL, resolved TEXT
+            )
+        """)
+        db.execute(
+            "UPDATE approval_requests SET state='disconnected', resolved=? "
+            "WHERE state IN ('pending','decided')",
+            (utcnow(),),
+        )
+        db.execute(
+            "UPDATE approval_requests SET state='uncertain', resolved=? WHERE state='sending'",
+            (utcnow(),),
+        )
+        # Profiles, planning and plan revisions (formerly their repositories' __init__).
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS profile_revisions (
+                id TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL,
+                name TEXT NOT NULL, content TEXT NOT NULL, updated TEXT NOT NULL,
+                PRIMARY KEY(id,revision)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS planning_requests (
+                id TEXT PRIMARY KEY, request TEXT NOT NULL, created TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS plan_revisions (
+                workflow TEXT NOT NULL, revision INTEGER NOT NULL,
+                request_id TEXT NOT NULL UNIQUE, request TEXT NOT NULL,
+                plan TEXT NOT NULL, evidence TEXT NOT NULL, created TEXT NOT NULL,
+                PRIMARY KEY(workflow,revision)
+            )
+        """)
+        db.commit()
+
+    @contextmanager
+    def transaction(self, *, immediate: bool = False) -> Iterator[None]:
+        """Own the atomic write boundary spanning repositories on this connection."""
+        if self.db.in_transaction:
+            # A repository joining a caller's transaction must never commit it.
+            self.db.execute("SAVEPOINT buddy_nested")
+            try:
+                yield
+            except BaseException:
+                # The savepoint may already be gone if the failure rolled back
+                # the whole transaction; cleanup must never mask the original
+                # exception, whose classification callers rely on.
+                try:
+                    self.db.execute("ROLLBACK TO SAVEPOINT buddy_nested")
+                except sqlite3.Error:
+                    pass
+                try:
+                    self.db.execute("RELEASE SAVEPOINT buddy_nested")
+                except sqlite3.Error:
+                    pass
+                raise
+            else:
+                self.db.execute("RELEASE SAVEPOINT buddy_nested")
+            return
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
+            yield
+
+    def close(self) -> None:
+        """Release the owned SQLite connection."""
+        self.db.close()
