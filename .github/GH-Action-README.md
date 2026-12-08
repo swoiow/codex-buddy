@@ -2,11 +2,11 @@
 
 ## Workflows
 
-| Workflow | Capability | Trigger |
-| --- | --- | --- |
-| [Ruff](https://github.com/swoiow/codex-buddy/actions/workflows/ruff.yml) | Automatic lint fixes, formatting and commits | Manual / `ruff-*` tag / trusted PR label `ruff-format` |
-| [CI](https://github.com/swoiow/codex-buddy/actions/workflows/ci.yml) | Build, lint and testing | Push to `main`, `v*` tags, PR / Manual |
-| [Bee Integration](https://github.com/swoiow/codex-buddy/actions/workflows/bee-integration.yml) | Automated integration testing with Bee-ASGI | Manual on `main` or the authorized development branch; scoped workflow changes |
+| Workflow                                                                                       | Capability                                   | Trigger                                                                        |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| [Ruff](https://github.com/swoiow/codex-buddy/actions/workflows/ruff.yml)                       | Automatic lint fixes, formatting and commits | Manual / `ruff-*` tag / trusted PR label `ruff-format`                         |
+| [CI](https://github.com/swoiow/codex-buddy/actions/workflows/ci.yml)                           | Build, lint and testing                      | Push to `main`, `v*` tags, PR / Manual                                         |
+| [Bee Integration](https://github.com/swoiow/codex-buddy/actions/workflows/bee-integration.yml) | Automated integration testing with Bee-ASGI  | Manual on `main` or the authorized development branch; scoped workflow changes |
 
 ## Automation for AI Agents
 

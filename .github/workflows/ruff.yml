@@ -16,10 +16,9 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  pull-requests: write
-  actions: write
+# No workflow-wide grants: write permissions live on the single job that
+# needs them, and the checkout token is not persisted (see below).
+permissions: {}
 
 concurrency:
   # PR and manual requests for the same branch share a group; tag aliases may differ.
@@ -36,6 +35,13 @@ jobs:
        github.event.pull_request.head.ref != github.event.repository.default_branch &&
        github.event.pull_request.head.ref != github.event.pull_request.base.ref)
     runs-on: self-hosted
+
+    # Only this job formats and pushes; no other job in this workflow
+    # inherits write access from the workflow level.
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
 
     timeout-minutes: 10
 
@@ -106,7 +112,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.target.outputs.expected_sha || format('refs/heads/{0}', steps.target.outputs.branch) }}
-          persist-credentials: true
+          # Do not leave a write-capable token in .git/config on this
+          # persistent self-hosted workspace while Ruff runs over PR-head
+          # code. The push step supplies its token explicitly instead.
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -130,6 +139,9 @@ jobs:
         shell: bash
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+          # The token reaches only this step (checkout persisted none), and
+          # only for the push at the end of it.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           original="$(git rev-parse HEAD)"
           git add \
@@ -152,6 +164,8 @@ jobs:
             exit 1
           fi
           git commit -m "style: apply Ruff formatting and safe lint fixes"
+          git remote set-url origin \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push origin "HEAD:refs/heads/${TARGET_BRANCH}"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [refactor/super-team-domain]
-    paths: ['.github/workflows/bee-integration.yml']
+    paths: [".github/workflows/bee-integration.yml"]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: "3.14"
       - name: Install authorized Bee wheel and Buddy dependencies
         env:
           GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
@@ -165,7 +165,7 @@ jobs:
       # Exercise immutable manifests, typed model bindings and creator-connection regressions.
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.19.0'
+          node-version: "24.19.0"
       - name: Build browser contract client
         working-directory: web
         run: |
