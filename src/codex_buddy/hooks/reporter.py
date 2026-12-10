@@ -44,7 +44,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(event: Event, endpoint: str) -> object:
+def request(event: Event, endpoint: str, *, timeout: float = 0.5) -> object:
     """Do not forward bearer credentials through redirects."""
     try:
         url = hook_base_url()
@@ -65,7 +65,7 @@ def request(event: Event, endpoint: str) -> object:
     except ValueError as exc:
         raise HookDeliveryError("Invalid hook destination or credential") from exc
     try:
-        with build_opener(NoRedirect()).open(req, timeout=0.5) as response:
+        with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
             raw = response.read(128001)
     except (OSError, HTTPException) as exc:
         raise HookDeliveryError("Hook transport unavailable") from exc

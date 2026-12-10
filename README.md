@@ -36,6 +36,10 @@ events, merge [hooks.example.json](hooks.example.json) into your Codex
 hooks configuration, set the hook token in the Codex environment and use
 `/hooks` to review the commands.
 
+For remote CLI interaction with an existing HTTPS domain, see the
+[interactive Stop contract](docs/contracts/WORKFLOW-CONTRACT.md#cli-continuation)
+and [direct domain ingress](docs/contracts/OBSERVATION-CONTRACT.md#access-and-data).
+
 ## Local endpoints
 
 | Service          | Default                  |

@@ -1,0 +1,18 @@
+# Example only: replace hostname and web build path for your own deployment.
+# Apply your own additional access policy before exposing the domain.
+buddy.example.com {
+    @backend path /health /api/* /ws/*
+    handle @backend {
+        reverse_proxy 127.0.0.1:32102
+    }
+    handle {
+        root * /absolute/path/to/codex-buddy/web/dist
+        try_files {path} /index.html
+        file_server
+    }
+    header {
+        Cache-Control "no-store"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+    }
+}

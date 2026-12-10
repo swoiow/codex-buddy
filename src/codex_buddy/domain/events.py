@@ -34,6 +34,7 @@ class EventSource(StrEnum):
 
     HOOK = "hook"
     APP_SERVER = "app-server"
+    BUDDY = "buddy"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -57,6 +58,7 @@ class Event:
     status: str | None = None
     item_id: str | None = None
     item_type: str | None = None
+    expires_at: str | None = None
 
     def __post_init__(self) -> None:
         """Ensure an observation has a valid identity and nonempty kind/session."""

@@ -15,6 +15,7 @@ import type {
   Profile,
   RevisionSnapshot,
   TeamWorkflow,
+  StopInteraction,
   ThreadSnapshot,
   TurnEvidence,
   WorkflowReport,
@@ -24,6 +25,7 @@ export const useOperatorStore = defineStore("operator", () => {
   const connection = useConnectionStore();
   const status = ref<"locked" | "checking" | "ready" | "stale">("locked");
   const jobs = ref<Job[]>([]);
+  const interactions = ref<StopInteraction[]>([]);
   const snapshot = ref<ThreadSnapshot | null>(null);
   const capabilities = ref<Capabilities | null>(null);
   const providers = ref<Provider[]>([]);
@@ -62,6 +64,7 @@ export const useOperatorStore = defineStore("operator", () => {
 
   function resetData() {
     jobs.value = [];
+    interactions.value = [];
     snapshot.value = null;
     capabilities.value = null;
     providers.value = [];
@@ -123,6 +126,11 @@ export const useOperatorStore = defineStore("operator", () => {
         get<{ sessions: ManagedSession[] }>("sessions"),
       ]);
       if (!valid() || !connection.writeEnabled) return false;
+      const live = catalog.features.interactive_stop
+        ? await get<{ interactions: StopInteraction[] }>("stop/interactions")
+        : { interactions: [] };
+      if (!valid() || !connection.writeEnabled) return false;
+      interactions.value = live.interactions;
       capabilities.value = catalog;
       snapshot.value = threads;
       jobs.value = queue.jobs;
@@ -362,6 +370,7 @@ export const useOperatorStore = defineStore("operator", () => {
   return {
     status,
     jobs,
+    interactions,
     snapshot,
     capabilities,
     providers,

@@ -44,6 +44,22 @@ continue. A native Stop claim enters uncertain in the same durable claim
 transaction, before a response is emitted, because delivery is not proven. An idle CLI cannot be awakened by this mechanism. Never use
 Hook and App Server dispatch for the same session.
 
+Optional interactive Stop mode uses `server.stop_wait_seconds` (0–120,
+0 by default). Merge `hooks.interactive.example.json` instead of the ordinary
+Stop reporter: only one Stop command should own that event. Set
+`BUDDY_STOP_WRITE=1` and matching `BUDDY_STOP_WAIT_SECONDS` in the CLI
+process (the server setting may also use that environment variable).
+The 130-second native timeout exceeds the 120-second maximum wait plus
+HTTP allowance. Existing authorized prequeued work wins. Otherwise a live
+request may receive one authenticated operator decision through
+GET `/api/v1/stop/interactions` and POST `/api/v1/stop/decide` with
+`{id, action: "stop"}` or `{id, action: "continue", prompt}`.
+The window is process-local, bounded, expires to native Stop, and is not
+restored after restart. Committed interaction events are historical facts,
+not live authority. The decision is recorded before native delivery is known;
+claimed continuations remain uncertain under the existing ledger rules.
+The native recursion guard still applies; this is not arbitrary idle CLI control.
+
 ## Scheduling
 
 One-shot due times are timezone-aware ISO-8601 values. The scheduler

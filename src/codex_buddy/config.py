@@ -44,6 +44,7 @@ class Config:
     role_prompts: Mapping[str, str] = field(default_factory=load_role_prompts)
     workspace_catalog: WorkspaceCatalog = field(init=False, repr=False)
     execution_root: str = ""
+    stop_wait_seconds: int = 0
 
     @property
     def runtime_root(self) -> str:
@@ -103,6 +104,7 @@ class Config:
             decode_workspace_specs(doc.get("workspaces", {})),
             tuple(providers),
             role_prompts=load_role_prompts(doc.get("roles")),
+            stop_wait_seconds=int(setting("stop_wait_seconds", 0)),
         ).validated()
         if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (ports.api, ports.web):
             raise ValueError("App Server port conflicts with the Buddy API or frontend port")
@@ -131,6 +133,10 @@ class Config:
             raise ValueError("Manual approvals require App Server write mode")
         if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
             raise ValueError("Invalid RPC or approval timeout")
+        if type(self.stop_wait_seconds) is not int or not 0 <= self.stop_wait_seconds <= 120:
+            raise ValueError("Stop wait must be from 0 to 120 seconds")
+        if self.stop_wait_seconds and not self.enable_write:
+            raise ValueError("Interactive Stop requires write mode")
         validate_providers(self.model_providers)
         catalog = self.workspace_catalog
         if catalog and (not self.enable_write or not self.app_server_url):

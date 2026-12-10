@@ -16,6 +16,7 @@ from codex_buddy.domain.approval import ApprovalDecision
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.errors import BuddyError, FailureKind, InputError
 from codex_buddy.domain.events import validate_hook
+from codex_buddy.domain.interaction import InteractionDecision
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.planning import PlanningRequest
@@ -35,13 +36,13 @@ from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.services.capabilities import capabilities
 from codex_buddy.services.evidence import TurnEvidence
+from codex_buddy.services.interaction import StopInteractions
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
 from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.services.replanning import Replanning
 from codex_buddy.services.scheduler import prepare, schedule_service
-from codex_buddy.services.stop import decide_continuation
 from codex_buddy.services.summary import WorkflowReports
 from codex_buddy.services.team import submit_team
 from codex_buddy.storage.database import Database
@@ -103,6 +104,7 @@ class BuddyController:
         self.connections = ThreadConnections()
         self.store: Database
         self.jobs: Jobs
+        self.interactions: StopInteractions
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
         self.provisioning: ThreadProvisioning
@@ -122,6 +124,9 @@ class BuddyController:
         self.store.initialize()
         try:
             self.jobs = Jobs(self.store)
+            self.interactions = StopInteractions(
+                self.jobs, self.store.events, self.cfg.role_prompts
+            )
             self.profiles = Profiles(self.store)
             self.approvals = ApprovalBroker(self.store, self.cfg.approval_timeout)
             self.evidence = TurnEvidence(self.store)
@@ -630,18 +635,30 @@ class BuddyController:
         try:
             data = await request.json()
             signal = StopSignal.from_event(data)
-            validate_hook(data, False)
+            event = validate_hook(data, self.cfg.capture_text)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
-        return project(
-            decide_continuation(
-                signal,
-                self.jobs,
-                managed=signal.session_id in self.cfg.managed_threads
-                or self.provisioning.owns(signal.session_id),
-                role_prompts=self.cfg.role_prompts,
-            )
-        )
+        self.store.events.append(event)
+        if signal.session_id in self.cfg.managed_threads or self.provisioning.owns(
+            signal.session_id
+        ):
+            return {}
+        return project(await self.interactions.wait(signal, self.cfg.stop_wait_seconds))
+
+    async def pending_interactions(self, request: Request) -> object:
+        """Return authoritative live windows, not historical event replays."""
+        self.operator(request)
+        return {"interactions": project(self.interactions.pending())}
+
+    async def decide_interaction(self, request: Request) -> object:
+        """Allow an authenticated operator to resolve one exact live window."""
+        self.operator(request)
+        try:
+            command = decode_input(InteractionDecision.from_payload, await request.json())
+            self.interactions.decide(command)
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid or closed interaction") from None
+        return {"status": "decision_recorded"}
 
     async def stream(self, ws: WebSocket) -> None:
         """Replay committed events and stream subsequent events."""
@@ -752,6 +769,8 @@ def create_app(config: Config | None = None) -> AsyncApp:
     app.post("/api/v1/workflows/{workflow_id}/summary")(controller.queue_summary)
     app.post("/api/v1/jobs/{job_id}/review")(controller.review)
     app.post("/api/v1/stop")(controller.stop)
+    app.get("/api/v1/stop/interactions")(controller.pending_interactions)
+    app.post("/api/v1/stop/decide")(controller.decide_interaction)
     app.websocket("/ws/v1/events")(controller.stream)
     for index, thread in enumerate(cfg.managed_threads):
         app.service(f"codex-{index}", depends_on=("events",))(

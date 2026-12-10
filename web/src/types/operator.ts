@@ -162,6 +162,7 @@ export interface Capabilities {
   features: {
     static_jobs: boolean;
     hook_continuation: boolean;
+    interactive_stop?: boolean;
     static_teams: boolean;
     dynamic_teams: boolean;
     manual_composition?: boolean;
@@ -335,4 +336,11 @@ export interface RevisionRequest {
   boundary: string;
   reason: string;
   assignments: StageAssignment[];
+}
+
+export interface StopInteraction {
+  id: string;
+  session_id: string;
+  turn_id: string;
+  expires_at: string;
 }

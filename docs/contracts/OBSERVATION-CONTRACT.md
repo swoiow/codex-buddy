@@ -41,6 +41,15 @@ read-only workspace roots. Remote browser access
 requires trusted TLS, a private network and an exact configured Origin
 allowlist; do not expose the upstream App Server.
 
+For an existing owner-managed domain, serve the built Vue web/dist directory
+and reverse proxy only /health, /api/ and /ws/ to 127.0.0.1:32102 under the
+same HTTPS origin. Set origins to that exact https:// hostname (and explicit
+local origins if needed). Preserve Origin and WebSocket upgrade headers;
+never proxy the upstream App Server. Keep the CLI hook destination on loopback.
+See the deployment example in deploy/Caddyfile.example. No tunnel or cloud
+relay is required. Protect the public ingress with an additional access policy;
+use strong distinct Buddy tokens and do not log Authorization headers.
+
 POST `/api/v1/hooks` accepts hook metadata with the hook bearer token.
 No tool arguments, tool outputs, environment values, transcript paths or
 working directories are projected from hooks. Prompt/message capture

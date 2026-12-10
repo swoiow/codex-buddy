@@ -13,6 +13,7 @@ import ApprovalInbox from "./components/ApprovalInbox.vue";
 import ObserverView from "./components/ObserverView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import ThreadsView from "./components/ThreadsView.vue";
+import StopInteractions from "./components/StopInteractions.vue";
 
 const connection = useConnectionStore();
 const operator = useOperatorStore();
@@ -287,6 +288,7 @@ onUnmounted(() => {
             class="grid gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]"
           >
             <aside class="self-start grid gap-3 xl:sticky xl:top-4">
+              <StopInteractions />
               <TaskComposer :preferred-thread="preferredThread" @queued="select" /><button
                 class="btn"
                 :disabled="!operator.canMutate"

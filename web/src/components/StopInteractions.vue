@@ -1,0 +1,96 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useOperatorStore } from "../stores/operator";
+import { useObserverStore } from "../stores/observer";
+import type { StopInteraction } from "../types/operator";
+
+const operator = useOperatorStore();
+const observer = useObserverStore();
+const now = ref(Date.now());
+const selected = ref("");
+const prompt = ref("");
+let timer: ReturnType<typeof setInterval> | undefined;
+const active = computed(() =>
+  operator.interactions.filter((item) => Date.parse(item.expires_at) > now.value),
+);
+const target = computed(() => active.value.find((item) => item.id === selected.value));
+const remaining = computed(() =>
+  target.value ? Math.max(0, Math.ceil((Date.parse(target.value.expires_at) - now.value) / 1000)) : 0,
+);
+const allowed = computed(() => operator.canMutate && !!target.value && remaining.value > 0);
+const response = computed(() => {
+  if (!target.value || operator.snapshot?.capture_text !== true || operator.status !== "ready")
+    return "";
+  return (
+    [...observer.events]
+      .reverse()
+      .find(
+        (event) =>
+          event.kind === "Stop" &&
+          event.session_id === target.value?.session_id &&
+          event.turn_id === target.value?.turn_id,
+      )?.last_assistant_message ?? ""
+  );
+});
+watch(active, (items) => {
+  if (!items.some((item) => item.id === selected.value)) {
+    selected.value = items[0]?.id ?? "";
+    prompt.value = "";
+  }
+}, { immediate: true });
+watch(selected, () => {
+  prompt.value = "";
+});
+onMounted(() => {
+  timer = setInterval(() => (now.value = Date.now()), 250);
+});
+onUnmounted(() => clearInterval(timer));
+
+async function decide(item: StopInteraction, action: "continue" | "stop") {
+  if (!allowed.value || target.value?.id !== item.id) return;
+  if (action === "continue" && (!prompt.value.trim() || prompt.value.trim().length > 16000))
+    return;
+  const result = await operator.mutate(
+    "stop/decide",
+    { id: item.id, action, ...(action === "continue" ? { prompt: prompt.value.trim() } : {}) },
+    "Decision recorded; native delivery is not yet confirmed.",
+    "Stop interaction " + item.id,
+  );
+  if (result) prompt.value = "";
+}
+</script>
+
+<template>
+  <section v-if="operator.capabilities?.features.interactive_stop" class="panel grid gap-3"
+    data-testid="stop-interactions">
+    <h2 class="title">CLI interaction</h2>
+    <p class="help">A live Stop hook can accept one instruction. An expired hook cannot wake an idle CLI.</p>
+    <p v-if="!active.length" class="empty" data-testid="stop-empty">No live Stop requests.</p>
+    <template v-if="target">
+      <label class="field">
+        Session / turn
+        <select v-model="selected" data-testid="stop-target" :disabled="!operator.canMutate">
+          <option v-for="item in active" :key="item.id" :value="item.id">
+            {{ item.session_id.slice(0, 12) }} / {{ item.turn_id.slice(0, 12) }}
+          </option>
+        </select>
+      </label>
+      <p class="font-semibold" data-testid="stop-remaining">{{ remaining }}s remaining</p>
+      <pre v-if="response" class="bg-canvas rounded-lg p-2 whitespace-pre-wrap break-words">{{ response }}</pre>
+      <label class="field">
+        Next instruction
+        <textarea v-model="prompt" data-testid="stop-prompt" rows="4" maxlength="16000"
+          :disabled="!allowed" />
+      </label>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <button class="btn btn-primary" data-testid="stop-continue"
+          :disabled="!allowed || !prompt.trim()" @click="decide(target, 'continue')">
+          Continue
+        </button>
+        <button class="btn" data-testid="stop-allow" :disabled="!allowed"
+          @click="decide(target, 'stop')">Allow stop</button>
+      </div>
+      <p class="help">Control is authorized by the server, not the event stream or countdown.</p>
+    </template>
+  </section>
+</template>
