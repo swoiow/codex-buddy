@@ -800,8 +800,7 @@ async def run_stop_http_peer_disconnect() -> None:
             while not outgoing.empty():
                 frames.append(outgoing.get_nowait())
             assert not any(
-                frame["type"] == "http.response.body" and frame.get("body")
-                for frame in frames
+                frame["type"] == "http.response.body" and frame.get("body") for frame in frames
             )
             response = await client.post(
                 "/api/v1/stop/decide",
