@@ -1,8 +1,11 @@
 """Recovery must persist observations only, preserving identity and capture policy."""
 
 import os
+import sqlite3
 import time
 from uuid import uuid4
+
+import pytest
 
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.services.jobs import Jobs
@@ -104,3 +107,36 @@ def test_undeliverable_event_is_quarantined_and_later_events_drain(tmp_path):
         assert drain_outbox(tmp_path, store.events, False) == 0
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("failure", [sqlite3.OperationalError, RuntimeError])
+def test_unclassified_append_failure_retains_observation_for_recovery(tmp_path, monkeypatch, failure):
+    event = Event(
+        id=uuid4(),
+        source=EventSource.HOOK,
+        kind="SessionStart",
+        session_id="recoverable",
+        at="2026-01-01T00:00:00+00:00",
+    )
+    path = tmp_path / (str(event.id) + ".json")
+    path.write_text(encode(event), encoding="utf-8")
+    store = Database(":memory:")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(store.events, "append", FailedAppend(failure))
+            assert drain_outbox(tmp_path, store.events, False) == 0
+            assert path.exists()
+            assert not path.with_suffix(".invalid").exists()
+        assert drain_outbox(tmp_path, store.events, False) == 1
+        assert not path.exists()
+        assert store.events.read_records()[0].event.id == event.id
+    finally:
+        store.close()
+
+
+class FailedAppend:
+    def __init__(self, failure: type[Exception]) -> None:
+        self.failure = failure
+
+    def __call__(self, event: Event) -> None:
+        raise self.failure("simulated persistence failure")

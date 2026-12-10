@@ -51,10 +51,11 @@ def subscription(endpoint: str = "https://web.push.apple.com/test") -> PushSubsc
         "https://web.push.apple.com.evil.test/test",
         "https://web.push.apple.com@127.0.0.1/test",
         "https://web.push.apple.com:443/test",
+        "https://[broken",
     ],
 )
 def test_reject_untrusted_endpoint(endpoint: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(PushError):
         subscription(endpoint)
 
 
@@ -327,5 +328,20 @@ async def run_sender_failure() -> None:
         # Cursor advanced past both records: nothing is redelivered.
         await service.tick()
         assert len(sender.attempts) == 3
+    finally:
+        store.close()
+
+
+def test_malformed_restored_url_does_not_block_valid_subscription() -> None:
+    store = Database(":memory:")
+    try:
+        valid = subscription()
+        register_subscription(store.push, valid)
+        store.db.execute(
+            "INSERT INTO push_subscriptions(endpoint,p256dh,auth) VALUES(?,?,?)",
+            ("https://[broken", valid.p256dh, valid.auth),
+        )
+        assert store.push.list() == (valid,)
+        assert store.db.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0] == 1
     finally:
         store.close()

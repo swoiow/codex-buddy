@@ -188,6 +188,14 @@ class StopInteractions:
             )
             self.observe(observation, InteractionStatus.STOPPED)
             return StopReply()
+        # The repository is idempotent by ID, not by payload. Bind only to
+        # the actual committed observation; an ID collision must not grant
+        # a live window or expose another observation's context.
+        expected = replace(bound, status=InteractionStatus.WAITING)
+        stored = self.events.append(expected).event
+        if stored != expected:
+            log.warning("interaction.observation_conflict")
+            return StopReply()
         view = InteractionView(
             # Random identity: a derivable id could be pre-poisoned through
             # hook ingress before the real Stop arrives.
@@ -195,9 +203,9 @@ class StopInteractions:
             session_id=signal.session_id,
             turn_id=signal.turn_id,
             expires_at=(datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(),
-            observation_id=bound.id,
+            observation_id=stored.id,
             context_digest=hashlib.sha256(
-                (bound.last_assistant_message or "").encode("utf-8")
+                (stored.last_assistant_message or "").encode("utf-8")
             ).hexdigest(),
         )
         item = LiveStop(
@@ -209,7 +217,6 @@ class StopInteractions:
         self.active[key] = item
         status = InteractionStatus.EXPIRED
         try:
-            self.observe(bound, InteractionStatus.WAITING)
             self.publish(item, InteractionEvent.OPENED, InteractionStatus.WAITING)
             while (remaining := item.deadline - monotonic()) > 0:
                 # Existing prequeue clients can still submit through the Jobs API.

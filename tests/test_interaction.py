@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5, uuid7
 
@@ -542,3 +543,26 @@ def test_interaction_decision_failures_are_modeled() -> None:
         InteractionDecision.from_payload({"id": "not-a-uuid", "action": "stop"})
     with pytest.raises(InteractionError):
         InteractionDecision.from_payload({"id": str(uuid4()), "action": "stop", "extra": 1})
+
+
+def test_conflicting_observation_identity_cannot_open_window() -> None:
+    asyncio.run(run_conflicting_observation_identity())
+
+
+async def run_conflicting_observation_identity() -> None:
+    store = Database(":memory:")
+    try:
+        service = service_with_prior(store)
+        signal = StopSignal(session_id="cli", turn_id="collision", already_continued=False)
+        observation = stop_observation(signal, text="original context")
+        existing = replace(observation, last_assistant_message="different context")
+        store.events.append(existing)
+        reply = await service.wait(signal, 2, observation=observation)
+        assert reply.disposition is StopDisposition.ALLOW
+        assert not service.pending()
+        records = store.events.read_records()
+        assert not any(row.event.kind == InteractionEvent.OPENED for row in records)
+        assert next(row.event for row in records if row.event.id == existing.id) == existing
+        assert not Jobs(store).list()
+    finally:
+        store.close()

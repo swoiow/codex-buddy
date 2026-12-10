@@ -38,7 +38,10 @@ def validate_endpoint(endpoint: str) -> None:
     """Reject arbitrary origins; redirects are independently disabled by the adapter."""
     if type(endpoint) is not str or not 0 < len(endpoint) <= 2048:
         raise PushError("Invalid push endpoint")
-    url = urlsplit(endpoint)
+    try:
+        url = urlsplit(endpoint)
+    except ValueError as exc:
+        raise PushError("Invalid push endpoint") from exc
     if (
         url.scheme != "https"
         or url.netloc not in PUSH_HOSTS

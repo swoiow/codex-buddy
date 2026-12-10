@@ -24,6 +24,13 @@ const loading = ref(false);
 const submitting = ref(false);
 let read: AbortController | undefined;
 let mounted = true;
+let authorityEpoch = 0;
+const canRead = computed(
+  () =>
+    operator.status === "ready" &&
+    operator.capabilities?.features.ai_planning === true &&
+    operator.snapshot?.capture_text === true,
+);
 const targets = computed(() =>
   operator.sessions.filter(
     (item) =>
@@ -85,6 +92,7 @@ function stop() {
   read = undefined;
 }
 async function refresh() {
+  if (!canRead.value) return;
   stop();
   const controller = new AbortController();
   read = controller;
@@ -122,17 +130,20 @@ watch(selected, (value) => {
   void refresh();
 });
 watch(
-  () => operator.status,
-  (status) => {
-    if (status === "ready") void refresh();
+  canRead,
+  (allowed) => {
+    if (allowed) void refresh();
     else {
+      authorityEpoch++;
       stop();
       loading.value = false;
+      selected.value = "";
       requests.value = [];
       result.value = null;
+      error.value = "";
     }
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 watch(
   () => [props.workspace, props.objective],
@@ -186,6 +197,7 @@ async function generate() {
       return { id: p.id, revision: p.revision };
     }),
   };
+  const epoch = authorityEpoch;
   submitting.value = true;
   try {
     const value = await operator.mutate<PlanningResult>(
@@ -194,7 +206,7 @@ async function generate() {
       "Planning turn queued.",
       "Planning " + body.id,
     );
-    if (!mounted) return;
+    if (!mounted || !canRead.value || epoch !== authorityEpoch) return;
     if (value) {
       selected.value = value.request.id;
       result.value = value;
@@ -232,7 +244,7 @@ function importProposal() {
       </select></label
     >
     <p v-if="!targets.length" class="alert">
-      Create or resume an idle reusable thread from Threads in this workspace.
+      Create or resume an idle reusable thread from Conversations in this workspace.
     </p>
     <div class="grid grid-cols-2 gap-2">
       <label class="field"
@@ -306,7 +318,7 @@ function importProposal() {
     <p v-if="error" role="alert" class="error" data-testid="planner-error">
       {{ error }}
     </p>
-    <div v-if="result" class="grid gap-2" data-testid="planner-result">
+    <div v-if="canRead && result" class="grid gap-2" data-testid="planner-result">
       <p class="help">Planning status: {{ result.state }}</p>
       <div v-if="terminal" class="alert grid gap-2">
         <p>

@@ -24,16 +24,47 @@ const remaining = computed(() =>
     : 0,
 );
 const allowed = computed(() => operator.canMutate && !!target.value && remaining.value > 0);
-const response = computed(() => {
-  if (!target.value || operator.snapshot?.capture_text !== true || operator.status !== "ready")
-    return "";
-  // Bound to the exact observation event the server opened this window for;
-  // never substitute another Stop event for the same session/turn.
-  return (
-    observer.events.find((event) => event.id === target.value?.observation_id)
-      ?.last_assistant_message ?? ""
-  );
-});
+const observed = computed(() =>
+  observer.events.find((event) => event.id === target.value?.observation_id),
+);
+const contextState = ref<"unavailable" | "checking" | "verified" | "mismatch">("unavailable");
+const response = ref("");
+const canContinue = computed(
+  () => allowed.value && !["checking", "mismatch"].includes(contextState.value),
+);
+watch(
+  [target, observed, () => operator.snapshot?.capture_text, () => operator.status],
+  async ([window, event, capture, status], _previous, onCleanup) => {
+    let current = true;
+    onCleanup(() => (current = false));
+    response.value = "";
+    contextState.value = "unavailable";
+    if (!window || !event || capture !== true || status !== "ready") return;
+    if (
+      event.source !== "hook" ||
+      event.kind !== "Stop" ||
+      event.session_id !== window.session_id ||
+      event.turn_id !== window.turn_id
+    ) {
+      contextState.value = "mismatch";
+      return;
+    }
+    const text = event.last_assistant_message ?? "";
+    contextState.value = "checking";
+    try {
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const digest = Array.from(new Uint8Array(bytes), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      if (!current) return;
+      contextState.value = digest === window.context_digest ? "verified" : "mismatch";
+      if (contextState.value === "verified") response.value = text;
+    } catch {
+      if (current) contextState.value = "mismatch";
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
 watch(
   active,
   (items) => {
@@ -54,7 +85,11 @@ onUnmounted(() => clearInterval(timer));
 
 async function decide(item: StopInteraction, action: "continue" | "stop") {
   if (!allowed.value || target.value?.id !== item.id) return;
-  if (action === "continue" && (!prompt.value.trim() || prompt.value.trim().length > 16000)) return;
+  if (
+    action === "continue" &&
+    (!canContinue.value || !prompt.value.trim() || prompt.value.trim().length > 16000)
+  )
+    return;
   const result = await operator.mutate(
     "stop/decide",
     { id: item.id, action, ...(action === "continue" ? { prompt: prompt.value.trim() } : {}) },
@@ -101,9 +136,14 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
         </select>
       </label>
       <p class="font-semibold" data-testid="stop-remaining">{{ remaining }}s remaining</p>
-      <pre v-if="response" class="bg-canvas rounded-lg p-2 whitespace-pre-wrap break-words">{{
-        response
-      }}</pre>
+      <pre
+        v-if="response"
+        data-testid="stop-context"
+        class="bg-canvas rounded-lg p-2 whitespace-pre-wrap break-words"
+      >{{ response }}</pre>
+      <p v-if="contextState === 'mismatch'" class="alert" data-testid="stop-context-mismatch">
+        Context verification failed. Allow stop or inspect the local CLI.
+      </p>
       <label class="field">
         Next instruction
         <textarea
@@ -118,7 +158,7 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
         <button
           class="btn btn-primary"
           data-testid="stop-continue"
-          :disabled="!allowed || !prompt.trim()"
+          :disabled="!canContinue || !prompt.trim()"
           @click="decide(target, 'continue')"
         >
           Continue
