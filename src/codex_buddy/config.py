@@ -46,6 +46,8 @@ class Config:
     execution_root: str = ""
     stop_wait_seconds: int = 0
     drain_outbox: bool = False
+    push_key_file: str = ""
+    push_subject: str = ""
 
     @property
     def runtime_root(self) -> str:
@@ -107,6 +109,8 @@ class Config:
             role_prompts=load_role_prompts(doc.get("roles")),
             stop_wait_seconds=int(setting("stop_wait_seconds", 0)),
             drain_outbox=flag("drain_outbox"),
+            push_key_file=str(setting("push_key_file", "")),
+            push_subject=str(setting("push_subject", "")),
         ).validated()
         if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (ports.api, ports.web):
             raise ValueError("App Server port conflicts with the Buddy API or frontend port")
@@ -139,6 +143,14 @@ class Config:
             raise ValueError("Stop wait must be from 0 to 120 seconds")
         if self.stop_wait_seconds and not self.enable_write:
             raise ValueError("Interactive Stop requires write mode")
+        if bool(self.push_key_file) != bool(self.push_subject):
+            raise ValueError("Configure both Web Push key file and subject")
+        if self.push_key_file and (
+            not self.enable_write
+            or not self.push_subject.startswith("mailto:")
+            or "@" not in self.push_subject
+        ):
+            raise ValueError("Web Push requires write mode and a mailto subject")
         validate_providers(self.model_providers)
         catalog = self.workspace_catalog
         if catalog and (not self.enable_write or not self.app_server_url):

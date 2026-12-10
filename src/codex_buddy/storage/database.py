@@ -7,6 +7,7 @@ from pathlib import Path
 
 from codex_buddy.clock import utcnow
 from codex_buddy.storage.events import EventRepository
+from codex_buddy.storage.push import PushRepository
 
 
 class Database:
@@ -21,6 +22,7 @@ class Database:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA busy_timeout=1000")
         self.events = EventRepository(self.db, self.transaction)
+        self.push = PushRepository(self.db, self.transaction)
         self._initialized = False
         self.initialize()
 
@@ -43,6 +45,8 @@ class Database:
         db.execute("""CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
             session TEXT NOT NULL, body TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS push_subscriptions (
+            endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL)""")
         # Jobs ledger (formerly JobRepository.__init__).
         db.executescript("""
         CREATE TABLE IF NOT EXISTS jobs(

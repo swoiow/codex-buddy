@@ -46,6 +46,10 @@ class EventRepository:
             ).fetchone()
         return StoredEvent(seq=row["seq"], event=Event.from_record(json.loads(row["body"])))
 
+    def latest_sequence(self) -> int:
+        """Return the current committed cursor without replaying historical events."""
+        return self.db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
+
     def contains(self, event_id: str) -> bool:
         """Check whether a durable observation already exists."""
         return self.db.execute(

@@ -21,6 +21,7 @@ from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.planning import PlanningRequest
 from codex_buddy.domain.profiles import ProfileSaveRequest
+from codex_buddy.domain.push import PushSubscription, validate_endpoint
 from codex_buddy.domain.revision import RevisionControl, RevisionRequest
 from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.domain.stop import StopSignal
@@ -34,11 +35,13 @@ from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
 from codex_buddy.runtime.provisioning import provision_teams
 from codex_buddy.runtime.rpc import SupervisionState, discover_models, supervise
 from codex_buddy.runtime.turns import ThreadConnections, control_turn
+from codex_buddy.runtime.web_push import WebPush
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.services.capabilities import capabilities
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.interaction import StopInteractions
 from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.notifications import Notifications
 from codex_buddy.services.outbox import drain_outbox
 from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
@@ -107,6 +110,9 @@ class BuddyController:
         self.store: Database
         self.jobs: Jobs
         self.interactions: StopInteractions
+        self.push = (
+            WebPush.load(cfg.push_key_file, cfg.push_subject) if cfg.push_key_file else None
+        )
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
         self.provisioning: ThreadProvisioning
@@ -652,6 +658,40 @@ class BuddyController:
             await self.interactions.wait(signal, min(requested_wait, self.cfg.stop_wait_seconds))
         )
 
+    async def push_info(self, request: Request) -> object:
+        """Expose only the derived public VAPID key to authorized operators."""
+        self.operator(request)
+        if self.push is None:
+            raise HTTPError(403, "Web Push disabled")
+        return {"public_key": self.push.public_key}
+
+    async def push_subscribe(self, request: Request) -> object:
+        """Register a validated browser subscription."""
+        self.operator(request)
+        if self.push is None:
+            raise HTTPError(403, "Web Push disabled")
+        try:
+            subscription = decode_input(PushSubscription.from_payload, await request.json())
+            self.store.push.save(subscription)
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid push subscription") from None
+        return {"status": "registered"}
+
+    async def push_unsubscribe(self, request: Request) -> object:
+        """Revoke one subscription without returning any subscription credentials."""
+        self.operator(request)
+        data = await request.json()
+        match data:
+            case {"endpoint": str(endpoint), **extra} if not extra:
+                try:
+                    validate_endpoint(endpoint)
+                except ValueError:
+                    raise HTTPError(400, "Invalid push endpoint") from None
+            case _:
+                raise HTTPError(400, "Invalid push endpoint")
+        self.store.push.remove(endpoint)
+        return {"status": "removed"}
+
     async def pending_interactions(self, request: Request) -> object:
         """Return authoritative live windows, not historical event replays."""
         self.operator(request)
@@ -729,6 +769,21 @@ class BuddyController:
             approvals=self.approvals if self.cfg.enable_approvals else None,
         )
 
+    async def notification_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
+        """Deliver best-effort Web Push under the existing Bee-ASGI lifecycle."""
+        if self.push is None:
+            raise RuntimeError("Web Push service requires a sender")
+        notifications = Notifications(
+            self.store.events,
+            self.store.push,
+            self.push,
+            interactive=self.cfg.stop_wait_seconds > 0,
+        )
+        status.started(None)
+        while not ctx.stopping:
+            await notifications.tick()
+            await ctx.wait_or_stop(0.5)
+
     async def outbox_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
         """Drain the explicitly shared local observation directory."""
         status.started(None)
@@ -784,6 +839,9 @@ def create_app(config: Config | None = None) -> AsyncApp:
     app.post("/api/v1/workflows/{workflow_id}/summary")(controller.queue_summary)
     app.post("/api/v1/jobs/{job_id}/review")(controller.review)
     app.post("/api/v1/stop")(controller.stop)
+    app.get("/api/v1/notifications/key")(controller.push_info)
+    app.post("/api/v1/notifications/subscribe")(controller.push_subscribe)
+    app.post("/api/v1/notifications/unsubscribe")(controller.push_unsubscribe)
     app.get("/api/v1/stop/interactions")(controller.pending_interactions)
     app.post("/api/v1/stop/decide")(controller.decide_interaction)
     app.websocket("/ws/v1/events")(controller.stream)
@@ -795,6 +853,8 @@ def create_app(config: Config | None = None) -> AsyncApp:
         app.service("dynamic-team-provisioning", depends_on=("events",))(
             controller.dynamic_team_service
         )
+    if controller.push is not None:
+        app.service("web-push", depends_on=("events",))(controller.notification_service)
     if cfg.drain_outbox:
         app.service("hook-outbox", depends_on=("events",))(controller.outbox_service)
     if controller.schedules:

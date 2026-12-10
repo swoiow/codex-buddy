@@ -95,3 +95,36 @@ server-projected availability and lifecycle flags. A ready session may
 be selected directly in the existing task composer; paused, retired or
 configuration-blocked sessions are not selectable. Operator snapshots
 include session state independently of live connection state.
+
+## Device notifications
+
+Optional Web Push requires write mode, `server.push_key_file` (local P-256
+PEM private key path) and `server.push_subject` (`mailto:` contact). These
+settings also support `BUDDY_PUSH_KEY_FILE` and `BUDDY_PUSH_SUBJECT`.
+Generate a persistent key outside the repository, for example:
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout -out vapid-private.pem
+```
+
+Restrict file permissions to the Buddy process account; retain the key
+across restarts. Rotating it requires browser resubscription. Build and
+serve the Vue frontend over the existing trusted HTTPS domain. On iOS
+16.4 or newer, add Buddy to the Home Screen, open the installed app,
+unlock the operator and enable notifications under Settings. The
+service worker stores no access token and caches no API data. Clicking
+a notification opens Buddy and still requires normal authorization.
+
+Operator-authenticated endpoints: GET `/api/v1/notifications/key` returns
+the derived public key; POST `/api/v1/notifications/subscribe` accepts the
+browser endpoint and two keys; POST `/api/v1/notifications/unsubscribe`
+removes the endpoint. The local DB retains at most eight subscriptions.
+Only exact Apple Web Push, FCM and Mozilla Push hosts are permitted; TLS
+verification is enabled and redirects are disabled. Device registration
+is not delivery confirmation. Lock-screen messages contain generic state
+only, never captured text, session contents or credentials. Notifications
+are best effort: fresh events only, no catch-up after restart, no blind
+retry, and provider-expired subscriptions are removed. Interactive Stop
+opening/closing and permission requests are projected; ordinary Stop is
+not separately notified when the interaction mode is active, except for
+recursion-guarded terminal Stop. Foreground WS observation is independent.

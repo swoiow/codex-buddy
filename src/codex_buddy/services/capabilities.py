@@ -17,6 +17,7 @@ def capabilities(
             "static_jobs": bool(cfg.managed_threads),
             "hook_continuation": cfg.enable_write,
             "interactive_stop": cfg.enable_write and cfg.stop_wait_seconds > 0,
+            "web_push": cfg.enable_write and bool(cfg.push_key_file),
             "static_teams": bool(cfg.role_threads),
             "dynamic_teams": bool(catalog),
             "manual_composition": bool(catalog),

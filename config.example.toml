@@ -15,6 +15,9 @@ approval_timeout = 120
 stop_wait_seconds = 0
 # Enable only when Buddy and the CLI share the same trusted user/outbox.
 drain_outbox = false
+# Optional lock-screen notifications (both settings required; key stays local).
+# push_key_file = "/absolute/path/to/vapid-private.pem"
+# push_subject = "mailto:operator@example.com"
 request_timeout = 15
 # Dynamic teams are opt-in, using a local read-only workspace and no approval escalation.
 # dynamic_workspace = "/absolute/path/to/project"  # legacy single default
