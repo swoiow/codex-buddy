@@ -4,7 +4,7 @@ name: Authorized Bee integration
 on:
   workflow_dispatch:
   push:
-    branches: [refactor/super-team-domain]
+    branches: [refactor/super-team-domain, feat/hook-interactive-continuation]
     paths: [".github/workflows/bee-integration.yml"]
 
 permissions:
@@ -16,7 +16,10 @@ concurrency:
 
 jobs:
   integration:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor/super-team-domain'
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      github.ref == 'refs/heads/refactor/super-team-domain' ||
+      github.ref == 'refs/heads/feat/hook-interactive-continuation'
     runs-on: self-hosted
     environment: bee-integration
     timeout-minutes: 15
