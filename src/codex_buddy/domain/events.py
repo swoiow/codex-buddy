@@ -59,11 +59,20 @@ class Event:
     item_id: str | None = None
     item_type: str | None = None
     expires_at: str | None = None
+    # Buddy interaction binding: the exact Stop observation a window was
+    # opened for, and a digest of the context text the operator is shown.
+    # Hook ingress projection never populates these; only Buddy does.
+    observation_id: UUID | None = None
+    context_digest: str | None = None
 
     def __post_init__(self) -> None:
         """Ensure an observation has a valid identity and nonempty kind/session."""
         if type(self.id) is not UUID or not isinstance(self.source, EventSource):
             raise ValueError("Invalid event identity")
+        if self.observation_id is not None and type(self.observation_id) is not UUID:
+            raise ValueError("Invalid observation identity")
+        if self.context_digest is not None and type(self.context_digest) is not str:
+            raise ValueError("Invalid context digest")
         if (
             not isinstance(self.kind, str)
             or not self.kind
@@ -93,6 +102,8 @@ class Event:
                 "id": UUID(data["id"]) if isinstance(data["id"], str) else data["id"],
                 "source": EventSource(data["source"]),
             }
+            if isinstance(restored.get("observation_id"), str):
+                restored["observation_id"] = UUID(restored["observation_id"])
             return cls(**restored)
         except (ValueError, TypeError) as exc:
             raise ValueError("Invalid persisted event") from exc

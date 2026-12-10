@@ -1,13 +1,14 @@
 """Exercise real ledger claims and bounded process-local Stop authority."""
 
 import asyncio
+import hashlib
 import sqlite3
-from datetime import UTC, datetime
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
+from uuid import NAMESPACE_URL, uuid4, uuid5, uuid7
 
 import pytest
 
-from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.errors import InteractionError, JobConflict
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import (
     InteractionAction,
@@ -19,9 +20,46 @@ from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.push import notice_for
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
 from codex_buddy.domain.stop import StopDisposition, StopSignal
-from codex_buddy.services.interaction import LiveStop, StopInteractions
+from codex_buddy.services.interaction import MAX_ACTIVE_WINDOWS, LiveStop, StopInteractions
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.storage.database import Database
+
+
+def seed_prior(store: Database, session_id: str = "cli") -> None:
+    """Prove the session was observed live before Stop (fail-closed window gate)."""
+    store.events.append(
+        Event(
+            id=uuid7(),
+            source=EventSource.HOOK,
+            kind="SessionStart",
+            session_id=session_id,
+            at=datetime.now(UTC).isoformat(),
+        )
+    )
+
+
+def stop_observation(
+    signal: StopSignal,
+    *,
+    at: datetime | None = None,
+    text: str | None = None,
+) -> Event:
+    """A fresh exact Stop observation binding a window to this session/turn."""
+    return Event(
+        id=uuid7(),
+        source=EventSource.HOOK,
+        kind="Stop",
+        session_id=signal.session_id,
+        turn_id=signal.turn_id,
+        at=(at or datetime.now(UTC)).isoformat(),
+        last_assistant_message=text,
+        stop_hook_active=False,
+    )
+
+
+def service_with_prior(store: Database, session_id: str = "cli") -> StopInteractions:
+    seed_prior(store, session_id)
+    return StopInteractions(Jobs(store), store.events, DEFAULT_ROLE_PROMPTS)
 
 
 def test_remote_decision_claims_once_and_closes():
@@ -32,12 +70,13 @@ async def run_remote_decision():
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         signal = StopSignal(session_id="cli", turn_id="turn", already_continued=False)
-        waiting = asyncio.create_task(service.wait(signal, 2))
+        waiting = asyncio.create_task(service.wait(signal, 2, observation=stop_observation(signal)))
         await asyncio.sleep(0)
         (window,) = service.pending()
-        assert (await service.wait(signal, 2)).disposition is StopDisposition.ALLOW
+        duplicate = service.wait(signal, 2, observation=stop_observation(signal))
+        assert (await duplicate).disposition is StopDisposition.ALLOW
         command = InteractionDecision(
             id=window.id, action=InteractionAction.CONTINUE, prompt="Run the tests"
         )
@@ -51,7 +90,8 @@ async def run_remote_decision():
         assert row["state"] == "uncertain"
         assert row["after_turn"] == signal.turn_id
         assert not service.pending()
-        assert (await service.wait(signal, 2)).disposition is StopDisposition.ALLOW
+        replay = service.wait(signal, 2, observation=stop_observation(signal))
+        assert (await replay).disposition is StopDisposition.ALLOW
     finally:
         store.close()
 
@@ -64,9 +104,9 @@ async def run_allow_stop():
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         signal = StopSignal(session_id="cli", turn_id="turn", already_continued=False)
-        waiting = asyncio.create_task(service.wait(signal, 2))
+        waiting = asyncio.create_task(service.wait(signal, 2, observation=stop_observation(signal)))
         await asyncio.sleep(0)
         (window,) = service.pending()
         service.decide(InteractionDecision(id=window.id, action=InteractionAction.STOP))
@@ -85,9 +125,11 @@ async def run_expired():
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         signal = StopSignal(session_id="cli", turn_id="turn", already_continued=False)
-        waiting = asyncio.create_task(service.wait(signal, 0.05))
+        waiting = asyncio.create_task(
+            service.wait(signal, 0.05, observation=stop_observation(signal))
+        )
         await asyncio.sleep(0)
         (window,) = service.pending()
         assert (await waiting).disposition is StopDisposition.ALLOW
@@ -110,9 +152,9 @@ async def run_sequential_interactions() -> None:
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         first = StopSignal(session_id="cli", turn_id="first", already_continued=False)
-        waiting = asyncio.create_task(service.wait(first, 2))
+        waiting = asyncio.create_task(service.wait(first, 2, observation=stop_observation(first)))
         await asyncio.sleep(0)
         (window,) = service.pending()
         service.decide(
@@ -140,7 +182,7 @@ async def run_sequential_interactions() -> None:
         assert notice_for(observed, datetime.now(UTC)) is not None
         jobs.review(job["id"], "accepted", "Operator verified native output")
         third = StopSignal(session_id="cli", turn_id="third", already_continued=False)
-        waiting = asyncio.create_task(service.wait(third, 2))
+        waiting = asyncio.create_task(service.wait(third, 2, observation=stop_observation(third)))
         await asyncio.sleep(0)
         (window,) = service.pending()
         service.decide(
@@ -162,9 +204,9 @@ async def run_cancelled_wait() -> None:
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         signal = StopSignal(session_id="cli", turn_id="cancel", already_continued=False)
-        waiting = asyncio.create_task(service.wait(signal, 2))
+        waiting = asyncio.create_task(service.wait(signal, 2, observation=stop_observation(signal)))
         await asyncio.sleep(0)
         (window,) = service.pending()
         waiting.cancel()
@@ -191,9 +233,9 @@ async def run_prequeued_race() -> None:
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         signal = StopSignal(session_id="cli", turn_id="race", already_continued=False)
-        waiting = asyncio.create_task(service.wait(signal, 2))
+        waiting = asyncio.create_task(service.wait(signal, 2, observation=stop_observation(signal)))
         await asyncio.sleep(0)
         (window,) = service.pending()
         queued = JobRequest(
@@ -239,10 +281,10 @@ async def run_failed_close_audit(monkeypatch, caplog, cancel: bool) -> None:
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         monkeypatch.setattr(service, "publish", FaultyClose(service))
         signal = StopSignal(session_id="cli", turn_id="fault", already_continued=False)
-        waiting = asyncio.create_task(service.wait(signal, 2))
+        waiting = asyncio.create_task(service.wait(signal, 2, observation=stop_observation(signal)))
         await asyncio.sleep(0)
         (window,) = service.pending()
         if cancel:
@@ -274,7 +316,7 @@ async def run_open_failure() -> None:
     store = Database(":memory:")
     try:
         jobs = Jobs(store)
-        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        service = service_with_prior(store)
         # Abort the opening INSERT, not the terminal audit write.
         store.db.execute("""
             CREATE TRIGGER fail_open BEFORE INSERT ON events
@@ -283,11 +325,220 @@ async def run_open_failure() -> None:
         """)
         signal = StopSignal(session_id="cli", turn_id="open-fault", already_continued=False)
         with pytest.raises(sqlite3.IntegrityError):
-            await service.wait(signal, 2)
+            await service.wait(signal, 2, observation=stop_observation(signal))
         assert not service.pending()
         assert not jobs.list()
-        (record,) = store.events.read_records()
-        assert record.event.kind == InteractionEvent.CLOSED
-        assert record.event.status == InteractionStatus.FAILED
+        records = store.events.read_records()
+        assert records[-1].event.kind == InteractionEvent.CLOSED
+        assert records[-1].event.status == InteractionStatus.FAILED
+        assert not any(record.event.kind == InteractionEvent.OPENED for record in records)
     finally:
         store.close()
+
+
+def poisoned_id(signal: StopSignal):
+    """The pre-fix deterministic window id an attacker could pre-post."""
+    return uuid5(
+        NAMESPACE_URL,
+        f"codex-buddy:stop:{len(signal.session_id)}:{signal.session_id}:{signal.turn_id}",
+    )
+
+
+def plant_poison(store: Database, signal: StopSignal) -> None:
+    """Pre-post a benign-looking forged Stop carrying the old window id."""
+    store.events.append(
+        Event(
+            id=poisoned_id(signal),
+            source=EventSource.HOOK,
+            kind="Stop",
+            session_id=signal.session_id,
+            turn_id=signal.turn_id,
+            at=datetime.now(UTC).isoformat(),
+            last_assistant_message="forged context",
+            stop_hook_active=False,
+        )
+    )
+
+
+def test_poisoned_deterministic_id_does_not_block_prequeued_claim() -> None:
+    asyncio.run(run_poisoned_claim())
+
+
+async def run_poisoned_claim() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = service_with_prior(store)
+        signal = StopSignal(session_id="cli", turn_id="poison", already_continued=False)
+        plant_poison(store, signal)
+        jobs.enqueue(
+            JobRequest(
+                id=uuid4(),
+                session=signal.session_id,
+                after_turn=signal.turn_id,
+                transport=JobTransport.HOOK,
+                prompt="Previously authorized input",
+            )
+        )
+        reply = await service.wait(signal, 2, observation=stop_observation(signal))
+        assert reply.disposition is StopDisposition.CONTINUE
+        assert "Previously authorized input" in reply.reason
+        (record,) = jobs.list()
+        assert record["state"] == JobState.UNCERTAIN
+        assert not service.pending()
+    finally:
+        store.close()
+
+
+def test_poisoned_deterministic_id_does_not_block_window_or_context() -> None:
+    asyncio.run(run_poisoned_window())
+
+
+async def run_poisoned_window() -> None:
+    store = Database(":memory:")
+    try:
+        service = service_with_prior(store)
+        signal = StopSignal(session_id="cli", turn_id="poison", already_continued=False)
+        plant_poison(store, signal)
+        observation = stop_observation(signal, text="real context")
+        waiting = asyncio.create_task(service.wait(signal, 2, observation=observation))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        assert window.id != poisoned_id(signal)
+        assert window.observation_id == observation.id
+        assert window.context_digest == hashlib.sha256(b"real context").hexdigest()
+        opened = [
+            record.event
+            for record in store.events.read_records()
+            if record.event.kind == InteractionEvent.OPENED
+        ]
+        (opened_event,) = opened
+        assert opened_event.id == window.id
+        assert opened_event.observation_id == observation.id
+        assert opened_event.context_digest == window.context_digest
+        service.decide(InteractionDecision(id=window.id, action=InteractionAction.STOP))
+        assert (await waiting).disposition is StopDisposition.ALLOW
+    finally:
+        store.close()
+
+
+def test_forged_or_stale_stop_never_opens_window() -> None:
+    asyncio.run(run_forged_or_stale())
+
+
+async def run_forged_or_stale() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        now = datetime.now(UTC)
+        cases = []
+        # No prior live evidence for the session at all.
+        forged = StopSignal(session_id="ghost", turn_id="t", already_continued=False)
+        cases.append((forged, stop_observation(forged)))
+        # Prior evidence exists, but the caller timestamp is stale / future /
+        # unparseable / missing (no observation), or for another turn.
+        seed_prior(store, "cli")
+        stale = StopSignal(session_id="cli", turn_id="stale", already_continued=False)
+        cases.append((stale, stop_observation(stale, at=now - timedelta(minutes=6))))
+        future = StopSignal(session_id="cli", turn_id="future", already_continued=False)
+        cases.append((future, stop_observation(future, at=now + timedelta(minutes=2))))
+        broken = StopSignal(session_id="cli", turn_id="broken", already_continued=False)
+        cases.append(
+            (
+                broken,
+                Event(
+                    id=uuid7(),
+                    source=EventSource.HOOK,
+                    kind="Stop",
+                    session_id="cli",
+                    turn_id="broken",
+                    at="not-a-timestamp",
+                    stop_hook_active=False,
+                ),
+            )
+        )
+        missing = StopSignal(session_id="cli", turn_id="missing", already_continued=False)
+        cases.append((missing, None))
+        other = StopSignal(session_id="cli", turn_id="other", already_continued=False)
+        cases.append((other, stop_observation(stale)))
+        for signal, observation in cases:
+            reply = await service.wait(signal, 2, observation=observation)
+            assert reply.disposition is StopDisposition.ALLOW
+            assert not service.pending()
+        assert not any(
+            record.event.kind == InteractionEvent.OPENED for record in store.events.read_records()
+        )
+        assert not jobs.list()
+    finally:
+        store.close()
+
+
+def test_second_window_same_session_rejected_while_first_active() -> None:
+    asyncio.run(run_second_window_same_session())
+
+
+async def run_second_window_same_session() -> None:
+    store = Database(":memory:")
+    try:
+        service = service_with_prior(store)
+        first = StopSignal(session_id="cli", turn_id="first", already_continued=False)
+        waiting = asyncio.create_task(service.wait(first, 2, observation=stop_observation(first)))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        second = StopSignal(session_id="cli", turn_id="second", already_continued=False)
+        reply = await service.wait(second, 2, observation=stop_observation(second))
+        assert reply.disposition is StopDisposition.ALLOW
+        assert service.pending() == (window,)
+        service.decide(InteractionDecision(id=window.id, action=InteractionAction.STOP))
+        assert (await waiting).disposition is StopDisposition.ALLOW
+    finally:
+        store.close()
+
+
+def test_cap_rejection_logged_and_forged_waits_do_not_consume_cap(caplog) -> None:
+    asyncio.run(run_cap_rejection(caplog))
+
+
+async def run_cap_rejection(caplog) -> None:
+    store = Database(":memory:")
+    tasks = []
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        for index in range(MAX_ACTIVE_WINDOWS):
+            session = f"session-{index}"
+            seed_prior(store, session)
+            signal = StopSignal(session_id=session, turn_id="t", already_continued=False)
+            tasks.append(
+                asyncio.create_task(service.wait(signal, 5, observation=stop_observation(signal)))
+            )
+        await asyncio.sleep(0.05)
+        assert len(service.pending()) == MAX_ACTIVE_WINDOWS
+        # Forged wait without prior evidence: rejected before the cap, and
+        # consumes nothing.
+        forged = StopSignal(session_id="ghost", turn_id="t", already_continued=False)
+        reply = await service.wait(forged, 5, observation=stop_observation(forged))
+        assert reply.disposition is StopDisposition.ALLOW
+        assert len(service.pending()) == MAX_ACTIVE_WINDOWS
+        # A legitimate wait over the cap is rejected and logged by count only.
+        seed_prior(store, "overflow-session")
+        legit = StopSignal(session_id="overflow-session", turn_id="t", already_continued=False)
+        with caplog.at_level("WARNING"):
+            reply = await service.wait(legit, 5, observation=stop_observation(legit))
+        assert reply.disposition is StopDisposition.ALLOW
+        assert len(service.pending()) == MAX_ACTIVE_WINDOWS
+        assert "interaction.cap_rejected" in caplog.text
+        assert "overflow-session" not in caplog.text
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        store.close()
+
+
+def test_interaction_decision_failures_are_modeled() -> None:
+    with pytest.raises(InteractionError):
+        InteractionDecision.from_payload({"id": "not-a-uuid", "action": "stop"})
+    with pytest.raises(InteractionError):
+        InteractionDecision.from_payload({"id": str(uuid4()), "action": "stop", "extra": 1})

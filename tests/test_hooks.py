@@ -4,11 +4,13 @@ import os
 import time
 from io import BytesIO
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from cells import json
 
 from codex_buddy.domain.errors import HookDeliveryError
+from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.hooks import reporter, stop
 from codex_buddy.storage.outbox import TMP_STALE_SECONDS
 from codex_buddy.wire import encode
@@ -129,3 +131,39 @@ def test_stop_transport_failure_still_emits_allow(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {}
     assert "secret" not in captured.err
+
+
+def test_failing_replay_event_does_not_block_later_pending_events(tmp_path, monkeypatch):
+    monkeypatch.setenv("BUDDY_OUTBOX", str(tmp_path))
+
+    def stored(name: str, session: str):
+        event = Event(
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="SessionStart",
+            session_id=session,
+            at="2026-01-01T00:00:00+00:00",
+        )
+        path = tmp_path / name
+        path.write_text(encode(event), encoding="utf-8")
+        return path, event
+
+    failing_path, failing = stored("00000000-0000-7000-8000-000000000001.json", "failing-session")
+    later_path, later = stored("00000000-0000-7000-8000-000000000002.json", "later-session")
+    delivered = []
+
+    def send(event):
+        if event.id == failing.id:
+            raise HookDeliveryError("offline for this event")
+        delivered.append(event.id)
+        return True
+
+    monkeypatch.setattr(reporter, "send", send)
+    with pytest.raises(HookDeliveryError):
+        reporter.report(RAW)
+    # The later pending event was delivered in the same invocation; only
+    # the failing file remains for a future replay.
+    assert later.id in delivered
+    assert not later_path.exists()
+    assert failing_path.exists()
+    assert not list(tmp_path.glob("*.json"))[0].stem == str(later.id)

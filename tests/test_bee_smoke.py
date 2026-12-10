@@ -1,6 +1,8 @@
 """Real Bee-ASGI lifespan and HTTP route smoke; requires the authorized wheel."""
 
 import asyncio
+import hashlib
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -10,8 +12,10 @@ from websockets.asyncio.server import serve
 
 pytest.importorskip("beeapi")
 httpx = pytest.importorskip("httpx")
+from codex_buddy import app as app_module
 from codex_buddy.app import create_app
 from codex_buddy.config import Config
+from codex_buddy.domain.errors import ConfigurationError
 from codex_buddy.domain.workspaces import WorkspaceSpec
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.wire import encode
@@ -688,6 +692,14 @@ async def run_stop_operator_authority() -> None:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
+            seed = {
+                "id": str(uuid4()),
+                "source": "hook",
+                "kind": "SessionStart",
+                "session_id": "cli",
+                "at": datetime.now(UTC).isoformat(),
+            }
+            assert (await client.post("/api/v1/hooks", json=seed, headers=hook)).status_code == 200
             event = {
                 "id": str(uuid4()),
                 "source": "hook",
@@ -696,10 +708,14 @@ async def run_stop_operator_authority() -> None:
                 "turn_id": "t",
                 "stop_hook_active": False,
                 "wait_seconds": 5,
+                "at": datetime.now(UTC).isoformat(),
             }
             waiting = asyncio.create_task(client.post("/api/v1/stop", json=event, headers=hook))
             try:
                 (window,) = await wait_for(lambda: read_live_stop(client, operator), bool)
+                # The window is bound to this exact observation and context.
+                assert window["observation_id"] == event["id"]
+                assert window["context_digest"] == hashlib.sha256(b"").hexdigest()
                 command = {"id": window["id"], "action": "continue", "prompt": "Review the result"}
                 assert (
                     await client.get("/api/v1/stop/interactions", headers=observer)
@@ -763,6 +779,7 @@ async def run_stop_http_peer_disconnect() -> None:
         "turn_id": "disconnect",
         "stop_hook_active": False,
         "wait_seconds": 5,
+        "at": datetime.now(UTC).isoformat(),
     }
     body = encode(event).encode()
     scope = {
@@ -784,12 +801,22 @@ async def run_stop_http_peer_disconnect() -> None:
         "server": ("127.0.0.1", 32102),
     }
     await incoming.put({"type": "http.request", "body": body, "more_body": False})
-    waiting = asyncio.create_task(app(scope, incoming.get, outgoing.put))
+    waiting = None
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
             operator = {"Authorization": "Bearer " + cfg.operator_token}
+            seed = {
+                "id": str(uuid4()),
+                "source": "hook",
+                "kind": "SessionStart",
+                "session_id": "cli",
+                "at": datetime.now(UTC).isoformat(),
+            }
+            hook = {"Authorization": "Bearer " + cfg.hook_token}
+            assert (await client.post("/api/v1/hooks", json=seed, headers=hook)).status_code == 200
+            waiting = asyncio.create_task(app(scope, incoming.get, outgoing.put))
             (window,) = await wait_for(lambda: read_live_stop(client, operator), bool)
             await incoming.put({"type": "http.disconnect"})
             # A dead connection must revoke authority before the five-second native deadline.
@@ -810,6 +837,65 @@ async def run_stop_http_peer_disconnect() -> None:
             assert response.status_code == 409
             assert not (await client.get("/api/v1/jobs", headers=operator)).json()["jobs"]
     finally:
-        waiting.cancel()
-        await asyncio.gather(waiting, return_exceptions=True)
+        if waiting is not None:
+            waiting.cancel()
+            await asyncio.gather(waiting, return_exceptions=True)
         await app.stop()
+
+
+def test_push_unsubscribe_single_shape() -> None:
+    asyncio.run(run_push_unsubscribe())
+
+
+async def run_push_unsubscribe() -> None:
+    cfg = Config(
+        ":memory:",
+        "a" * 32,
+        "b" * 32,
+        (),
+        enable_write=True,
+        operator_token="c" * 32,
+    )
+    app = create_app(cfg)
+    await app.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            operator = {"Authorization": "Bearer " + cfg.operator_token}
+            path = "/api/v1/notifications/unsubscribe"
+            valid = {"endpoint": "https://web.push.apple.com/device"}
+            assert (await client.post(path, json=valid, headers=operator)).status_code == 200
+            for payload in (
+                {**valid, "extra": 1},
+                {},
+                {"endpoint": 42},
+                {"endpoint": "https://evil.example/device"},
+                ["endpoint"],
+            ):
+                response = await client.post(path, json=payload, headers=operator)
+                assert response.status_code == 400, payload
+            malformed = await client.post(
+                path,
+                content=b"{",
+                headers={**operator, "Content-Type": "application/json"},
+            )
+            assert malformed.status_code == 400
+    finally:
+        await app.stop()
+
+
+def test_configured_push_without_notifications_extra_fails_classified(monkeypatch) -> None:
+    monkeypatch.setattr(app_module, "WebPush", None)
+    cfg = Config(
+        ":memory:",
+        "a" * 32,
+        "b" * 32,
+        (),
+        enable_write=True,
+        operator_token="c" * 32,
+        push_key_file="vapid.pem",
+        push_subject="mailto:operator@example.com",
+    )
+    with pytest.raises(ConfigurationError):
+        create_app(cfg)

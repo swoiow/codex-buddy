@@ -65,3 +65,42 @@ def test_live_control_observation_is_not_replayed_until_abandoned(tmp_path, monk
         assert not Jobs(store).list()
     finally:
         store.close()
+
+
+def test_undeliverable_event_is_quarantined_and_later_events_drain(tmp_path):
+    bad = Event(
+        id=uuid4(),
+        source=EventSource.HOOK,
+        kind="SessionStart",
+        session_id="bad-session",
+        at="2026-01-01T00:00:00+00:00",
+    )
+    good = Event(
+        id=uuid4(),
+        source=EventSource.HOOK,
+        kind="SessionStart",
+        session_id="good-session",
+        at="2026-01-01T00:00:00+00:00",
+    )
+    # Time-ordered names: the failing event sorts first on every scan.
+    bad_path = tmp_path / "00000000-0000-7000-8000-000000000001.json"
+    good_path = tmp_path / "00000000-0000-7000-8000-000000000002.json"
+    bad_path.write_text(encode(bad), encoding="utf-8")
+    good_path.write_text(encode(good), encoding="utf-8")
+    store = Database(":memory:")
+    try:
+        store.db.execute("""
+            CREATE TRIGGER fail_bad BEFORE INSERT ON events
+            WHEN json_extract(NEW.body, '$.session_id') = 'bad-session'
+            BEGIN SELECT RAISE(ABORT, 'append unavailable'); END;
+        """)
+        assert drain_outbox(tmp_path, store.events, False) == 1
+        assert not bad_path.exists()
+        assert bad_path.with_suffix(".invalid").exists()
+        assert not good_path.exists()
+        (record,) = store.events.read_records()
+        assert record.event.id == good.id
+        # A later scan is not blocked by the quarantined head event.
+        assert drain_outbox(tmp_path, store.events, False) == 0
+    finally:
+        store.close()

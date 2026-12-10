@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -24,14 +25,19 @@ from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.conversations import ConversationHistoryRequest
-from codex_buddy.domain.errors import BuddyError, FailureKind, InputError
+from codex_buddy.domain.errors import (
+    BuddyError,
+    ConfigurationError,
+    FailureKind,
+    InputError,
+)
 from codex_buddy.domain.events import Event, validate_hook
 from codex_buddy.domain.interaction import InteractionDecision
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.planning import PlanningRequest
 from codex_buddy.domain.profiles import ProfileSaveRequest
-from codex_buddy.domain.push import PushSubscription, validate_endpoint
+from codex_buddy.domain.push import PushSubscription, unsubscribe_endpoint
 from codex_buddy.domain.revision import RevisionControl, RevisionRequest
 from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.domain.stop import StopSignal, validate_stop_wait
@@ -63,6 +69,15 @@ from codex_buddy.storage.database import Database
 from codex_buddy.storage.outbox import outbox_path
 from codex_buddy.wire import encode, project
 
+
+try:
+    # @AI: Optional protocol adapter, loaded once at the composition root.
+    # Absence is only an error when push is actually configured.
+    from codex_buddy.runtime.web_push import WebPush
+except ImportError:
+    WebPush = None
+
+log = logging.getLogger(__name__)
 
 BLOCKED_REASONS = {
     "history_unavailable": (
@@ -123,10 +138,12 @@ class BuddyController:
         self.interactions: StopInteractions
         self.push = None
         if cfg.push_key_file:
-            # @AI: Load the optional protocol adapter only when explicitly configured.
-            # Missing dependencies fail startup rather than silently disabling notifications.
-            from codex_buddy.runtime.web_push import WebPush  # noqa: PLC0415
-
+            if WebPush is None:
+                # Configured push with a missing extra fails startup with a
+                # classified error rather than silently disabling it.
+                raise ConfigurationError(
+                    "Web Push is configured but the notifications extra is not installed"
+                )
             self.push = WebPush.load(cfg.push_key_file, cfg.push_subject)
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
@@ -692,6 +709,11 @@ class BuddyController:
             self.store.events.append(event)
             return {}
         seconds = min(requested_wait, self.cfg.stop_wait_seconds)
+        if not isinstance(data.get("at"), str):
+            # Freshness is judged on the caller timestamp; a missing one
+            # cannot open a window. Zero wait still claims prequeued work
+            # and records the observation.
+            seconds = 0
         if not seconds or signal.already_continued:
             return project(await self.interactions.wait(signal, 0, observation=event))
         # @AI: Bee owns the ASGI receive channel and cancels the producer on
@@ -703,7 +725,10 @@ class BuddyController:
         )
 
     async def stop_stream(
-        self, signal: StopSignal, event: Event, seconds: int
+        self,
+        signal: StopSignal,
+        event: Event,
+        seconds: int,
     ) -> AsyncIterator[bytes]:
         """Emit one native JSON decision under Bee's disconnect-aware response lifecycle."""
         reply = await self.interactions.wait(signal, seconds, observation=event)
@@ -731,16 +756,11 @@ class BuddyController:
     async def push_unsubscribe(self, request: Request) -> object:
         """Revoke one subscription without returning any subscription credentials."""
         self.operator(request)
-        data = await request.json()
-        match data:
-            case {"endpoint": str(endpoint), **extra} if not extra:
-                try:
-                    validate_endpoint(endpoint)
-                except ValueError:
-                    raise HTTPError(400, "Invalid push endpoint") from None
-            case _:
-                raise HTTPError(400, "Invalid push endpoint")
-        self.store.push.remove(endpoint)
+        try:
+            endpoint = decode_input(unsubscribe_endpoint, await request.json())
+            self.store.push.remove(endpoint)
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid push endpoint") from None
         return {"status": "removed"}
 
     async def pending_interactions(self, request: Request) -> object:
@@ -835,7 +855,12 @@ class BuddyController:
         )
         status.started(None)
         while not ctx.stopping:
-            await notifications.tick()
+            try:
+                await notifications.tick()
+            except Exception as exc:
+                # Best-effort delivery must survive a bad tick; cancellation
+                # is a BaseException and still propagates.
+                log.warning("notification.tick_failed error=%s", type(exc).__name__)
             await ctx.wait_or_stop(0.5)
 
     async def outbox_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
@@ -843,7 +868,10 @@ class BuddyController:
         status.started(None)
         path = outbox_path()
         while not ctx.stopping:
-            drain_outbox(path, self.store.events, self.cfg.capture_text)
+            try:
+                drain_outbox(path, self.store.events, self.cfg.capture_text)
+            except Exception as exc:
+                log.warning("outbox.drain_failed error=%s", type(exc).__name__)
             await ctx.wait_or_stop(2)
 
     async def scheduler(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:

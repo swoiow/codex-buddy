@@ -8,10 +8,14 @@ from threading import Event as ThreadEvent
 from uuid import uuid4
 
 import pytest
+
+
+# cryptography ships with the optional notifications extra, not [test].
+pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.errors import JobConflict, PushError
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import InteractionStatus
 from codex_buddy.domain.push import (
@@ -20,6 +24,7 @@ from codex_buddy.domain.push import (
     PushNotice,
     PushSubscription,
     notice_for,
+    unsubscribe_endpoint,
 )
 from codex_buddy.services.notifications import Notifications, register_subscription
 from codex_buddy.storage.database import Database
@@ -238,3 +243,89 @@ async def run_cancelled_delivery() -> None:
         store.close()
         sender.release.set()
         assert await asyncio.to_thread(sender.finished.wait, 2)
+
+
+def test_push_failures_are_modeled() -> None:
+    with pytest.raises(PushError):
+        PushSubscription.from_payload({"endpoint": "https://evil.example/x", "keys": {}})
+    with pytest.raises(PushError):
+        unsubscribe_endpoint({"endpoint": "https://web.push.apple.com/x", "extra": 1})
+    with pytest.raises(PushError):
+        unsubscribe_endpoint({})
+    with pytest.raises(PushError):
+        unsubscribe_endpoint({"endpoint": 42})
+    assert (
+        unsubscribe_endpoint({"endpoint": "https://web.push.apple.com/x"})
+        == "https://web.push.apple.com/x"
+    )
+
+
+def test_invalid_restored_subscription_is_skipped_and_expired(caplog) -> None:
+    store = Database(":memory:")
+    try:
+        valid = subscription()
+        register_subscription(store.push, valid)
+        store.db.execute(
+            "INSERT INTO push_subscriptions(endpoint,p256dh,auth) VALUES(?,?,?)",
+            ("https://web.push.apple.com/poison", "not-a-key", "not-a-key"),
+        )
+        store.db.commit()
+        with caplog.at_level("WARNING"):
+            assert store.push.list() == (valid,)
+        assert "poison" not in caplog.text
+        # The poison row is gone, so later delivery never sees it again.
+        assert store.push.list() == (valid,)
+        rows = store.db.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0]
+        assert rows == 1
+    finally:
+        store.close()
+
+
+class FlakySender:
+    """Raise for one endpoint, expire the other; record every attempt."""
+
+    def __init__(self, failing_endpoint: str) -> None:
+        self.failing_endpoint = failing_endpoint
+        self.attempts: list[str] = []
+
+    def send(self, sub: PushSubscription, notice: PushNotice) -> Delivery:
+        self.attempts.append(sub.endpoint)
+        if sub.endpoint == self.failing_endpoint:
+            raise RuntimeError("provider exploded")
+        return Delivery.EXPIRED
+
+
+def test_sender_failure_is_isolated_and_cursor_advances() -> None:
+    asyncio.run(run_sender_failure())
+
+
+async def run_sender_failure() -> None:
+    store = Database(":memory:")
+    try:
+        failing = subscription("https://web.push.apple.com/failing")
+        expiring = subscription("https://web.push.apple.com/expiring")
+        register_subscription(store.push, failing)
+        register_subscription(store.push, expiring)
+        sender = FlakySender(failing.endpoint)
+        service = Notifications(store.events, store.push, sender)
+        for _ in range(2):
+            store.events.append(
+                Event(
+                    id=uuid4(),
+                    source=EventSource.HOOK,
+                    kind="PermissionRequest",
+                    session_id="s",
+                    at=datetime.now(UTC).isoformat(),
+                )
+            )
+        # Neither record is lost to the sender exception, the expired
+        # subscription is still removed, and the tick does not raise.
+        await service.tick()
+        assert sender.attempts.count(failing.endpoint) == 2
+        assert sender.attempts.count(expiring.endpoint) == 1
+        assert store.push.list() == (failing,)
+        # Cursor advanced past both records: nothing is redelivered.
+        await service.tick()
+        assert len(sender.attempts) == 3
+    finally:
+        store.close()

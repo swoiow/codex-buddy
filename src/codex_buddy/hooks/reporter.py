@@ -79,12 +79,22 @@ def report(raw: object) -> None:
     if not send(event):
         raise HookDeliveryError("Missing durable hook acknowledgment")
     path.unlink(missing_ok=True)
+    # Per-event isolation: one failing stored event must not prevent later
+    # pending events in this invocation. Failures are still reported once
+    # the batch has had its chance, and failed files stay for replay.
+    failed = False
     for pending, stored in pending_events(
         outbox_path(), capture_text=os.getenv("BUDDY_CAPTURE_TEXT") == "1"
     ):
-        if not send(stored):
-            raise HookDeliveryError("Missing durable replay acknowledgment")
-        pending.unlink(missing_ok=True)
+        try:
+            if not send(stored):
+                failed = True
+                continue
+            pending.unlink(missing_ok=True)
+        except Exception:
+            failed = True
+    if failed:
+        raise HookDeliveryError("Missing durable replay acknowledgment")
 
 
 def main() -> None:

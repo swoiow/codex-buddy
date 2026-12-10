@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Self
 from urllib.parse import urlsplit
 
+from codex_buddy.domain.errors import PushError
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import InteractionEvent, InteractionStatus
 
@@ -36,7 +37,7 @@ PUSH_HOSTS = frozenset(
 def validate_endpoint(endpoint: str) -> None:
     """Reject arbitrary origins; redirects are independently disabled by the adapter."""
     if type(endpoint) is not str or not 0 < len(endpoint) <= 2048:
-        raise ValueError("Invalid push endpoint")
+        raise PushError("Invalid push endpoint")
     url = urlsplit(endpoint)
     if (
         url.scheme != "https"
@@ -46,19 +47,19 @@ def validate_endpoint(endpoint: str) -> None:
         or url.fragment
         or any(ord(char) <= 32 or ord(char) >= 127 for char in endpoint)
     ):
-        raise ValueError("Unsupported push service")
+        raise PushError("Unsupported push service")
 
 
 def decode_key(key: str, size: int) -> bytes:
     """Accept only bounded base64url-encoded browser key material."""
     if type(key) is not str or len(key) > 100 or not re.fullmatch(r"[A-Za-z0-9_-]+", key):
-        raise ValueError("Invalid push key")
+        raise PushError("Invalid push key")
     try:
         data = base64.urlsafe_b64decode(key + "=" * (-len(key) % 4))
     except (ValueError, binascii.Error) as exc:
-        raise ValueError("Invalid push key") from exc
+        raise PushError("Invalid push key") from exc
     if len(data) != size:
-        raise ValueError("Invalid push key length")
+        raise PushError("Invalid push key length")
     return data
 
 
@@ -74,7 +75,7 @@ class PushSubscription:
         """Validate restored and newly supplied endpoint/key material."""
         validate_endpoint(self.endpoint)
         if decode_key(self.p256dh, 65)[0] != 4:
-            raise ValueError("Invalid P-256 point")
+            raise PushError("Invalid P-256 point")
         decode_key(self.auth, 16)
 
     @classmethod
@@ -88,7 +89,17 @@ class PushSubscription:
             } if not extra and not keys_extra:
                 return cls(endpoint=endpoint, p256dh=p256dh, auth=auth)
             case _:
-                raise ValueError("Invalid push subscription")
+                raise PushError("Invalid push subscription")
+
+
+def unsubscribe_endpoint(data: object) -> str:
+    """Decode the single permitted unsubscribe shape: one validated endpoint."""
+    match data:
+        case {"endpoint": str(endpoint), **extra} if not extra:
+            validate_endpoint(endpoint)
+            return endpoint
+        case _:
+            raise PushError("Invalid push endpoint")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

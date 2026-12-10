@@ -52,10 +52,39 @@ class EventRepository:
         """Return the current committed cursor without replaying historical events."""
         return self.db.execute("SELECT COALESCE(MAX(seq),0) FROM events").fetchone()[0]
 
-    def contains(self, event_id: str) -> bool:
-        """Check whether a durable observation already exists."""
+    def has_opened_interaction(self, session_id: str, turn_id: str) -> bool:
+        """Whether Buddy already opened a window for this exact session/turn.
+
+        The stored body must prove it: a caller-chosen event id, or any
+        hook-sourced row, never satisfies the durable one-shot check.
+        """
         return (
-            self.db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone() is not None
+            self.db.execute(
+                "SELECT 1 FROM events WHERE session=?"
+                " AND json_extract(body,'$.source')='buddy'"
+                " AND json_extract(body,'$.kind')='interaction.opened'"
+                " AND json_extract(body,'$.session_id')=?"
+                " AND json_extract(body,'$.turn_id')=? LIMIT 1",
+                (session_id, session_id, turn_id),
+            ).fetchone()
+            is not None
+        )
+
+    def has_prior_hook_evidence(self, session_id: str) -> bool:
+        """Whether this session was observed live before its Stop.
+
+        Any earlier hook event other than Stop counts; a lone Stop (forged
+        or replayed) is not evidence the session ever ran.
+        """
+        return (
+            self.db.execute(
+                "SELECT 1 FROM events WHERE session=?"
+                " AND json_extract(body,'$.source')='hook'"
+                " AND json_extract(body,'$.kind')<>'Stop'"
+                " AND json_extract(body,'$.session_id')=? LIMIT 1",
+                (session_id, session_id),
+            ).fetchone()
+            is not None
         )
 
     def read_records(self, after: int = 0, limit: int = 200) -> tuple[StoredEvent, ...]:

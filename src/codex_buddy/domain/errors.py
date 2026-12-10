@@ -194,6 +194,24 @@ class FactTransportError(BuddyError, RuntimeError):
     semantics = ErrorSemantics(FailureKind.TRANSPORT, 502, False, RecoveryPolicy.RETRY)
 
 
+class PushError(DomainError):
+    """Malformed browser Push subscription or endpoint."""
+
+    semantics = ErrorSemantics(FailureKind.MALFORMED, 400, False, RecoveryPolicy.TERMINAL)
+
+
+class InteractionError(DomainError):
+    """Malformed live Stop interaction decision."""
+
+    semantics = ErrorSemantics(FailureKind.MALFORMED, 400, False, RecoveryPolicy.TERMINAL)
+
+
+class ConfigurationError(DomainError):
+    """Configured deployment precondition is not satisfied at startup."""
+
+    semantics = ErrorSemantics(FailureKind.PRECONDITION, 503, False, RecoveryPolicy.OPERATOR_ACTION)
+
+
 class HookDeliveryError(BuddyError):
     """The hook transport or its acknowledgment could not be validated."""
 
