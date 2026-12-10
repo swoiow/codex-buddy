@@ -172,9 +172,11 @@ async def run_cancelled_wait() -> None:
             await waiting
         assert not service.pending()
         with pytest.raises(JobConflict):
-            service.decide(InteractionDecision(
-                id=window.id, action=InteractionAction.CONTINUE, prompt="Late input"
-            ))
+            service.decide(
+                InteractionDecision(
+                    id=window.id, action=InteractionAction.CONTINUE, prompt="Late input"
+                )
+            )
         assert not jobs.list()
         assert store.events.read_records()[-1].event.status == InteractionStatus.DISCONNECTED
     finally:
@@ -195,14 +197,19 @@ async def run_prequeued_race() -> None:
         await asyncio.sleep(0)
         (window,) = service.pending()
         queued = JobRequest(
-            id=uuid4(), session=signal.session_id, after_turn=signal.turn_id,
-            transport=JobTransport.HOOK, prompt="Previously authorized input",
+            id=uuid4(),
+            session=signal.session_id,
+            after_turn=signal.turn_id,
+            transport=JobTransport.HOOK,
+            prompt="Previously authorized input",
         )
         jobs.enqueue(queued)
         with pytest.raises(JobConflict):
-            service.decide(InteractionDecision(
-                id=window.id, action=InteractionAction.CONTINUE, prompt="Competing input"
-            ))
+            service.decide(
+                InteractionDecision(
+                    id=window.id, action=InteractionAction.CONTINUE, prompt="Competing input"
+                )
+            )
         reply = await waiting
         assert reply.disposition is StopDisposition.CONTINUE
         assert queued.prompt in reply.reason
@@ -244,9 +251,11 @@ async def run_failed_close_audit(monkeypatch, caplog, cancel: bool) -> None:
                 await waiting
             assert not jobs.list()
         else:
-            service.decide(InteractionDecision(
-                id=window.id, action=InteractionAction.CONTINUE, prompt="Authorized"
-            ))
+            service.decide(
+                InteractionDecision(
+                    id=window.id, action=InteractionAction.CONTINUE, prompt="Authorized"
+                )
+            )
             assert (await waiting).disposition is StopDisposition.CONTINUE
             (record,) = jobs.list()
             assert record["state"] == JobState.UNCERTAIN

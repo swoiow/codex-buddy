@@ -54,15 +54,20 @@ class PushTransport:
 
 def make_vapid(path: Path) -> tuple[WebPush, ec.EllipticCurvePrivateKey]:
     private = ec.generate_private_key(ec.SECP256R1())
-    path.write_bytes(private.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
-        serialization.NoEncryption(),
-    ))
+    path.write_bytes(
+        private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
     return WebPush.load(str(path), "mailto:operator@example.com"), private
 
 
-@pytest.mark.parametrize(("status", "delivery"), [(201, Delivery.ACCEPTED),
-    (302, Delivery.FAILED), (410, Delivery.EXPIRED)])
+@pytest.mark.parametrize(
+    ("status", "delivery"),
+    [(201, Delivery.ACCEPTED), (302, Delivery.FAILED), (410, Delivery.EXPIRED)],
+)
 def test_push_protocol_uses_real_crypto_and_never_redirects(
     tmp_path: Path, monkeypatch, status: int, delivery: Delivery
 ) -> None:
@@ -75,10 +80,17 @@ def test_push_protocol_uses_real_crypto_and_never_redirects(
     )
     now = datetime.now(UTC)
     secret = str(uuid4())
-    notice = notice_for(Event(
-        id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
-        session_id=secret, at=now.isoformat(), prompt=secret,
-    ), now)
+    notice = notice_for(
+        Event(
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="PermissionRequest",
+            session_id=secret,
+            at=now.isoformat(),
+            prompt=secret,
+        ),
+        now,
+    )
     assert notice is not None
     transport = PushTransport(status)
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", transport.send)

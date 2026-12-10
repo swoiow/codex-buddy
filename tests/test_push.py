@@ -2,9 +2,9 @@
 
 import asyncio
 import base64
-from threading import Event as ThreadEvent
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from threading import Event as ThreadEvent
 from uuid import uuid4
 
 import pytest
@@ -30,8 +30,10 @@ def key(value: bytes) -> str:
 
 
 def subscription(endpoint: str = "https://web.push.apple.com/test") -> PushSubscription:
-    point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
-        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    point = (
+        ec.generate_private_key(ec.SECP256R1())
+        .public_key()
+        .public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
     )
     return PushSubscription(endpoint=endpoint, p256dh=key(point), auth=key(b"a" * 16))
 
@@ -154,7 +156,6 @@ def test_stop_notice_follows_observed_disposition(status: str | None, expected: 
     assert (notice_for(event, now) is not None) is expected
 
 
-
 class BlockingSender:
     def __init__(self) -> None:
         self.started = ThreadEvent()
@@ -182,10 +183,15 @@ async def run_subscription_replacement() -> None:
     try:
         register_subscription(store.push, original)
         service = Notifications(store.events, store.push, sender)
-        store.events.append(Event(
-            id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
-            session_id="s", at=datetime.now(UTC).isoformat(),
-        ))
+        store.events.append(
+            Event(
+                id=uuid4(),
+                source=EventSource.HOOK,
+                kind="PermissionRequest",
+                session_id="s",
+                at=datetime.now(UTC).isoformat(),
+            )
+        )
         delivery = asyncio.create_task(service.tick())
         try:
             assert await asyncio.to_thread(sender.started.wait, 2)
@@ -211,10 +217,15 @@ async def run_cancelled_delivery() -> None:
     original = subscription()
     register_subscription(store.push, original)
     service = Notifications(store.events, store.push, sender)
-    store.events.append(Event(
-        id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
-        session_id="s", at=datetime.now(UTC).isoformat(),
-    ))
+    store.events.append(
+        Event(
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="PermissionRequest",
+            session_id="s",
+            at=datetime.now(UTC).isoformat(),
+        )
+    )
     delivery = asyncio.create_task(service.tick())
     try:
         assert await asyncio.to_thread(sender.started.wait, 2)
