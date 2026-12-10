@@ -105,7 +105,13 @@ watch(
     }
   },
 );
+function openNotification(event: MessageEvent) {
+  if (event.data?.type !== "buddy.notification") return;
+  page.value = "Tasks";
+  if (connection.writeEnabled && operator.hasSession) void operator.refresh();
+}
 onMounted(() => {
+  navigator.serviceWorker?.addEventListener("message", openNotification);
   void connection.refresh();
   healthTimer = setInterval(() => void connection.refresh(), 4000);
   dataTimer = setInterval(() => {
@@ -113,6 +119,7 @@ onMounted(() => {
   }, 2500);
 });
 onUnmounted(() => {
+  navigator.serviceWorker?.removeEventListener("message", openNotification);
   clearInterval(healthTimer);
   clearInterval(dataTimer);
   connection.stop();

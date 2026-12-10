@@ -21,7 +21,11 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const client of windows) {
-      if (new URL(client.url).origin === self.location.origin) return client.focus();
+      if (new URL(client.url).origin === self.location.origin) {
+        await client.focus();
+        client.postMessage({ type: "buddy.notification" });
+        return;
+      }
     }
     return self.clients.openWindow("/");
   })());

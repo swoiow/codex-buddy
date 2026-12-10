@@ -45,6 +45,12 @@ def test_read_only_http():
                 )
                 assert response.status_code == 200
                 assert response.json() == {}
+                # An independent observation proves Stop was already committed.
+                probe = await client.post(
+                    "/api/v1/hooks", json={**event, "id": str(uuid4())},
+                    headers={"Authorization": "Bearer " + "a" * 32},
+                )
+                assert probe.json()["seq"] == 3
                 # Replaying the observation must find its existing durable cursor.
                 response = await client.post(
                     "/api/v1/hooks", json=stop, headers={"Authorization": "Bearer " + "a" * 32}

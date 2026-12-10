@@ -115,7 +115,8 @@ serve the Vue frontend over the existing trusted HTTPS domain. On iOS
 16.4 or newer, add Buddy to the Home Screen, open the installed app,
 unlock the operator and enable notifications under Settings. The
 service worker stores no access token and caches no API data. Clicking
-a notification opens Buddy and still requires normal authorization.
+a notification opens Buddy or focuses the existing Tasks workspace; both
+still require normal authorization.
 
 Operator-authenticated endpoints: GET `/api/v1/notifications/key` returns
 the derived public key; POST `/api/v1/notifications/subscribe` accepts the

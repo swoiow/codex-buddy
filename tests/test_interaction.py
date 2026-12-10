@@ -19,7 +19,7 @@ from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.push import notice_for
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
 from codex_buddy.domain.stop import StopDisposition, StopSignal
-from codex_buddy.services.interaction import StopInteractions
+from codex_buddy.services.interaction import LiveStop, StopInteractions
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.storage.database import Database
 
@@ -217,7 +217,7 @@ class FaultyClose:
     def __init__(self, service: StopInteractions) -> None:
         self.publish = service.publish
 
-    def __call__(self, item, kind: InteractionEvent, status: InteractionStatus) -> None:
+    def __call__(self, item: LiveStop, kind: InteractionEvent, status: InteractionStatus) -> None:
         if kind is InteractionEvent.CLOSED:
             raise sqlite3.OperationalError("private fault detail")
         self.publish(item, kind, status)

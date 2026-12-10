@@ -2281,3 +2281,71 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
     id: "fixture-hook-claim", decision: "accepted", evidence: "Verified the CLI result locally",
   }]);
 });
+
+
+
+test("replayed Stop events cannot restore a closed window; Allow stop sends one decision", async ({ page }) => {
+  const model = await fixture(page);
+  model.interactiveEnabled = true;
+  let connectionCount = 0;
+  let disconnect: (() => void) | undefined;
+  const target = {
+    id: "replay-stop", session_id: "native-cli", turn_id: "native-turn",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  };
+  model.stopInteractions = [target];
+  const row = { seq: 1, source: "buddy", kind: "interaction.opened",
+    session_id: target.session_id, turn_id: target.turn_id, at: now };
+  await page.routeWebSocket("**/ws/v1/events", (socket) => {
+    socket.onMessage(() => {
+      connectionCount++;
+      socket.send(JSON.stringify({ events: [row] }));
+      disconnect = () => socket.close({ code: 1011 });
+    });
+  });
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("connections").click();
+  await page.getByTestId("observer-token").fill("fixture-read");
+  await page.getByTestId("connect-observer").click();
+  await expect.poll(() => connectionCount).toBe(1);
+  await page.getByTestId("nav-tasks").click();
+  await expect(page.getByTestId("stop-target")).toHaveValue(target.id);
+  await page.getByTestId("stop-allow").click();
+  await expect(page.getByTestId("stop-empty")).toBeVisible();
+  disconnect?.();
+  await expect.poll(() => connectionCount).toBe(2);
+  await expect(page.getByTestId("stop-target")).toHaveCount(0);
+  await expect(page.getByTestId("stop-continue")).toHaveCount(0);
+  expect(model.stopDecisions).toEqual([{ id: target.id, action: "stop" }]);
+  expect(model.jobs).toHaveLength(0);
+});
+
+
+test("notification navigation requires operator authorization before exposing live controls", async ({ page }) => {
+  const model = await fixture(page);
+  model.interactiveEnabled = true;
+  model.stopInteractions = [{
+    id: "push-stop", session_id: "native-cli", turn_id: "native-turn",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  }];
+  await page.goto("/");
+  await page.getByTestId("nav-observer").click();
+  await page.evaluate(() => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+      data: { type: "buddy.notification" },
+    }));
+  });
+  await expect(page.getByTestId("operator-token")).toBeVisible();
+  await expect(page.getByTestId("stop-continue")).toHaveCount(0);
+  expect(model.requests).toHaveLength(0);
+  await unlock(page);
+  await page.getByTestId("nav-observer").click();
+  await page.evaluate(() => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+      data: { type: "buddy.notification" },
+    }));
+  });
+  await expect(page.getByTestId("stop-target")).toHaveValue("push-stop");
+  expect(model.stopDecisions).toHaveLength(0);
+});

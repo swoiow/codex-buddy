@@ -2,10 +2,14 @@
 
 import asyncio
 import base64
+from threading import Event as ThreadEvent
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
@@ -26,7 +30,10 @@ def key(value: bytes) -> str:
 
 
 def subscription(endpoint: str = "https://web.push.apple.com/test") -> PushSubscription:
-    return PushSubscription(endpoint=endpoint, p256dh=key(b"\x04" + b"a" * 64), auth=key(b"a" * 16))
+    point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    return PushSubscription(endpoint=endpoint, p256dh=key(point), auth=key(b"a" * 16))
 
 
 @pytest.mark.parametrize(
@@ -145,3 +152,78 @@ def test_stop_notice_follows_observed_disposition(status: str | None, expected: 
         status=status,
     )
     assert (notice_for(event, now) is not None) is expected
+
+
+
+class BlockingSender:
+    def __init__(self) -> None:
+        self.started = ThreadEvent()
+        self.release = ThreadEvent()
+        self.finished = ThreadEvent()
+
+    def send(self, sub: PushSubscription, notice: PushNotice) -> Delivery:
+        self.started.set()
+        try:
+            if not self.release.wait(3):
+                return Delivery.FAILED
+            return Delivery.EXPIRED
+        finally:
+            self.finished.set()
+
+
+def test_stale_provider_result_cannot_revoke_replaced_subscription() -> None:
+    asyncio.run(run_subscription_replacement())
+
+
+async def run_subscription_replacement() -> None:
+    store = Database(":memory:")
+    sender = BlockingSender()
+    original = subscription()
+    try:
+        register_subscription(store.push, original)
+        service = Notifications(store.events, store.push, sender)
+        store.events.append(Event(
+            id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
+            session_id="s", at=datetime.now(UTC).isoformat(),
+        ))
+        delivery = asyncio.create_task(service.tick())
+        try:
+            assert await asyncio.to_thread(sender.started.wait, 2)
+            replacement = replace(original, auth=key(b"b" * 16))
+            register_subscription(store.push, replacement)
+            sender.release.set()
+            await delivery
+            assert store.push.list() == (replacement,)
+        finally:
+            sender.release.set()
+            await asyncio.gather(delivery, return_exceptions=True)
+    finally:
+        store.close()
+
+
+def test_cancelled_notification_does_not_touch_closed_store() -> None:
+    asyncio.run(run_cancelled_delivery())
+
+
+async def run_cancelled_delivery() -> None:
+    store = Database(":memory:")
+    sender = BlockingSender()
+    original = subscription()
+    register_subscription(store.push, original)
+    service = Notifications(store.events, store.push, sender)
+    store.events.append(Event(
+        id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
+        session_id="s", at=datetime.now(UTC).isoformat(),
+    ))
+    delivery = asyncio.create_task(service.tick())
+    try:
+        assert await asyncio.to_thread(sender.started.wait, 2)
+        delivery.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await delivery
+        assert store.push.list() == (original,)
+    finally:
+        # The worker owns network I/O, never the repository. Release it after closing SQLite.
+        store.close()
+        sender.release.set()
+        assert await asyncio.to_thread(sender.finished.wait, 2)
