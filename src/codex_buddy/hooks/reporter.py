@@ -44,7 +44,13 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(event: Event, endpoint: str, *, timeout: float = 0.5) -> object:
+def request(
+    event: Event,
+    endpoint: str,
+    *,
+    timeout: float = 0.5,
+    stop_wait_seconds: int | None = None,
+) -> object:
     """Do not forward bearer credentials through redirects."""
     try:
         url = hook_base_url()
@@ -58,7 +64,11 @@ def request(event: Event, endpoint: str, *, timeout: float = 0.5) -> object:
             raise ValueError("Hook credential is missing")
         req = Request(
             url.rstrip("/") + endpoint,
-            data=encode(event).encode(),
+            data=encode(
+                event if stop_wait_seconds is None else {
+                    **event.to_dict(), "wait_seconds": stop_wait_seconds
+                }
+            ).encode(),
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
             method="POST",
         )
@@ -83,10 +93,14 @@ def send(event: Event) -> bool:
     return isinstance(result, dict) and type(result.get("seq")) is int and result["seq"] > 0
 
 
-def report(raw: object) -> None:
-    """Persist and deliver a projected event, retaining failed deliveries."""
-    event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
-    outbox = Path(os.getenv("BUDDY_OUTBOX", str(Path.home() / ".codex-buddy" / "outbox")))
+def outbox_path() -> Path:
+    """Resolve the shared per-user observation outbox."""
+    return Path(os.getenv("BUDDY_OUTBOX", str(Path.home() / ".codex-buddy" / "outbox")))
+
+
+def persist_event(event: Event) -> Path:
+    """Persist an observation before external delivery."""
+    outbox = outbox_path()
     outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
     sweep_stale_tmp(outbox)
     path = outbox / (str(event.id) + ".json")
@@ -95,10 +109,17 @@ def report(raw: object) -> None:
     with tmp.open("x", encoding="utf-8") as f:
         f.write(encode(event))
     tmp.replace(path)
+    return path
+
+
+def report(raw: object) -> None:
+    """Persist and deliver a projected event, retaining failed deliveries."""
+    event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
+    path = persist_event(event)
     if not send(event):
         raise HookDeliveryError("Missing durable hook acknowledgment")
     path.unlink(missing_ok=True)
-    for pending in sorted(outbox.glob("*.json"))[:REPLAY_BATCH]:
+    for pending in sorted(outbox_path().glob("*.json"))[:REPLAY_BATCH]:
         try:
             stored = Event.from_record(json.loads(pending.read_text(encoding="utf-8")))
         except FileNotFoundError:

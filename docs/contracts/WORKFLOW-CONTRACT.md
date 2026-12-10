@@ -48,7 +48,9 @@ Optional interactive Stop mode uses `server.stop_wait_seconds` (0–120,
 0 by default). Merge `hooks.interactive.example.json` instead of the ordinary
 Stop reporter: only one Stop command should own that event. Set
 `BUDDY_STOP_WRITE=1` and matching `BUDDY_STOP_WAIT_SECONDS` in the CLI
-process (the server setting may also use that environment variable).
+process (the server setting may also use that environment variable). The server
+uses the lesser of the request's declared wait and its configured maximum;
+legacy callers without a wait declaration retain the immediate behavior.
 The 130-second native timeout exceeds the 120-second maximum wait plus
 HTTP allowance. Existing authorized prequeued work wins. Otherwise a live
 request may receive one authenticated operator decision through

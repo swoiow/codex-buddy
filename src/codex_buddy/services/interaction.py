@@ -10,7 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5, uuid7
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import InteractionAction, InteractionDecision
-from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
+from codex_buddy.domain.jobs import JobRequest, JobTransport
 from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.stop import decide_continuation
@@ -79,7 +79,7 @@ class StopInteractions:
             )
         )
 
-    async def wait(self, signal: StopSignal, seconds: int) -> StopReply:
+    async def wait(self, signal: StopSignal, seconds: float) -> StopReply:
         """Claim prequeued work or allow one bounded remote interaction."""
         if signal.already_continued:
             return StopReply()
@@ -93,7 +93,9 @@ class StopInteractions:
         reply = self.claim(signal)
         if reply.disposition is StopDisposition.CONTINUE or not seconds:
             return reply
-        if len(self.active) >= 32:
+        if len(self.active) >= 32 or not self.jobs.hook_available(
+            signal.session_id, signal.turn_id
+        ):
             return StopReply()
         view = InteractionView(
             id=key,
@@ -156,10 +158,10 @@ class StopInteractions:
             after_turn=item.signal.turn_id,
             prompt=command.prompt,
         )
-        self.jobs.enqueue(job)
-        reply = self.claim(item.signal)
-        if reply.disposition is StopDisposition.ALLOW:
-            # A busy or consumed ledger must not leave a late mobile job queued.
-            self.jobs.review(str(job.id), JobState.CANCELLED, "Interaction could not claim job")
-            raise JobConflict("Continuation is blocked by the job ledger")
+        with self.jobs.transaction(immediate=True):
+            self.jobs.enqueue(job, commit=False)
+            reply = self.claim(item.signal)
+            if reply.disposition is StopDisposition.ALLOW:
+                # Roll back the submission as well as its failed claim.
+                raise JobConflict("Continuation is blocked by the job ledger")
         item.result.set_result(reply)

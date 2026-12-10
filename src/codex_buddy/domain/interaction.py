@@ -21,6 +21,16 @@ class InteractionDecision:
     action: InteractionAction
     prompt: str | None = None
 
+    def __post_init__(self) -> None:
+        """Establish decision invariants for both HTTP and direct callers."""
+        if type(self.id) is not UUID or type(self.action) is not InteractionAction:
+            raise ValueError("Invalid interaction identity or action")
+        if self.action is InteractionAction.STOP:
+            if self.prompt is not None:
+                raise ValueError("Stop cannot carry a prompt")
+        elif type(self.prompt) is not str or not 0 < len(self.prompt.strip()) <= 16000:
+            raise ValueError("Invalid continuation prompt")
+
     @classmethod
     def from_payload(cls, data: object) -> Self:
         """Decode the two permitted decision shapes at ingress."""

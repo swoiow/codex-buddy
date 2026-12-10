@@ -234,6 +234,12 @@ class Jobs:
         if not self.job_repository.revise(key, session, prompt, dependencies, assignment):
             raise JobConflict("Queued job changed during revision")
 
+    def hook_available(self, session: str, turn: str) -> bool:
+        """Whether the ledger permits a new exact-predecessor Hook claim."""
+        return not self.job_repository.session_busy(
+            session
+        ) and not self.job_repository.predecessor_consumed(session, turn)
+
     def claim(
         self,
         session: str,

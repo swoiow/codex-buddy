@@ -45,6 +45,7 @@ class Config:
     workspace_catalog: WorkspaceCatalog = field(init=False, repr=False)
     execution_root: str = ""
     stop_wait_seconds: int = 0
+    drain_outbox: bool = False
 
     @property
     def runtime_root(self) -> str:
@@ -105,6 +106,7 @@ class Config:
             tuple(providers),
             role_prompts=load_role_prompts(doc.get("roles")),
             stop_wait_seconds=int(setting("stop_wait_seconds", 0)),
+            drain_outbox=flag("drain_outbox"),
         ).validated()
         if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (ports.api, ports.web):
             raise ValueError("App Server port conflicts with the Buddy API or frontend port")

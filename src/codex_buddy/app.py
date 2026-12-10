@@ -27,6 +27,7 @@ from codex_buddy.domain.stop import StopSignal
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.turns import TurnCommand
 from codex_buddy.domain.workspaces import select_workspace
+from codex_buddy.hooks.reporter import outbox_path
 from codex_buddy.network import origin_allowed
 from codex_buddy.runtime.facts import prepare_providers, retrieve
 from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
@@ -38,6 +39,7 @@ from codex_buddy.services.capabilities import capabilities
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.interaction import StopInteractions
 from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.outbox import drain_outbox
 from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
 from codex_buddy.services.provisioning import ThreadProvisioning
@@ -636,6 +638,9 @@ class BuddyController:
             data = await request.json()
             signal = StopSignal.from_event(data)
             event = validate_hook(data, self.cfg.capture_text)
+            requested_wait = data.get("wait_seconds", 0)
+            if type(requested_wait) is not int or not 0 <= requested_wait <= 120:
+                raise ValueError("Invalid Stop wait")
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
         self.store.events.append(event)
@@ -643,7 +648,9 @@ class BuddyController:
             signal.session_id
         ):
             return {}
-        return project(await self.interactions.wait(signal, self.cfg.stop_wait_seconds))
+        return project(
+            await self.interactions.wait(signal, min(requested_wait, self.cfg.stop_wait_seconds))
+        )
 
     async def pending_interactions(self, request: Request) -> object:
         """Return authoritative live windows, not historical event replays."""
@@ -722,6 +729,14 @@ class BuddyController:
             approvals=self.approvals if self.cfg.enable_approvals else None,
         )
 
+    async def outbox_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
+        """Drain the explicitly shared local observation directory."""
+        status.started(None)
+        path = outbox_path()
+        while not ctx.stopping:
+            drain_outbox(path, self.store.events, self.cfg.capture_text)
+            await ctx.wait_or_stop(2)
+
     async def scheduler(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
         """Drive configured schedules through the existing ledger."""
         await schedule_service(ctx, status, self.jobs, self.schedules)
@@ -780,6 +795,8 @@ def create_app(config: Config | None = None) -> AsyncApp:
         app.service("dynamic-team-provisioning", depends_on=("events",))(
             controller.dynamic_team_service
         )
+    if cfg.drain_outbox:
+        app.service("hook-outbox", depends_on=("events",))(controller.outbox_service)
     if controller.schedules:
         app.service("scheduler", depends_on=("events",))(controller.scheduler)
     return app

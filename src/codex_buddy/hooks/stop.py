@@ -15,7 +15,7 @@ from cells import json
 from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.domain.stop import StopReply, StopSignal
-from codex_buddy.hooks.reporter import report, request
+from codex_buddy.hooks.reporter import persist_event, report, request
 from codex_buddy.wire import encode
 
 
@@ -35,6 +35,17 @@ def continue_once(
     return StopReply.from_response(send(project_hook(raw, capture_text), "/api/v1/stop"))
 
 
+def send_stop(event: Event, endpoint: str, *, wait: int) -> object:
+    """Retain a failed Stop observation, but never replay a control request."""
+    pending = persist_event(event)
+    response = request(
+        event, endpoint, timeout=wait + 5 if wait else 0.5, stop_wait_seconds=wait
+    )
+    StopReply.from_response(response)
+    pending.unlink(missing_ok=True)
+    return response
+
+
 def main() -> None:
     """Emit exactly one JSON decision; transport/validation failures allow native stop."""
     reply = StopReply()
@@ -50,12 +61,11 @@ def main() -> None:
             wait = int(os.getenv("BUDDY_STOP_WAIT_SECONDS", "0"))
             if not 0 <= wait <= 120:
                 raise ValueError("Invalid Stop wait")
-            timeout = wait + 5 if wait else 0.5
             reply = continue_once(
                 data,
                 enabled=True,
                 capture_text=os.getenv("BUDDY_CAPTURE_TEXT") == "1",
-                send=partial(request, timeout=timeout),
+                send=partial(send_stop, wait=wait),
             )
     except (ValueError, TypeError, KeyError, OSError, URLError, HookDeliveryError):
         print("buddy-stop: continuation unavailable; native stop allowed", file=sys.stderr)
