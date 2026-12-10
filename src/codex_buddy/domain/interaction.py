@@ -15,6 +15,13 @@ class InteractionAction(StrEnum):
     STOP = "stop"
 
 
+class InteractionEvent(StrEnum):
+    """Durable window lifecycle event kinds."""
+
+    OPENED = "interaction.opened"
+    CLOSED = "interaction.closed"
+
+
 class InteractionStatus(StrEnum):
     """State of a native Stop observation or live window."""
 
@@ -32,18 +39,18 @@ class InteractionDecision:
 
     id: UUID
     action: InteractionAction
-    prompt: str | None = None
+    prompt: str = ""
 
     def __post_init__(self) -> None:
         """Establish decision invariants for both HTTP and direct callers."""
         if type(self.id) is not UUID or type(self.action) is not InteractionAction:
             raise ValueError("Invalid interaction identity or action")
+        if type(self.prompt) is not str:
+            raise ValueError("Invalid continuation prompt")
         if self.action is InteractionAction.STOP:
-            if self.prompt is not None:
+            if self.prompt:
                 raise ValueError("Stop cannot carry a prompt")
         else:
-            if type(self.prompt) is not str:
-                raise ValueError("Invalid continuation prompt")
             prompt = self.prompt.strip()
             if not 0 < len(prompt) <= MAX_PROMPT:
                 raise ValueError("Invalid continuation prompt")

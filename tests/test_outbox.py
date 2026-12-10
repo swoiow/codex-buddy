@@ -1,11 +1,14 @@
 """Recovery must persist observations only, preserving identity and capture policy."""
 
+import os
+import time
 from uuid import uuid4
 
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.outbox import drain_outbox
 from codex_buddy.storage.database import Database
+from codex_buddy.storage.outbox import INFLIGHT_STALE_SECONDS, persist_event
 from codex_buddy.wire import encode
 
 
@@ -33,5 +36,27 @@ def test_drain_failed_stop_is_observation_only(tmp_path):
         path.write_text(encode(event), encoding="utf-8")
         drain_outbox(tmp_path, store.events, False)
         assert len(store.events.read_records()) == 1
+    finally:
+        store.close()
+
+
+def test_live_control_observation_is_not_replayed_until_abandoned(tmp_path, monkeypatch):
+    monkeypatch.setenv("BUDDY_OUTBOX", str(tmp_path))
+    event = Event(
+        id=uuid4(), source=EventSource.HOOK, kind="Stop", session_id="cli",
+        turn_id="turn", at="2026-01-01T00:00:00+00:00", stop_hook_active=False,
+    )
+    pending = persist_event(event, inflight=True)
+    store = Database(":memory:")
+    try:
+        assert drain_outbox(tmp_path, store.events, False) == 0
+        assert pending.exists()
+        old = time.time() - INFLIGHT_STALE_SECONDS - 1
+        os.utime(pending, (old, old))
+        assert drain_outbox(tmp_path, store.events, False) == 1
+        assert not pending.exists()
+        (record,) = store.events.read_records()
+        assert record.event.id == event.id
+        assert not Jobs(store).list()
     finally:
         store.close()

@@ -62,7 +62,8 @@ credentials and never emit a native control response. Optional
 `server.drain_outbox=true` enables a supervised local drainer. Use only
 when Buddy and the CLI share the same trusted account and `BUDDY_OUTBOX`
 directory. Recovery revalidates observations and never replays a Stop
-decision. A failed synchronous Stop keeps an observation only. Protect the DB and
+decision. Active Stop requests retain their observation outside the replay
+queue; failed or abandoned requests release only the observation for replay. Protect the DB and
 outbox, and manage retention locally. Captured text and queued prompts may
 contain secrets.
 

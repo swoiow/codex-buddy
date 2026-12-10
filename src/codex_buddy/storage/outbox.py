@@ -9,6 +9,7 @@ from cells import json
 from cells.cli import get_env
 
 from codex_buddy.domain.events import Event, validate_hook
+from codex_buddy.domain.stop import MAX_STOP_WAIT_SECONDS
 from codex_buddy.wire import encode
 
 
@@ -16,6 +17,8 @@ log = logging.getLogger(__name__)
 REPLAY_BATCH = 50
 TMP_STALE_SECONDS = 60
 MAX_EVENT_BYTES = 128000
+# Longer than the native timeout: an active Stop must decide its own observation status.
+INFLIGHT_STALE_SECONDS = MAX_STOP_WAIT_SECONDS + 20
 
 
 def outbox_path() -> Path:
@@ -34,12 +37,12 @@ def sweep_stale_tmp(outbox: Path) -> None:
             continue
 
 
-def persist_event(event: Event) -> Path:
+def persist_event(event: Event, *, inflight: bool = False) -> Path:
     """Write an observation atomically before delivery."""
     outbox = outbox_path()
     outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
     sweep_stale_tmp(outbox)
-    path = outbox / (str(event.id) + ".json")
+    path = outbox / (str(event.id) + (".inflight" if inflight else ".json"))
     tmp = path.with_suffix(".tmp")
     with tmp.open("x", encoding="utf-8") as stream:
         stream.write(encode(event))
@@ -47,9 +50,29 @@ def persist_event(event: Event) -> Path:
     return path
 
 
+def release_observation(path: Path) -> None:
+    """Release a failed or abandoned control observation for non-control replay."""
+    try:
+        path.replace(path.with_suffix(".json"))
+    except FileNotFoundError:
+        return
+
+
+def recover_abandoned_controls(path: Path) -> None:
+    """Recover observations after the configured native request budget."""
+    cutoff = time.time() - INFLIGHT_STALE_SECONDS
+    for pending in path.glob("*.inflight"):
+        try:
+            if pending.stat().st_mtime < cutoff:
+                release_observation(pending)
+        except FileNotFoundError:
+            continue
+
+
 def pending_events(path: Path, *, capture_text: bool) -> Iterator[tuple[Path, Event]]:
     """Read one bounded batch; preserve invalid files and reapply capture policy."""
     sweep_stale_tmp(path)
+    recover_abandoned_controls(path)
     for pending in sorted(path.glob("*.json"))[:REPLAY_BATCH]:
         try:
             with pending.open("rb") as stream:

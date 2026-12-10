@@ -7,8 +7,16 @@ from uuid import uuid4
 
 import pytest
 
+from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.push import Delivery, PushNotice, PushSubscription, notice_for
+from codex_buddy.domain.interaction import InteractionStatus
+from codex_buddy.domain.push import (
+    MAX_PUSH_SUBSCRIPTIONS,
+    Delivery,
+    PushNotice,
+    PushSubscription,
+    notice_for,
+)
 from codex_buddy.services.notifications import Notifications, register_subscription
 from codex_buddy.storage.database import Database
 
@@ -98,3 +106,42 @@ async def run_notifications() -> None:
         assert len(sender.notices) == 1
     finally:
         store.close()
+
+
+def test_subscription_capacity_is_service_policy_and_update_preserves_identity() -> None:
+    store = Database(":memory:")
+    try:
+        for index in range(MAX_PUSH_SUBSCRIPTIONS):
+            register_subscription(store.push, subscription(f"https://web.push.apple.com/{index}"))
+        register_subscription(store.push, subscription("https://web.push.apple.com/0"))
+        with pytest.raises(JobConflict):
+            register_subscription(store.push, subscription("https://web.push.apple.com/overflow"))
+        assert len(store.push.list()) == MAX_PUSH_SUBSCRIPTIONS
+        store.push.remove("https://web.push.apple.com/0")
+        register_subscription(store.push, subscription("https://web.push.apple.com/overflow"))
+        assert len(store.push.list()) == MAX_PUSH_SUBSCRIPTIONS
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (None, True),
+        (InteractionStatus.STOPPED, True),
+        (InteractionStatus.WAITING, False),
+        (InteractionStatus.CLAIMED, False),
+        (InteractionStatus.DUPLICATE, False),
+    ],
+)
+def test_stop_notice_follows_observed_disposition(status: str | None, expected: bool) -> None:
+    now = datetime.now(UTC)
+    event = Event(
+        id=uuid4(),
+        source=EventSource.HOOK,
+        kind="Stop",
+        session_id="s",
+        at=now.isoformat(),
+        status=status,
+    )
+    assert (notice_for(event, now) is not None) is expected

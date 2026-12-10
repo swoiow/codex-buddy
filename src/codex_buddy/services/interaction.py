@@ -9,7 +9,12 @@ from uuid import NAMESPACE_URL, UUID, uuid5, uuid7
 
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.interaction import InteractionAction, InteractionDecision, InteractionStatus
+from codex_buddy.domain.interaction import (
+    InteractionAction,
+    InteractionDecision,
+    InteractionEvent,
+    InteractionStatus,
+)
 from codex_buddy.domain.jobs import JobRequest, JobTransport
 from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
 from codex_buddy.services.jobs import Jobs
@@ -62,11 +67,13 @@ class StopInteractions:
         """Reuse the native exact-predecessor durable claim."""
         return decide_continuation(signal, self.jobs, managed=False, role_prompts=self.role_prompts)
 
-    def publish(self, item: LiveStop, kind: str, status: InteractionStatus) -> None:
+    def publish(
+        self, item: LiveStop, kind: InteractionEvent, status: InteractionStatus
+    ) -> None:
         """Persist metadata-only interaction events on the existing WS cursor."""
         self.events.append(
             Event(
-                id=item.view.id if kind == "interaction.opened" else uuid7(),
+                id=item.view.id if kind is InteractionEvent.OPENED else uuid7(),
                 source=EventSource.BUDDY,
                 kind=kind,
                 session_id=item.view.session_id,
@@ -123,7 +130,7 @@ class StopInteractions:
         status = InteractionStatus.EXPIRED
         try:
             self.observe(observation, InteractionStatus.WAITING)
-            self.publish(item, "interaction.opened", InteractionStatus.WAITING)
+            self.publish(item, InteractionEvent.OPENED, InteractionStatus.WAITING)
             while (remaining := item.deadline - monotonic()) > 0:
                 # Existing prequeue clients can still submit through the Jobs API.
                 if item.result.done():
@@ -153,7 +160,7 @@ class StopInteractions:
             raise
         finally:
             self.active.pop(key, None)
-            self.publish(item, "interaction.closed", status)
+            self.publish(item, InteractionEvent.CLOSED, status)
 
     def decide(self, command: InteractionDecision) -> None:
         """Resolve the exact live window, never a replayed or expired one."""
@@ -168,8 +175,6 @@ class StopInteractions:
         if existing.disposition is StopDisposition.CONTINUE:
             item.result.set_result(existing)
             raise JobConflict("A queued continuation already won this interaction")
-        if command.prompt is None:
-            raise JobConflict("Continuation prompt required")
         job = JobRequest(
             id=uuid7(),
             session=item.signal.session_id,

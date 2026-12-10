@@ -10,7 +10,7 @@ from typing import Self
 from urllib.parse import urlsplit
 
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.interaction import InteractionStatus
+from codex_buddy.domain.interaction import InteractionEvent, InteractionStatus
 
 
 MAX_PUSH_SUBSCRIPTIONS = 8
@@ -112,7 +112,7 @@ def notice_for(event: Event, now: datetime) -> PushNotice | None:
         return None
     if age < -5 or age >= 60:
         return None
-    if event.source is EventSource.BUDDY and event.kind == "interaction.opened":
+    if event.source is EventSource.BUDDY and event.kind == InteractionEvent.OPENED:
         if not event.expires_at:
             return None
         try:
@@ -125,18 +125,18 @@ def notice_for(event: Event, now: datetime) -> PushNotice | None:
         if ttl <= 0:
             return None
         return PushNotice(
-            kind="interaction.opened",
+            kind=InteractionEvent.OPENED,
             body="Codex is waiting for your next instruction.",
             ttl=min(ttl, 60),
             tag=str(event.id),
         )
-    if event.source is EventSource.BUDDY and event.kind == "interaction.closed":
+    if event.source is EventSource.BUDDY and event.kind == InteractionEvent.CLOSED:
         if event.status not in (
             InteractionStatus.EXPIRED, InteractionStatus.STOPPED, InteractionStatus.DISCONNECTED
         ):
             return None
         return PushNotice(
-            kind="interaction.closed",
+            kind=InteractionEvent.CLOSED,
             body="The Codex interaction window closed.",
             ttl=60,
             tag=event.item_id or str(event.id),

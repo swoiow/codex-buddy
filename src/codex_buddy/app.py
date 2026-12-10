@@ -113,7 +113,7 @@ class BuddyController:
         if cfg.push_key_file:
             # @AI: Load the optional protocol adapter only when explicitly configured.
             # Missing dependencies fail startup rather than silently disabling notifications.
-            from codex_buddy.runtime.web_push import WebPush
+            from codex_buddy.runtime.web_push import WebPush  # noqa: PLC0415
 
             self.push = WebPush.load(cfg.push_key_file, cfg.push_subject)
         self.approvals: ApprovalBroker

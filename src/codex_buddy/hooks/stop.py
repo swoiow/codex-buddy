@@ -18,7 +18,7 @@ from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.domain.stop import StopReply, StopSignal
 from codex_buddy.hooks.reporter import report, request
 from codex_buddy.network import STOP_WAIT
-from codex_buddy.storage.outbox import persist_event
+from codex_buddy.storage.outbox import persist_event, release_observation
 from codex_buddy.wire import encode
 
 
@@ -40,9 +40,19 @@ def continue_once(
 
 def send_stop(event: Event, endpoint: str, *, wait: int) -> object:
     """Retain a failed Stop observation, but never replay a control request."""
-    pending = persist_event(event)
-    response = request(event, endpoint, timeout=wait + 5 if wait else 0.5, stop_wait_seconds=wait)
-    StopReply.from_response(response)
+    pending = persist_event(event, inflight=True)
+    try:
+        response = request(
+            event, endpoint, timeout=wait + 5 if wait else 0.5, stop_wait_seconds=wait
+        )
+        StopReply.from_response(response)
+    except (HookDeliveryError, ValueError):
+        try:
+            release_observation(pending)
+        except OSError:
+            # A later outbox scan recovers the abandoned observation.
+            print("buddy-stop: observation retained for recovery", file=sys.stderr)
+        raise
     pending.unlink(missing_ok=True)
     return response
 
