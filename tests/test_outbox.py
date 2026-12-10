@@ -43,8 +43,13 @@ def test_drain_failed_stop_is_observation_only(tmp_path):
 def test_live_control_observation_is_not_replayed_until_abandoned(tmp_path, monkeypatch):
     monkeypatch.setenv("BUDDY_OUTBOX", str(tmp_path))
     event = Event(
-        id=uuid4(), source=EventSource.HOOK, kind="Stop", session_id="cli",
-        turn_id="turn", at="2026-01-01T00:00:00+00:00", stop_hook_active=False,
+        id=uuid4(),
+        source=EventSource.HOOK,
+        kind="Stop",
+        session_id="cli",
+        turn_id="turn",
+        at="2026-01-01T00:00:00+00:00",
+        stop_hook_active=False,
     )
     pending = persist_event(event, inflight=True)
     store = Database(":memory:")

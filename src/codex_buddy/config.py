@@ -10,13 +10,13 @@ from cells.cli import get_env, parse_bool
 
 from codex_buddy.domain.models import validate_providers
 from codex_buddy.domain.roles import load_role_prompts
+from codex_buddy.domain.stop import validate_stop_wait
 from codex_buddy.domain.workspaces import (
     WorkspaceCatalog,
     WorkspaceSpec,
     build_workspace_catalog,
     decode_workspace_specs,
 )
-from codex_buddy.domain.stop import validate_stop_wait
 from codex_buddy.network import STOP_WAIT, LocalPorts, default_origins
 
 

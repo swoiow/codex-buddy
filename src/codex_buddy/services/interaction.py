@@ -67,9 +67,7 @@ class StopInteractions:
         """Reuse the native exact-predecessor durable claim."""
         return decide_continuation(signal, self.jobs, managed=False, role_prompts=self.role_prompts)
 
-    def publish(
-        self, item: LiveStop, kind: InteractionEvent, status: InteractionStatus
-    ) -> None:
+    def publish(self, item: LiveStop, kind: InteractionEvent, status: InteractionStatus) -> None:
         """Persist metadata-only interaction events on the existing WS cursor."""
         self.events.append(
             Event(
@@ -109,8 +107,10 @@ class StopInteractions:
         if reply.disposition is StopDisposition.CONTINUE:
             self.observe(observation, InteractionStatus.CLAIMED)
             return reply
-        if not seconds or len(self.active) >= 32 or not self.jobs.hook_available(
-            signal.session_id, signal.turn_id
+        if (
+            not seconds
+            or len(self.active) >= 32
+            or not self.jobs.hook_available(signal.session_id, signal.turn_id)
         ):
             self.observe(observation, InteractionStatus.STOPPED)
             return StopReply()

@@ -132,7 +132,9 @@ def notice_for(event: Event, now: datetime) -> PushNotice | None:
         )
     if event.source is EventSource.BUDDY and event.kind == InteractionEvent.CLOSED:
         if event.status not in (
-            InteractionStatus.EXPIRED, InteractionStatus.STOPPED, InteractionStatus.DISCONNECTED
+            InteractionStatus.EXPIRED,
+            InteractionStatus.STOPPED,
+            InteractionStatus.DISCONNECTED,
         ):
             return None
         return PushNotice(
@@ -146,9 +148,8 @@ def notice_for(event: Event, now: datetime) -> PushNotice | None:
     elif (
         event.source is EventSource.HOOK
         and event.kind == "Stop"
-        and event.status not in (
-            InteractionStatus.WAITING, InteractionStatus.CLAIMED, InteractionStatus.DUPLICATE
-        )
+        and event.status
+        not in (InteractionStatus.WAITING, InteractionStatus.CLAIMED, InteractionStatus.DUPLICATE)
     ):
         body = "Codex reached Stop. Open Buddy for details."
     else:

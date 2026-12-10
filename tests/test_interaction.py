@@ -108,15 +108,21 @@ async def run_sequential_interactions() -> None:
         waiting = asyncio.create_task(service.wait(first, 2))
         await asyncio.sleep(0)
         (window,) = service.pending()
-        service.decide(InteractionDecision(
-            id=window.id, action=InteractionAction.CONTINUE, prompt="Run one step"
-        ))
+        service.decide(
+            InteractionDecision(
+                id=window.id, action=InteractionAction.CONTINUE, prompt="Run one step"
+            )
+        )
         assert (await waiting).disposition is StopDisposition.CONTINUE
         (job,) = jobs.list()
         second = StopSignal(session_id="cli", turn_id="second", already_continued=False)
         observation = Event(
-            id=uuid4(), source=EventSource.HOOK, kind="Stop", session_id="cli",
-            turn_id="second", at=datetime.now(UTC).isoformat(),
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="Stop",
+            session_id="cli",
+            turn_id="second",
+            at=datetime.now(UTC).isoformat(),
         )
         assert (await service.wait(second, 2, observation=observation)).disposition is (
             StopDisposition.ALLOW
@@ -130,9 +136,11 @@ async def run_sequential_interactions() -> None:
         waiting = asyncio.create_task(service.wait(third, 2))
         await asyncio.sleep(0)
         (window,) = service.pending()
-        service.decide(InteractionDecision(
-            id=window.id, action=InteractionAction.CONTINUE, prompt="Run next step"
-        ))
+        service.decide(
+            InteractionDecision(
+                id=window.id, action=InteractionAction.CONTINUE, prompt="Run next step"
+            )
+        )
         assert (await waiting).disposition is StopDisposition.CONTINUE
         assert len(jobs.list()) == 2
     finally:
