@@ -8,9 +8,8 @@ from uuid import uuid4
 import pytest
 
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.push import PushSubscription, notice_for
-from codex_buddy.runtime.web_push import Delivery
-from codex_buddy.services.notifications import Notifications
+from codex_buddy.domain.push import Delivery, PushNotice, PushSubscription, notice_for
+from codex_buddy.services.notifications import Notifications, register_subscription
 from codex_buddy.storage.database import Database
 
 
@@ -48,18 +47,18 @@ def test_notice_policy_uses_fresh_metadata_only() -> None:
         expires_at=(now + timedelta(seconds=20)).isoformat(),
         prompt="private-prompt",
     )
-    notice = notice_for(event, now, interactive=True)
+    notice = notice_for(event, now)
     assert notice is not None
     assert 0 < notice.ttl <= 20
     assert "private" not in notice.body
-    assert notice_for(event, now + timedelta(seconds=21), interactive=True) is None
+    assert notice_for(event, now + timedelta(seconds=21)) is None
 
 
 class ExpiredSender:
     def __init__(self) -> None:
-        self.notices = []
+        self.notices: list[PushNotice] = []
 
-    def send(self, sub, notice) -> Delivery:
+    def send(self, sub: PushSubscription, notice: PushNotice) -> Delivery:
         self.notices.append(notice)
         return Delivery.EXPIRED
 
@@ -71,7 +70,7 @@ def test_notifications_do_not_replay_and_remove_expired_subscription() -> None:
 async def run_notifications() -> None:
     store = Database(":memory:")
     try:
-        store.push.save(subscription())
+        register_subscription(store.push, subscription())
         historical = Event(
             id=uuid4(),
             source=EventSource.HOOK,
@@ -81,7 +80,7 @@ async def run_notifications() -> None:
         )
         store.events.append(historical)
         sender = ExpiredSender()
-        service = Notifications(store.events, store.push, sender, interactive=True)
+        service = Notifications(store.events, store.push, sender)
         await service.tick()
         assert not sender.notices
         fresh = Event(

@@ -35,13 +35,12 @@ from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
 from codex_buddy.runtime.provisioning import provision_teams
 from codex_buddy.runtime.rpc import SupervisionState, discover_models, supervise
 from codex_buddy.runtime.turns import ThreadConnections, control_turn
-from codex_buddy.runtime.web_push import WebPush
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.services.capabilities import capabilities
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.interaction import StopInteractions
 from codex_buddy.services.jobs import Jobs
-from codex_buddy.services.notifications import Notifications
+from codex_buddy.services.notifications import Notifications, register_subscription
 from codex_buddy.services.outbox import drain_outbox
 from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
@@ -110,7 +109,13 @@ class BuddyController:
         self.store: Database
         self.jobs: Jobs
         self.interactions: StopInteractions
-        self.push = WebPush.load(cfg.push_key_file, cfg.push_subject) if cfg.push_key_file else None
+        self.push = None
+        if cfg.push_key_file:
+            # @AI: Load the optional protocol adapter only when explicitly configured.
+            # Missing dependencies fail startup rather than silently disabling notifications.
+            from codex_buddy.runtime.web_push import WebPush
+
+            self.push = WebPush.load(cfg.push_key_file, cfg.push_subject)
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
         self.provisioning: ThreadProvisioning
@@ -647,13 +652,15 @@ class BuddyController:
                 raise ValueError("Invalid Stop wait")
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
-        self.store.events.append(event)
         if signal.session_id in self.cfg.managed_threads or self.provisioning.owns(
             signal.session_id
         ):
+            self.store.events.append(event)
             return {}
         return project(
-            await self.interactions.wait(signal, min(requested_wait, self.cfg.stop_wait_seconds))
+            await self.interactions.wait(
+                signal, min(requested_wait, self.cfg.stop_wait_seconds), observation=event
+            )
         )
 
     async def push_info(self, request: Request) -> object:
@@ -670,7 +677,7 @@ class BuddyController:
             raise HTTPError(403, "Web Push disabled")
         try:
             subscription = decode_input(PushSubscription.from_payload, await request.json())
-            self.store.push.save(subscription)
+            register_subscription(self.store.push, subscription)
         except BuddyError as exc:
             raise http_error(exc, "Invalid push subscription") from None
         return {"status": "registered"}
@@ -775,7 +782,6 @@ class BuddyController:
             self.store.events,
             self.store.push,
             self.push,
-            interactive=self.cfg.stop_wait_seconds > 0,
         )
         status.started(None)
         while not ctx.stopping:

@@ -4,8 +4,14 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Protocol
 
-from codex_buddy.domain.push import PushNotice, PushSubscription, notice_for
-from codex_buddy.runtime.web_push import Delivery
+from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.push import (
+    MAX_PUSH_SUBSCRIPTIONS,
+    Delivery,
+    PushNotice,
+    PushSubscription,
+    notice_for,
+)
 from codex_buddy.storage.events import EventRepository
 from codex_buddy.storage.push import PushRepository
 
@@ -17,6 +23,14 @@ class PushSender(Protocol):
         """Return provider delivery classification."""
 
 
+def register_subscription(repository: PushRepository, subscription: PushSubscription) -> None:
+    """Enforce the device budget atomically with the subscription write."""
+    with repository.transaction():
+        if repository.count_other(subscription.endpoint) >= MAX_PUSH_SUBSCRIPTIONS:
+            raise JobConflict("Push subscription capacity exceeded")
+        repository.save(subscription)
+
+
 class Notifications:
     """Consume the existing event cursor without affecting dispatch."""
 
@@ -25,21 +39,18 @@ class Notifications:
         events: EventRepository,
         subscriptions: PushRepository,
         sender: PushSender,
-        *,
-        interactive: bool,
     ) -> None:
         """Do not replay historical notifications after a process restart."""
         self.events = events
         self.subscriptions = subscriptions
         self.sender = sender
-        self.interactive = interactive
         self.cursor = events.latest_sequence()
 
     async def tick(self) -> None:
         """Deliver fresh selected events, with network I/O outside the event loop."""
         for record in self.events.read_records(self.cursor, limit=32):
             self.cursor = record.seq
-            notice = notice_for(record.event, datetime.now(UTC), interactive=self.interactive)
+            notice = notice_for(record.event, datetime.now(UTC))
             if notice is None:
                 continue
             subscriptions = self.subscriptions.list()

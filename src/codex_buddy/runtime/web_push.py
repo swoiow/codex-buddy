@@ -3,7 +3,6 @@
 import base64
 import logging
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 
 import requests
@@ -12,19 +11,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
-from codex_buddy.domain.push import PushNotice, PushSubscription, decode_key
+from codex_buddy.domain.push import Delivery, PushNotice, PushSubscription, decode_key
 from codex_buddy.wire import encode
 
 
 log = logging.getLogger(__name__)
-
-
-class Delivery(StrEnum):
-    """Provider response is not proof of display on the device."""
-
-    ACCEPTED = "accepted"
-    EXPIRED = "expired"
-    FAILED = "failed"
 
 
 class NoRedirectSession(requests.Session):

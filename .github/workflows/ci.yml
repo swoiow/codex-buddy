@@ -50,7 +50,15 @@ jobs:
           python-version: "3.14"
       - name: Install public dependencies and Buddy without private Bee
         run: |
-          python -m pip install 'cells-json>=0.3.2,<0.4' 'cells-cli>=0.2.1,<0.3' 'websockets>=14' 'croniter>=6,<7' 'httpx2>=2' 'mcp>=2.3,<3' 'pywebpush>=2.5,<3' 'requests>=2.32,<3' 'cryptography>=45' 'py-vapid>=1.9,<2' 'pytest>=8'
+          python - <<'PY'
+          import subprocess, sys, tomllib
+          from pathlib import Path
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          requirements = [dep for dep in project["dependencies"] if not dep.startswith("bee-asgi[")]
+          requirements += project["optional-dependencies"]["test"]
+          requirements += project["optional-dependencies"]["notifications"]
+          subprocess.check_call([sys.executable, "-m", "pip", "install", *requirements])
+          PY
           python -m pip install --no-deps -e .
       - name: Unit suite (Bee integration deliberately separate)
         run: |

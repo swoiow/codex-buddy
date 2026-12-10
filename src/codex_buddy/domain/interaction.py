@@ -5,12 +5,25 @@ from enum import StrEnum
 from typing import Self
 from uuid import UUID
 
+from codex_buddy.domain.composition import MAX_PROMPT
+
 
 class InteractionAction(StrEnum):
     """A remote operator may continue or allow native Stop."""
 
     CONTINUE = "continue"
     STOP = "stop"
+
+
+class InteractionStatus(StrEnum):
+    """State of a native Stop observation or live window."""
+
+    WAITING = "waiting"
+    CLAIMED = "claimed"
+    STOPPED = "stopped"
+    EXPIRED = "expired"
+    DISCONNECTED = "disconnected"
+    DUPLICATE = "duplicate"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -28,7 +41,7 @@ class InteractionDecision:
         if self.action is InteractionAction.STOP:
             if self.prompt is not None:
                 raise ValueError("Stop cannot carry a prompt")
-        elif type(self.prompt) is not str or not 0 < len(self.prompt.strip()) <= 16000:
+        elif type(self.prompt) is not str or not 0 < len(self.prompt.strip()) <= MAX_PROMPT:
             raise ValueError("Invalid continuation prompt")
 
     @classmethod
@@ -38,7 +51,7 @@ class InteractionDecision:
             case {"id": str(key), "action": "stop", **extra} if not extra:
                 return cls(id=UUID(key), action=InteractionAction.STOP)
             case {"id": str(key), "action": "continue", "prompt": str(prompt), **extra} if (
-                not extra and 0 < len(prompt.strip()) <= 16000
+                not extra
             ):
                 return cls(id=UUID(key), action=InteractionAction.CONTINUE, prompt=prompt.strip())
             case _:

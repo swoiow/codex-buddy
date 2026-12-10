@@ -4,7 +4,6 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from sqlite3 import Connection
 
-from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.push import PushSubscription
 
 
@@ -18,15 +17,15 @@ class PushRepository:
         self.db = db
         self.transaction = transaction
 
+    def count_other(self, endpoint: str) -> int:
+        """Count subscriptions other than the supplied identity."""
+        return self.db.execute(
+            "SELECT COUNT(*) FROM push_subscriptions WHERE endpoint<>?", (endpoint,)
+        ).fetchone()[0]
+
     def save(self, subscription: PushSubscription) -> None:
-        """Upsert one browser; cap the local operator's device count."""
+        """Upsert one subscription under the caller's admission policy."""
         with self.transaction():
-            count = self.db.execute(
-                "SELECT COUNT(*) FROM push_subscriptions WHERE endpoint<>?",
-                (subscription.endpoint,),
-            ).fetchone()[0]
-            if count >= 8:
-                raise JobConflict("Push subscription capacity exceeded")
             self.db.execute(
                 "INSERT INTO push_subscriptions(endpoint,p256dh,auth) VALUES(?,?,?) "
                 "ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth",

@@ -98,7 +98,8 @@ include session state independently of live connection state.
 
 ## Device notifications
 
-Optional Web Push requires write mode, `server.push_key_file` (local P-256
+Install the optional `codex-buddy[notifications]` extra to use Web Push.
+Web Push requires write mode, `server.push_key_file` (local P-256
 PEM private key path) and `server.push_subject` (`mailto:` contact). These
 settings also support `BUDDY_PUSH_KEY_FILE` and `BUDDY_PUSH_SUBJECT`.
 Generate a persistent key outside the repository, for example:
@@ -124,7 +125,8 @@ verification is enabled and redirects are disabled. Device registration
 is not delivery confirmation. Lock-screen messages contain generic state
 only, never captured text, session contents or credentials. Notifications
 are best effort: fresh events only, no catch-up after restart, no blind
-retry, and provider-expired subscriptions are removed. Interactive Stop
-opening/closing and permission requests are projected; ordinary Stop is
-not separately notified when the interaction mode is active, except for
-recursion-guarded terminal Stop. Foreground WS observation is independent.
+retry, and provider-expired subscriptions are removed. Interactive Stop opening/closing and permission requests are projected.
+A native Stop observation is suppressed only when that particular request
+opened a window, claimed a continuation, or duplicated an existing window.
+Ordinary terminal Stop still produces a notice when no window is opened.
+Foreground WS observation is independent.

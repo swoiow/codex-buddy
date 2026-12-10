@@ -6,13 +6,9 @@ self.addEventListener("push", (event) => {
   } catch {
     data = null;
   }
-  const bodies = {
-    "interaction.opened": "Codex is waiting for your next instruction.",
-    "interaction.closed": "The Codex interaction window closed.",
-    PermissionRequest: "Codex requested permission. Check the local CLI.",
-    Stop: "Codex reached Stop. Open Buddy for details.",
-  };
-  const body = Object.hasOwn(bodies, data?.kind) ? bodies[data.kind] : "Open Buddy for status.";
+  const body = typeof data?.body === "string" && data.body.length <= 256
+    ? data.body
+    : "Open Buddy for status.";
   event.waitUntil(self.registration.showNotification("Codex Buddy", {
     body,
     tag: typeof data?.tag === "string" ? data.tag.slice(0, 64) : "buddy",

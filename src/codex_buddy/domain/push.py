@@ -5,10 +5,23 @@ import binascii
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Self
 from urllib.parse import urlsplit
 
 from codex_buddy.domain.events import Event, EventSource
+from codex_buddy.domain.interaction import InteractionStatus
+
+
+MAX_PUSH_SUBSCRIPTIONS = 8
+
+
+class Delivery(StrEnum):
+    """Provider acceptance is not proof of display on the device."""
+
+    ACCEPTED = "accepted"
+    EXPIRED = "expired"
+    FAILED = "failed"
 
 
 PUSH_HOSTS = frozenset(
@@ -88,7 +101,7 @@ class PushNotice:
     tag: str
 
 
-def notice_for(event: Event, now: datetime, *, interactive: bool) -> PushNotice | None:
+def notice_for(event: Event, now: datetime) -> PushNotice | None:
     """Select only fresh actionable notifications; no prompt or code on lock screen."""
     try:
         at = datetime.fromisoformat(event.at)
@@ -118,7 +131,9 @@ def notice_for(event: Event, now: datetime, *, interactive: bool) -> PushNotice 
             tag=str(event.id),
         )
     if event.source is EventSource.BUDDY and event.kind == "interaction.closed":
-        if event.status not in ("expired", "stopped", "disconnected"):
+        if event.status not in (
+            InteractionStatus.EXPIRED, InteractionStatus.STOPPED, InteractionStatus.DISCONNECTED
+        ):
             return None
         return PushNotice(
             kind="interaction.closed",
@@ -131,7 +146,9 @@ def notice_for(event: Event, now: datetime, *, interactive: bool) -> PushNotice 
     elif (
         event.source is EventSource.HOOK
         and event.kind == "Stop"
-        and (not interactive or event.stop_hook_active is True)
+        and event.status not in (
+            InteractionStatus.WAITING, InteractionStatus.CLAIMED, InteractionStatus.DUPLICATE
+        )
     ):
         body = "Codex reached Stop. Open Buddy for details."
     else:

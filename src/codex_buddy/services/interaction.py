@@ -2,14 +2,14 @@
 
 import asyncio
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import NAMESPACE_URL, UUID, uuid5, uuid7
 
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.interaction import InteractionAction, InteractionDecision
+from codex_buddy.domain.interaction import InteractionAction, InteractionDecision, InteractionStatus
 from codex_buddy.domain.jobs import JobRequest, JobTransport
 from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
 from codex_buddy.services.jobs import Jobs
@@ -62,7 +62,7 @@ class StopInteractions:
         """Reuse the native exact-predecessor durable claim."""
         return decide_continuation(signal, self.jobs, managed=False, role_prompts=self.role_prompts)
 
-    def publish(self, item: LiveStop, kind: str, status: str) -> None:
+    def publish(self, item: LiveStop, kind: str, status: InteractionStatus) -> None:
         """Persist metadata-only interaction events on the existing WS cursor."""
         self.events.append(
             Event(
@@ -78,9 +78,17 @@ class StopInteractions:
             )
         )
 
-    async def wait(self, signal: StopSignal, seconds: float) -> StopReply:
+    def observe(self, event: Event | None, status: InteractionStatus) -> None:
+        """Record a native Stop with its actual control disposition."""
+        if event is not None:
+            self.events.append(replace(event, status=status))
+
+    async def wait(
+        self, signal: StopSignal, seconds: float, *, observation: Event | None = None
+    ) -> StopReply:
         """Claim prequeued work or allow one bounded remote interaction."""
         if signal.already_continued:
+            self.observe(observation, InteractionStatus.STOPPED)
             return StopReply()
         # Unambiguous length framing prevents session/turn separator collisions.
         key = uuid5(
@@ -88,13 +96,16 @@ class StopInteractions:
             f"codex-buddy:stop:{len(signal.session_id)}:{signal.session_id}:{signal.turn_id}",
         )
         if key in self.active or self.events.contains(str(key)):
+            self.observe(observation, InteractionStatus.DUPLICATE)
             return StopReply()
         reply = self.claim(signal)
-        if reply.disposition is StopDisposition.CONTINUE or not seconds:
+        if reply.disposition is StopDisposition.CONTINUE:
+            self.observe(observation, InteractionStatus.CLAIMED)
             return reply
-        if len(self.active) >= 32 or not self.jobs.hook_available(
+        if not seconds or len(self.active) >= 32 or not self.jobs.hook_available(
             signal.session_id, signal.turn_id
         ):
+            self.observe(observation, InteractionStatus.STOPPED)
             return StopReply()
         view = InteractionView(
             id=key,
@@ -109,29 +120,36 @@ class StopInteractions:
             result=asyncio.get_running_loop().create_future(),
         )
         self.active[key] = item
-        status = "expired"
+        status = InteractionStatus.EXPIRED
         try:
-            self.publish(item, "interaction.opened", "waiting")
+            self.observe(observation, InteractionStatus.WAITING)
+            self.publish(item, "interaction.opened", InteractionStatus.WAITING)
             while (remaining := item.deadline - monotonic()) > 0:
                 # Existing prequeue clients can still submit through the Jobs API.
                 if item.result.done():
                     reply = item.result.result()
                     status = (
-                        "claimed" if reply.disposition is StopDisposition.CONTINUE else "stopped"
+                        InteractionStatus.CLAIMED
+                        if reply.disposition is StopDisposition.CONTINUE
+                        else InteractionStatus.STOPPED
                     )
                     return reply
                 reply = self.claim(signal)
                 if reply.disposition is StopDisposition.CONTINUE:
-                    status = "claimed"
+                    status = InteractionStatus.CLAIMED
                     return reply
                 await asyncio.wait((item.result,), timeout=min(0.25, remaining))
             if item.result.done():
                 reply = item.result.result()
-                status = "claimed" if reply.disposition is StopDisposition.CONTINUE else "stopped"
+                status = (
+                    InteractionStatus.CLAIMED
+                    if reply.disposition is StopDisposition.CONTINUE
+                    else InteractionStatus.STOPPED
+                )
                 return reply
             return StopReply()
         except asyncio.CancelledError:
-            status = "disconnected"
+            status = InteractionStatus.DISCONNECTED
             raise
         finally:
             self.active.pop(key, None)
