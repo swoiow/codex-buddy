@@ -1,21 +1,30 @@
 [server]
+# BUDDY_CONFIG selects this file; BUDDY_<SETTING> overrides server values.
 # IDs already configured in Codex, not provider URLs or credentials.
 # model_providers = ["openai", "custom_provider"]
 # BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
 database = "data/buddy.sqlite3"
 # Local ports: App Server 32101, Buddy API 32102, frontend 32103.
 # Override Buddy ports in both launch environments: BUDDY_API_PORT, BUDDY_WEB_PORT.
-# Default origins follow BUDDY_WEB_PORT; only set an explicit list for custom ingress.
+# Default origins follow BUDDY_WEB_PORT. Explicit BUDDY_ORIGINS/origins replaces them.
+# For HTTPS/WSS ingress, use an exact origin; separate additional local origins with commas.
 # origins = "https://your-trusted-buddy-host.example"
 capture_text = false
 enable_write = false
 enable_approvals = false
 approval_timeout = 120
-# Opt-in native CLI Stop interaction; match the CLI environment and hook timeout.
+# Native CLI interaction (requires enable_write = true; no App Server required).
+# 0 disables the live wait; 1–120 enables it. Use hooks.interactive.example.json.
+# Set BUDDY_STOP_WRITE=1 and matching BUDDY_STOP_WAIT_SECONDS in the CLI process.
+# The server also accepts BUDDY_STOP_WAIT_SECONDS as a TOML override.
 stop_wait_seconds = 0
-# Enable only when Buddy and the CLI share the same trusted user/outbox.
+# Observation recovery only; never replay a continuation decision.
+# BUDDY_DRAIN_OUTBOX overrides this flag. Use the same trusted account and
+# BUDDY_OUTBOX directory in both processes (default: ~/.codex-buddy/outbox).
 drain_outbox = false
-# Optional lock-screen notifications (both settings required; key stays local).
+# Optional Web Push: install codex-buddy[notifications] and enable write mode.
+# Both settings are required together; keep the persistent P-256 PEM private key local.
+# Overrides: BUDDY_PUSH_KEY_FILE and BUDDY_PUSH_SUBJECT.
 # push_key_file = "/absolute/path/to/vapid-private.pem"
 # push_subject = "mailto:operator@example.com"
 request_timeout = 15
