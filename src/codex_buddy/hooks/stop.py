@@ -11,11 +11,14 @@ from functools import partial
 from urllib.error import URLError
 
 from cells import json
+from cells.cli import get_env
 
 from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.domain.stop import StopReply, StopSignal
-from codex_buddy.hooks.reporter import persist_event, report, request
+from codex_buddy.hooks.reporter import report, request
+from codex_buddy.network import STOP_WAIT
+from codex_buddy.storage.outbox import persist_event
 from codex_buddy.wire import encode
 
 
@@ -56,9 +59,7 @@ def main() -> None:
         if not enabled or StopSignal.from_native(data).already_continued:
             report(data)
         else:
-            wait = int(os.getenv("BUDDY_STOP_WAIT_SECONDS", "0"))
-            if not 0 <= wait <= 120:
-                raise ValueError("Invalid Stop wait")
+            wait = STOP_WAIT.convert(get_env("BUDDY_STOP_WAIT_SECONDS", default=0))
             reply = continue_once(
                 data,
                 enabled=True,

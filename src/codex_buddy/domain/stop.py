@@ -5,6 +5,15 @@ from enum import StrEnum
 from typing import Self
 
 
+MAX_STOP_WAIT_SECONDS = 120
+
+
+def validate_stop_wait(seconds: int) -> None:
+    """Reject waits outside the native interaction budget."""
+    if not 0 <= seconds <= MAX_STOP_WAIT_SECONDS:
+        raise ValueError("Invalid Stop wait")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class StopSignal:
     """An exact native session/turn pair and recursion guard."""

@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from cells.cli import get_env
+from cells.cli import get_env, parse_bool
 
 from codex_buddy.domain.models import validate_providers
 from codex_buddy.domain.roles import load_role_prompts
@@ -16,7 +16,8 @@ from codex_buddy.domain.workspaces import (
     build_workspace_catalog,
     decode_workspace_specs,
 )
-from codex_buddy.network import LocalPorts, default_origins
+from codex_buddy.domain.stop import validate_stop_wait
+from codex_buddy.network import STOP_WAIT, LocalPorts, default_origins
 
 
 @dataclass(frozen=True)
@@ -107,8 +108,8 @@ class Config:
             decode_workspace_specs(doc.get("workspaces", {})),
             tuple(providers),
             role_prompts=load_role_prompts(doc.get("roles")),
-            stop_wait_seconds=int(setting("stop_wait_seconds", 0)),
-            drain_outbox=flag("drain_outbox"),
+            stop_wait_seconds=STOP_WAIT.convert(setting("stop_wait_seconds", 0)),
+            drain_outbox=parse_bool(setting("drain_outbox", False)),
             push_key_file=str(setting("push_key_file", "")),
             push_subject=str(setting("push_subject", "")),
         ).validated()
@@ -139,8 +140,9 @@ class Config:
             raise ValueError("Manual approvals require App Server write mode")
         if not 5 <= self.approval_timeout <= 600 or not 1 <= self.request_timeout <= 120:
             raise ValueError("Invalid RPC or approval timeout")
-        if type(self.stop_wait_seconds) is not int or not 0 <= self.stop_wait_seconds <= 120:
-            raise ValueError("Stop wait must be from 0 to 120 seconds")
+        if type(self.stop_wait_seconds) is not int:
+            raise ValueError("Stop wait must be an integer")
+        validate_stop_wait(self.stop_wait_seconds)
         if self.stop_wait_seconds and not self.enable_write:
             raise ValueError("Interactive Stop requires write mode")
         if bool(self.push_key_file) != bool(self.push_subject):

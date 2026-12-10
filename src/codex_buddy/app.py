@@ -24,11 +24,10 @@ from codex_buddy.domain.profiles import ProfileSaveRequest
 from codex_buddy.domain.push import PushSubscription, validate_endpoint
 from codex_buddy.domain.revision import RevisionControl, RevisionRequest
 from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
-from codex_buddy.domain.stop import StopSignal
+from codex_buddy.domain.stop import StopSignal, validate_stop_wait
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.turns import TurnCommand
 from codex_buddy.domain.workspaces import select_workspace
-from codex_buddy.hooks.reporter import outbox_path
 from codex_buddy.network import origin_allowed
 from codex_buddy.runtime.facts import prepare_providers, retrieve
 from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
@@ -50,6 +49,7 @@ from codex_buddy.services.scheduler import prepare, schedule_service
 from codex_buddy.services.summary import WorkflowReports
 from codex_buddy.services.team import submit_team
 from codex_buddy.storage.database import Database
+from codex_buddy.storage.outbox import outbox_path
 from codex_buddy.wire import encode, project
 
 
@@ -648,8 +648,9 @@ class BuddyController:
             signal = StopSignal.from_event(data)
             event = validate_hook(data, self.cfg.capture_text)
             requested_wait = data.get("wait_seconds", 0)
-            if type(requested_wait) is not int or not 0 <= requested_wait <= 120:
+            if type(requested_wait) is not int:
                 raise ValueError("Invalid Stop wait")
+            validate_stop_wait(requested_wait)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
         if signal.session_id in self.cfg.managed_threads or self.provisioning.owns(

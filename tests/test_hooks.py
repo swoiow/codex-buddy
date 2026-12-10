@@ -10,6 +10,7 @@ from cells import json
 
 from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.hooks import reporter, stop
+from codex_buddy.storage.outbox import TMP_STALE_SECONDS
 from codex_buddy.wire import encode
 
 
@@ -90,7 +91,7 @@ def test_stale_tmp_is_swept_and_fresh_tmp_survives(tmp_path, monkeypatch):
     monkeypatch.setenv("BUDDY_OUTBOX", str(tmp_path))
     stale = tmp_path / "orphaned.tmp"
     stale.write_text("partial", encoding="utf-8")
-    old = time.time() - reporter.TMP_STALE_SECONDS - 60
+    old = time.time() - TMP_STALE_SECONDS - 60
     os.utime(stale, (old, old))
     fresh = tmp_path / "in-progress.tmp"
     fresh.write_text("partial", encoding="utf-8")

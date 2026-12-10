@@ -5,6 +5,12 @@ from dataclasses import dataclass
 
 from cells.cli import Argument, ArgumentSpec
 
+from codex_buddy.domain.stop import validate_stop_wait
+
+
+STOP_WAIT = ArgumentSpec(
+    "stop_wait_seconds", int, Argument(env="BUDDY_STOP_WAIT_SECONDS", validate=validate_stop_wait)
+)
 
 DEFAULT_API_PORT = 32102
 DEFAULT_WEB_PORT = 32103

@@ -41,8 +41,13 @@ class InteractionDecision:
         if self.action is InteractionAction.STOP:
             if self.prompt is not None:
                 raise ValueError("Stop cannot carry a prompt")
-        elif type(self.prompt) is not str or not 0 < len(self.prompt.strip()) <= MAX_PROMPT:
-            raise ValueError("Invalid continuation prompt")
+        else:
+            if type(self.prompt) is not str:
+                raise ValueError("Invalid continuation prompt")
+            prompt = self.prompt.strip()
+            if not 0 < len(prompt) <= MAX_PROMPT:
+                raise ValueError("Invalid continuation prompt")
+            object.__setattr__(self, "prompt", prompt)
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -53,6 +58,6 @@ class InteractionDecision:
             case {"id": str(key), "action": "continue", "prompt": str(prompt), **extra} if (
                 not extra
             ):
-                return cls(id=UUID(key), action=InteractionAction.CONTINUE, prompt=prompt.strip())
+                return cls(id=UUID(key), action=InteractionAction.CONTINUE, prompt=prompt)
             case _:
                 raise ValueError("Invalid interaction decision")

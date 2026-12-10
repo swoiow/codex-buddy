@@ -2,9 +2,7 @@
 
 import os
 import sys
-import time
 from http.client import HTTPException
-from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -13,27 +11,8 @@ from cells import json
 from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.network import hook_base_url
+from codex_buddy.storage.outbox import outbox_path, pending_events, persist_event
 from codex_buddy.wire import encode
-
-
-# One invocation drains a bounded batch of the backlog, in filename order;
-# the bound keeps a huge backlog from stretching a single short-lived hook
-# process, while still converging far faster than one file per invocation.
-REPLAY_BATCH = 50
-# A hook process lives for well under a minute, so a .tmp older than this was
-# left behind by a crash between the exclusive create and the atomic rename.
-TMP_STALE_SECONDS = 60
-
-
-def sweep_stale_tmp(outbox: Path) -> None:
-    """Remove orphaned .tmp files; fresh ones may belong to a live reporter."""
-    cutoff = time.time() - TMP_STALE_SECONDS
-    for tmp in outbox.glob("*.tmp"):
-        try:
-            if tmp.stat().st_mtime < cutoff:
-                tmp.unlink(missing_ok=True)
-        except OSError:
-            continue  # A racing reporter owns it; the next sweep retries.
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -93,25 +72,6 @@ def send(event: Event) -> bool:
     return isinstance(result, dict) and type(result.get("seq")) is int and result["seq"] > 0
 
 
-def outbox_path() -> Path:
-    """Resolve the shared per-user observation outbox."""
-    return Path(os.getenv("BUDDY_OUTBOX", str(Path.home() / ".codex-buddy" / "outbox")))
-
-
-def persist_event(event: Event) -> Path:
-    """Persist an observation before external delivery."""
-    outbox = outbox_path()
-    outbox.mkdir(parents=True, exist_ok=True, mode=0o700)
-    sweep_stale_tmp(outbox)
-    path = outbox / (str(event.id) + ".json")
-    # Persist before attempting delivery. Atomic rename prevents partial reads.
-    tmp = path.with_suffix(".tmp")
-    with tmp.open("x", encoding="utf-8") as f:
-        f.write(encode(event))
-    tmp.replace(path)
-    return path
-
-
 def report(raw: object) -> None:
     """Persist and deliver a projected event, retaining failed deliveries."""
     event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
@@ -119,19 +79,9 @@ def report(raw: object) -> None:
     if not send(event):
         raise HookDeliveryError("Missing durable hook acknowledgment")
     path.unlink(missing_ok=True)
-    for pending in sorted(outbox_path().glob("*.json"))[:REPLAY_BATCH]:
-        try:
-            stored = Event.from_record(json.loads(pending.read_text(encoding="utf-8")))
-        except FileNotFoundError:
-            continue  # Another short-lived reporter may have delivered it.
-        except (ValueError, TypeError, KeyError):
-            # Preserve corrupt evidence without letting it permanently block replay.
-            try:
-                pending.replace(pending.with_suffix(".invalid"))
-            except FileNotFoundError:
-                continue
-            print("buddy-hook: invalid pending event quarantined", file=sys.stderr)
-            continue
+    for pending, stored in pending_events(
+        outbox_path(), capture_text=os.getenv("BUDDY_CAPTURE_TEXT") == "1"
+    ):
         if not send(stored):
             raise HookDeliveryError("Missing durable replay acknowledgment")
         pending.unlink(missing_ok=True)
