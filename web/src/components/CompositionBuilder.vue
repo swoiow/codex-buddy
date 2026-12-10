@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, toRefs, watch } from "vue";
 import { useOperatorStore } from "../stores/operator";
-import type {
-  ExecutionPlan,
-  ModelSelection,
-  RoleSpec,
-  StageAssignment,
-  AgentSpec,
-  TeamWorkflow,
-} from "../types/operator";
+import { useDraftStore } from "../stores/drafts";
+import {
+  acceptanceError,
+  acceptanceLines,
+  assignmentContextLength,
+  operatorBlockReason,
+  requiredTextError,
+} from "../domain/validation";
+import type { ExecutionPlan, StageAssignment, TeamWorkflow } from "../types/operator";
 import ModelPicker from "./ModelPicker.vue";
 import PlanningPanel from "./PlanningPanel.vue";
 import { instantiateTeam } from "../domain/profiles";
@@ -17,14 +18,26 @@ import type { Profile, ProfileMeta, ProfileSave, TeamContent } from "../types/op
 
 const emit = defineEmits<{ queued: [id: string] }>();
 const operator = useOperatorStore();
-const workspace = ref("");
-const objective = ref("");
-const failurePolicy = ref<ExecutionPlan["failure_policy"] | "">("");
-const roles = ref<RoleSpec[]>([]);
-const agents = ref<AgentSpec[]>([]);
-const assignments = ref<StageAssignment[]>([]);
-const criteria = ref<Record<string, string>>({});
-const selection = ref<ModelSelection>();
+const drafts = useDraftStore();
+const {
+  workspace,
+  workspaceInitialized,
+  objective,
+  failurePolicy,
+  roles,
+  agents,
+  assignments,
+  criteria,
+  selection,
+  profileKind,
+  profileId,
+  profileVersion,
+  draftRole,
+  profileName,
+  roleOrigins,
+  teamOrigin,
+  newAssetId,
+} = toRefs(drafts.composition);
 const selectionReady = ref(true);
 const runtimeKey = ref(0);
 const agentReady = ref<Record<string, boolean>>({});
@@ -35,7 +48,10 @@ const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
   workspaces,
   (list) => {
-    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
+    if (!workspaceInitialized.value && list.length) {
+      workspace.value = list[0]!.id;
+      workspaceInitialized.value = true;
+    }
   },
   { immediate: true },
 );
@@ -114,48 +130,70 @@ function roleOf(agentId: string) {
   return roles.value.find((item) => item.id === agent?.role_id);
 }
 function lines(id: string) {
-  return (criteria.value[id] ?? "")
-    .split(/\r?\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+  return acceptanceLines(criteria.value[id] ?? "");
 }
 function sizeValid(value: string, max: number) {
-  return Boolean(value.trim()) && value.trim().length <= max;
+  return !requiredTextError(value, "Value", max);
 }
-const validStructure = computed(
-  () =>
-    roles.value.length > 0 &&
-    agents.value.length > 0 &&
-    assignments.value.length <= maxAssignments &&
-    agents.value.every((agent) => assignments.value.some((item) => item.agent_id === agent.id)) &&
-    roles.value.every(
-      (role) =>
-        sizeValid(role.name, 100) &&
-        sizeValid(role.base_prompt, 8000) &&
-        agents.value.some((agent) => agent.role_id === role.id),
-    ) &&
-    assignments.value.every(
-      (item, index) =>
-        sizeValid(item.stage, 100) &&
-        sizeValid(item.task, 8000) &&
-        lines(item.id).length > 0 &&
-        lines(item.id).length <= 12 &&
-        lines(item.id).every((line) => line.length <= 1000) &&
-        item.depends_on.every((dep) =>
-          assignments.value.slice(0, index).some((prior) => prior.id === dep),
-        ),
-    ),
-);
-const valid = computed(
-  () =>
-    editable.value &&
-    validStructure.value &&
-    selectionReady.value &&
-    Boolean(failurePolicy.value) &&
-    agents.value.every((agent) => agentReady.value[agent.id] !== false) &&
-    workspaces.value.some((item) => item.id === workspace.value) &&
-    sizeValid(objective.value, 8000),
-);
+function stageError(item: StageAssignment, index: number): string {
+  return (
+    requiredTextError(item.stage, "Stage name", 100) ||
+    requiredTextError(item.task, "Stage task", 8000) ||
+    acceptanceError(criteria.value[item.id] ?? "") ||
+    (item.depends_on.every((dep) =>
+      assignments.value.slice(0, index).some((prior) => prior.id === dep),
+    )
+      ? ""
+      : "Choose predecessors from earlier stages.")
+  );
+}
+function contextLength(item: StageAssignment): number {
+  const role = roleOf(item.agent_id);
+  return role ? assignmentContextLength(role, objective.value, item, lines(item.id)) : 0;
+}
+const structureError = computed(() => {
+  if (!roles.value.length) return "Add a role definition.";
+  if (!agents.value.length) return "Add an agent instance for a role.";
+  if (assignments.value.length > maxAssignments) return "Use at most 32 stage assignments.";
+  for (const [index, role] of roles.value.entries()) {
+    const error =
+      requiredTextError(role.name, "Role name", 100) ||
+      requiredTextError(role.base_prompt, "Base responsibilities", 8000) ||
+      (agents.value.some((agent) => agent.role_id === role.id)
+        ? ""
+        : "Add an agent instance for this role.");
+    if (error) return "Role " + (index + 1) + ": " + error;
+  }
+  for (const agent of agents.value)
+    if (!assignments.value.some((item) => item.agent_id === agent.id))
+      return agentLabel(agent.id) + ": add a stage assignment.";
+  for (const [index, item] of assignments.value.entries()) {
+    const error = stageError(item, index);
+    if (error) return "Stage " + (index + 1) + ": " + error;
+  }
+  return "";
+});
+const validStructure = computed(() => !structureError.value);
+const planBlock = computed(() => {
+  const command = operatorBlockReason(operator);
+  if (command) return command;
+  if (profileBusy.value) return "Wait for the profile operation to finish. Your draft is retained.";
+  if (!workspaces.value.some((item) => item.id === workspace.value))
+    return "Choose an available authorized workspace.";
+  const objectiveError = requiredTextError(objective.value, "Task objective", 8000);
+  if (objectiveError) return objectiveError;
+  if (!failurePolicy.value) return "Choose how this task should handle a failed stage.";
+  if (!selectionReady.value || agents.value.some((agent) => agentReady.value[agent.id] === false))
+    return "Finish selecting an available model for the team and each agent.";
+  if (structureError.value) return structureError.value;
+  const overBudget = assignments.value.findIndex((item) => contextLength(item) > 16000);
+  return overBudget < 0
+    ? ""
+    : "Stage " +
+        (overBudget + 1) +
+        " exceeds its combined 16000-character context budget. Shorten the role, objective, task or criteria.";
+});
+const valid = computed(() => editable.value && !planBlock.value);
 function teamContent(): TeamContent {
   return {
     roles: roles.value.map((item) => ({
@@ -177,10 +215,7 @@ function teamContent(): TeamContent {
   };
 }
 
-const profileKind = ref<"role" | "team">("role");
 const library = ref<ProfileMeta[]>([]);
-const profileId = ref("");
-const profileVersion = ref<number | null>(null);
 const historical = ref<Profile | null>(null);
 const latestProfile = ref<Profile | null>(null);
 const selectedProfile = computed(() =>
@@ -195,11 +230,7 @@ watch(profileVersion, () => {
   historical.value = null;
   latestProfile.value = null;
 });
-const draftRole = ref("");
-const profileName = ref("");
 const profileError = ref("");
-const roleOrigins = ref<Record<string, ProfileMeta>>({});
-const teamOrigin = ref<ProfileMeta>();
 const origin = computed(() =>
   profileKind.value === "role" ? roleOrigins.value[draftRole.value] : teamOrigin.value,
 );
@@ -216,6 +247,20 @@ const canSaveAsset = computed(
           sizeValid(sourceRole.value.base_prompt, 8000),
         )),
 );
+const assetBlock = computed(() => {
+  if (canSaveAsset.value) return "";
+  return (
+    operatorBlockReason(operator) ||
+    requiredTextError(profileName.value, "Asset name", 100) ||
+    (profileKind.value === "team"
+      ? structureError.value
+      : !sourceRole.value
+        ? "Select a draft role to save."
+        : requiredTextError(sourceRole.value.name, "Role name", 100) ||
+          requiredTextError(sourceRole.value.base_prompt, "Base responsibilities", 8000)) ||
+    "Finish the current profile operation or return to editing the plan."
+  );
+});
 let profileRead: AbortController | undefined;
 watch([profileKind, draftRole], () => {
   profileId.value = origin.value?.id ?? "";
@@ -362,7 +407,6 @@ async function loadProfile() {
     profileBusy.value = false;
   }
 }
-const newAssetId = ref("");
 async function saveProfile(update: boolean) {
   if (!canSaveAsset.value || (update && !origin.value)) return;
   const old = update ? origin.value : undefined;
@@ -379,6 +423,7 @@ async function saveProfile(update: boolean) {
     name: profileName.value.trim(),
   };
   const roleId = draftRole.value;
+  const epoch = drafts.epoch;
   const body: ProfileSave =
     profileKind.value === "role"
       ? {
@@ -398,7 +443,7 @@ async function saveProfile(update: boolean) {
       "Profile revision saved.",
       "Profile " + id,
     );
-    if (!result) return;
+    if (!result || drafts.epoch !== epoch) return;
     newAssetId.value = "";
     if (result.kind === "role") roleOrigins.value[roleId] = result;
     else teamOrigin.value = result;
@@ -481,6 +526,8 @@ async function submit() {
   if (!preview.value || !operator.canMutate || submitting.value) return;
   submitting.value = true;
   const plan = preview.value;
+  const epoch = drafts.epoch;
+  const submittedDraft = JSON.stringify(drafts.composition);
   try {
     const result = await operator.mutate<TeamWorkflow>(
       "plans",
@@ -488,8 +535,8 @@ async function submit() {
       "Execution plan authorized.",
       "Plan " + plan.id,
     );
-    if (result) {
-      failurePolicy.value = "";
+    if (result && drafts.epoch === epoch) {
+      if (JSON.stringify(drafts.composition) === submittedDraft) failurePolicy.value = "";
       emit("queued", result.id);
     }
   } finally {
@@ -513,12 +560,19 @@ async function submit() {
       <fieldset :disabled="!editable" class="grid gap-4 min-w-0">
         <label class="field"
           >Workspace<select data-testid="plan-workspace" v-model="workspace">
+            <option
+              v-if="workspace && !workspaces.some((item) => item.id === workspace)"
+              :value="workspace"
+              disabled
+            >
+              Previous workspace unavailable
+            </option>
             <option v-for="item in workspaces" :key="item.id" :value="item.id">
               {{ item.label }}
             </option>
           </select></label
         >
-        <div v-if="operator.capabilities?.features.model_selection" class="grid gap-1">
+        <div v-if="operator.capabilities?.features.model_selection || selection" class="grid gap-1">
           <p class="help">Shared runtime defaults; an agent may override these below.</p>
           <ModelPicker :key="runtimeKey" v-model="selection" v-model:ready="selectionReady" />
         </div>
@@ -528,8 +582,16 @@ async function submit() {
             v-model="objective"
             rows="3"
             maxlength="8000"
+            :aria-invalid="Boolean(requiredTextError(objective, 'Task objective', 8000))"
+            aria-describedby="plan-objective-help"
           />
         </label>
+        <p id="plan-objective-help" class="help" data-testid="plan-objective-error">
+          {{
+            requiredTextError(objective, "Task objective", 8000) ||
+            "The objective is included in every stage context."
+          }}
+        </p>
         <label class="field"
           >If a stage fails<select data-testid="plan-failure-policy" v-model="failurePolicy">
             <option value="">Choose for this task</option>
@@ -687,6 +749,7 @@ async function submit() {
               Save revision
             </button>
           </div>
+          <p v-if="assetBlock" class="help" data-testid="profile-validation">{{ assetBlock }}</p>
           <p v-if="profileError" data-testid="profile-error" class="error">
             {{ profileError }}
           </p>
@@ -710,16 +773,41 @@ async function submit() {
           class="rounded-lg border border-line p-3 grid gap-3"
         >
           <label class="field"
-            >Role name<input data-testid="plan-role-name" v-model="role.name" maxlength="100"
+            >Role name<input
+              data-testid="plan-role-name"
+              v-model="role.name"
+              maxlength="100"
+              :aria-invalid="Boolean(requiredTextError(role.name, 'Role name', 100))"
+              :aria-describedby="'plan-role-name-error-' + role.id"
           /></label>
+          <p
+            v-if="requiredTextError(role.name, 'Role name', 100)"
+            :id="'plan-role-name-error-' + role.id"
+            class="help"
+            data-testid="plan-role-name-error"
+          >
+            {{ requiredTextError(role.name, "Role name", 100) }}
+          </p>
           <label class="field"
             >Base responsibilities<textarea
               data-testid="plan-role-base"
               v-model="role.base_prompt"
               rows="3"
               maxlength="8000"
+              :aria-invalid="
+                Boolean(requiredTextError(role.base_prompt, 'Base responsibilities', 8000))
+              "
+              :aria-describedby="'plan-role-base-error-' + role.id"
             />
           </label>
+          <p
+            v-if="requiredTextError(role.base_prompt, 'Base responsibilities', 8000)"
+            :id="'plan-role-base-error-' + role.id"
+            class="help"
+            data-testid="plan-role-base-error"
+          >
+            {{ requiredTextError(role.base_prompt, "Base responsibilities", 8000) }}
+          </p>
           <div class="flex flex-wrap gap-2">
             <button
               type="button"
@@ -752,7 +840,7 @@ async function submit() {
             selection.
           </p>
           <ModelPicker
-            v-if="operator.capabilities?.features.model_selection"
+            v-if="operator.capabilities?.features.model_selection || agent.selection"
             v-model="agent.selection"
             v-model:ready="agentReady[agent.id]"
           />
@@ -797,8 +885,21 @@ async function submit() {
             </button>
           </div>
           <label class="field"
-            >Stage<input data-testid="plan-stage" v-model="item.stage" maxlength="100"
+            >Stage<input
+              data-testid="plan-stage"
+              v-model="item.stage"
+              maxlength="100"
+              :aria-invalid="Boolean(requiredTextError(item.stage, 'Stage name', 100))"
+              :aria-describedby="'plan-stage-error-' + item.id"
           /></label>
+          <p
+            v-if="requiredTextError(item.stage, 'Stage name', 100)"
+            :id="'plan-stage-error-' + item.id"
+            class="help"
+            data-testid="plan-stage-error"
+          >
+            {{ requiredTextError(item.stage, "Stage name", 100) }}
+          </p>
           <label class="field"
             >Completion gate<select
               data-testid="plan-completion-policy"
@@ -814,16 +915,50 @@ async function submit() {
               v-model="item.task"
               rows="3"
               maxlength="8000"
+              :aria-invalid="Boolean(requiredTextError(item.task, 'Stage task', 8000))"
+              :aria-describedby="'plan-task-error-' + item.id"
             />
           </label>
+          <p
+            v-if="requiredTextError(item.task, 'Stage task', 8000)"
+            :id="'plan-task-error-' + item.id"
+            class="help"
+            data-testid="plan-task-error"
+          >
+            {{ requiredTextError(item.task, "Stage task", 8000) }}
+          </p>
           <label class="field"
             >Acceptance criteria (one per line)<textarea
               data-testid="plan-acceptance"
               v-model="criteria[item.id]"
               rows="3"
               maxlength="12000"
+              :aria-invalid="Boolean(acceptanceError(criteria[item.id] ?? ''))"
+              :aria-describedby="'plan-acceptance-error-' + item.id"
             />
           </label>
+          <p
+            :id="'plan-acceptance-error-' + item.id"
+            class="help"
+            data-testid="plan-acceptance-error"
+          >
+            {{
+              acceptanceError(criteria[item.id] ?? "") ||
+              lines(item.id).length + " / 12 criteria; each may contain up to 1000 characters."
+            }}
+          </p>
+          <p
+            class="help"
+            :class="contextLength(item) > 16000 ? 'text-red-700' : ''"
+            data-testid="plan-context-budget"
+          >
+            {{ contextLength(item) }} / 16000 combined context characters.
+            {{
+              contextLength(item) > 16000
+                ? "Shorten the role base, objective, task or criteria."
+                : ""
+            }}
+          </p>
           <div v-if="index">
             <p class="section-title mb-2">Wait for accepted predecessors</p>
             <label
@@ -856,6 +991,9 @@ async function submit() {
           Review execution plan
         </button>
       </fieldset>
+      <p v-if="planBlock" class="help" role="status" data-testid="plan-validation">
+        {{ planBlock }}
+      </p>
     </section>
     <aside class="panel self-start grid gap-3 min-w-0">
       <h3 class="title">Authorization preview</h3>

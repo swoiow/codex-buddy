@@ -64,7 +64,11 @@ class WorkflowReports:
     """Project authoritative source states and queue a summary in the same ledger."""
 
     def __init__(
-        self, jobs: Jobs, evidence: TurnEvidence, provisioning: ThreadProvisioning, cfg: Config
+        self,
+        jobs: Jobs,
+        evidence: TurnEvidence,
+        provisioning: ThreadProvisioning,
+        cfg: Config,
     ) -> None:
         """Bind the existing ledger, evidence projection and execution authority."""
         self.jobs = jobs
@@ -90,7 +94,9 @@ class WorkflowReports:
         )
 
     def _targets(
-        self, sources: tuple[JobRecord, ...], preparation: dict[str, object] | None
+        self,
+        sources: tuple[JobRecord, ...],
+        preparation: dict[str, object] | None,
     ) -> tuple[SummaryTarget, ...]:
         if not (self.cfg.enable_write and self.cfg.app_server_url):
             return ()

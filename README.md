@@ -60,9 +60,11 @@ read-only workspace roots, in the local TOML. For fresh independent
 threads, configure named `[workspaces.<id>]` entries in the example TOML;
 no preexisting thread ID is required. Optional `server.model_providers`
 selects allowed Codex-configured provider IDs; discover models in the UI
-before selecting a runtime for a new thread. In Threads, create a named reusable
-read-only conversation and use it for sequential tasks. Pause or retire
-local management without deleting the Codex history. Explicitly enable write mode and set a separate operator token
+before selecting a runtime for a new thread. In Conversations, create a named reusable
+read-only thread, send or queue messages on that thread, and inspect its
+Buddy-managed history. Pause or retire local management without deleting
+the Codex history. See the [conversation contract](docs/contracts/APP-SERVER-CONTRACT.md#managed-conversation-history)
+for completion policies and text capture. Explicitly enable write mode and set a separate operator token
 to unlock the operator workspace. Tasks and teams use configured execution
 targets and a visual workflow editor; results and review evidence are separate.
 See the contracts for ownership, approval

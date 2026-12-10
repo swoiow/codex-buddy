@@ -11,8 +11,9 @@ scheduling, static and dynamic team dependencies, approval restrictions,
 provider-scoped model selection, evidence and capture policy, fact references,
 immutable profile copies and stale edits, plan revision add/remove and history,
 bounded AI planning with capture revocation and unsuccessful proposals, observer
-controls, reusable session lifecycle, and phone-sized task, approval, composition
-and revision controls.
+controls, reusable session lifecycle, conversation pagination and scroll retention,
+review of older jobs, same-thread message queueing, capture revocation, and
+phone-sized conversation, task, approval, composition and revision controls.
 These tests do not prove compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Browser contract integration

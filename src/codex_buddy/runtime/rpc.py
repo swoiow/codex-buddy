@@ -296,7 +296,14 @@ class RpcConnection:
     """Own an initialized WebSocket and exactly one response reader."""
 
     def __init__(
-        self, cfg, store=None, jobs=None, approvals=None, evidence=None, *, write_enabled=None
+        self,
+        cfg,
+        store=None,
+        jobs=None,
+        approvals=None,
+        evidence=None,
+        *,
+        write_enabled=None,
     ):
         """Retain deployment dependencies, not a live connection until open."""
         self.cfg = cfg
@@ -361,7 +368,8 @@ class ThreadRuntime:
         self.task: asyncio.Task[None] | None = None
 
     def start(
-        self, supervisor: Callable[[RpcConnection | None], Coroutine[Any, Any, None]]
+        self,
+        supervisor: Callable[[RpcConnection | None], Coroutine[Any, Any, None]],
     ) -> None:
         """Start only once; the supervisor borrows the prepared connection."""
         if self.task is not None:
@@ -598,7 +606,15 @@ class SupervisionState:
 
 
 async def supervise(
-    ctx, status, cfg, store, jobs, connections=None, approvals=None, evidence=None, state=None
+    ctx,
+    status,
+    cfg,
+    store,
+    jobs,
+    connections=None,
+    approvals=None,
+    evidence=None,
+    state=None,
 ):
     """Start the Bee-ASGI managed service for one configured thread."""
     status.started(None)

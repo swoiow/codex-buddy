@@ -3,32 +3,47 @@ import { computed, ref, watch } from "vue";
 import { useOperatorStore } from "../stores/operator";
 import { threadLabel } from "../domain/jobs";
 import StatusPill from "./StatusPill.vue";
+import { useDraftStore } from "../stores/drafts";
+const props = defineProps<{ threadId?: string }>();
 const operator = useOperatorStore();
+const drafts = useDraftStore();
 const selected = ref("");
-const text = ref("");
 const threads = computed(() =>
   (operator.snapshot?.threads ?? []).filter(
     (thread) =>
       !operator.sessions.some((item) => item.thread_id === thread.thread_id && !item.available),
   ),
 );
-const target = computed(() => threads.value.find((thread) => thread.thread_id === selected.value));
+const target = computed(() =>
+  threads.value.find((thread) => thread.thread_id === (props.threadId ?? selected.value)),
+);
+const text = computed({
+  get: () =>
+    target.value?.active_turn
+      ? drafts.steering(target.value.thread_id, target.value.active_turn).text
+      : "",
+  set: (value: string) => {
+    if (target.value?.active_turn)
+      drafts.steering(target.value.thread_id, target.value.active_turn).text = value;
+  },
+});
 watch(
   threads,
   (items) => {
-    if (!items.some((thread) => thread.thread_id === selected.value)) {
+    if (!props.threadId && !selected.value && items.length) {
       selected.value = items[0]?.thread_id ?? "";
-      text.value = "";
     }
   },
   { immediate: true },
 );
-watch([selected, () => target.value?.active_turn], () => (text.value = ""));
 async function control(action: "steer" | "interrupt") {
   const thread = target.value;
   if (!thread?.active_turn || !thread.busy || !operator.canMutate) return;
   if (action === "interrupt" && !window.confirm("Interrupt the selected active turn?")) return;
   if (action === "steer" && !text.value.trim()) return;
+  const sentEpoch = drafts.epoch;
+  const sentText = text.value;
+  const sentDraft = drafts.steering(thread.thread_id, thread.active_turn);
   const result = await operator.mutate(
     "turns/control",
     {
@@ -40,7 +55,8 @@ async function control(action: "steer" | "interrupt") {
     "Control acknowledged; runtime completion is separate.",
     "Thread control",
   );
-  if (result && action === "steer") text.value = "";
+  if (result && action === "steer" && drafts.epoch === sentEpoch && sentDraft.text === sentText)
+    sentDraft.text = "";
 }
 </script>
 <template>
@@ -50,7 +66,7 @@ async function control(action: "steer" | "interrupt") {
       No owned App Server thread is currently connected.
     </div>
     <template v-else
-      ><label class="field"
+      ><label v-if="!threadId" class="field"
         >Owned thread<select v-model="selected">
           <option v-for="thread in threads" :key="thread.thread_id" :value="thread.thread_id">
             {{ threadLabel(thread.thread_id, operator.snapshot) }}
@@ -66,7 +82,12 @@ async function control(action: "steer" | "interrupt") {
       </div>
       <template v-if="target?.active_turn && target.busy"
         ><label class="field"
-          >Steering input<textarea v-model="text" rows="3" maxlength="16000"></textarea>
+          >Steering input<textarea
+            data-testid="active-turn-steering"
+            v-model="text"
+            rows="3"
+            maxlength="16000"
+          ></textarea>
         </label>
         <div class="flex flex-wrap gap-2">
           <button

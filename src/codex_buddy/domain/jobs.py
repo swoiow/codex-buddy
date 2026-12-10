@@ -115,7 +115,11 @@ class EvidenceReader(Protocol):
     """Read the persisted projection for one exact native turn."""
 
     def read(
-        self, thread_id: str, turn_id: str, *, capture_text: bool = False
+        self,
+        thread_id: str,
+        turn_id: str,
+        *,
+        capture_text: bool = False,
     ) -> EvidenceRecord | None:
         """Return captured evidence for the exact thread and turn, when available."""
         ...

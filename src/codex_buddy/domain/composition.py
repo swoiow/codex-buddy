@@ -426,7 +426,10 @@ class TeamComposition:
         return {item.id: item.agent_id for item in self.assignments}
 
     def allocation_selections(
-        self, shared: ModelSelection | None, *, providers: Collection[str]
+        self,
+        shared: ModelSelection | None,
+        *,
+        providers: Collection[str],
     ) -> dict[str, ModelSelection | None]:
         """Validate current authority for all member bindings before allocation."""
         if shared is not None:
@@ -530,7 +533,10 @@ class SuperTeam:
         return self.composition.context_for(assignment_id, objective=self.objective)
 
     def revise_assignments(
-        self, assignments: tuple[Assignment, ...], *, immutable_ids: Collection[str]
+        self,
+        assignments: tuple[Assignment, ...],
+        *,
+        immutable_ids: Collection[str],
     ) -> Self:
         """Revise the future graph without changing the team or immutable work."""
         revised = replace(self.composition, assignments=assignments)

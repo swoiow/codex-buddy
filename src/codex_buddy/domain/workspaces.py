@@ -58,7 +58,8 @@ def decode_workspace_specs(data: Mapping[str, object]) -> tuple[WorkspaceSpec, .
 
 
 def build_workspace_catalog(
-    entries: tuple[WorkspaceSpec, ...], default_root: str = ""
+    entries: tuple[WorkspaceSpec, ...],
+    default_root: str = "",
 ) -> WorkspaceCatalog:
     """Return a read-only ID index; reject duplicate identities, roots or excess capacity."""
     if default_root:

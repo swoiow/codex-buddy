@@ -8,7 +8,9 @@ from codex_buddy.runtime.facts import FactProvider
 
 
 def capabilities(
-    cfg: Config, catalog: WorkspaceCatalog, providers: Mapping[str, FactProvider]
+    cfg: Config,
+    catalog: WorkspaceCatalog,
+    providers: Mapping[str, FactProvider],
 ) -> dict[str, object]:
     """Describe supported configured operations, not claims of runtime connectivity."""
     return {

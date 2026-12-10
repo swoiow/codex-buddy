@@ -132,7 +132,7 @@ the source step set. No background summary call or automatic acceptance.
 The summary thread must be distinct from every source thread. Static
 workflows may use configured eligible operator targets or ready reusable
 threads. Dynamic workflows require a ready reusable thread in the same
-authorized workspace; create it from Threads if necessary. The summary
+authorized workspace; create it from Conversations if necessary. The summary
 inherits that thread's existing execution policy and model binding.
 Configured static threads are not a new read-only security boundary.
 The summary prompt uses the same predecessor handoff mechanism: review

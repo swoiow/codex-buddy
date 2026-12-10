@@ -329,6 +329,18 @@ export interface RevisionSnapshot {
   evidence: unknown[];
   request: RevisionRequest | null;
 }
+export interface ConversationEntry {
+  job: Job;
+  runtime: TurnEvidence | null;
+}
+export interface ConversationHistory {
+  session_id: string;
+  thread_id: string | null;
+  capture_text: boolean;
+  entries: ConversationEntry[];
+  next_cursor: string | null;
+}
+
 export interface RevisionRequest {
   id: string;
   expected_revision: number;

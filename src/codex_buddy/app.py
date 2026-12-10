@@ -14,6 +14,7 @@ from cells import json
 from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision
 from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.domain.conversations import ConversationHistoryRequest
 from codex_buddy.domain.errors import BuddyError, FailureKind, InputError
 from codex_buddy.domain.events import validate_hook
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
@@ -34,6 +35,7 @@ from codex_buddy.runtime.rpc import SupervisionState, discover_models, supervise
 from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.services.capabilities import capabilities
+from codex_buddy.services.conversations import ConversationHistory
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.planning import Planning
@@ -103,6 +105,7 @@ class BuddyController:
         self.connections = ThreadConnections()
         self.store: Database
         self.jobs: Jobs
+        self.conversations: ConversationHistory
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
         self.provisioning: ThreadProvisioning
@@ -122,6 +125,7 @@ class BuddyController:
         self.store.initialize()
         try:
             self.jobs = Jobs(self.store)
+            self.conversations = ConversationHistory(self.store)
             self.profiles = Profiles(self.store)
             self.approvals = ApprovalBroker(self.store, self.cfg.approval_timeout)
             self.evidence = TurnEvidence(self.store)
@@ -225,6 +229,25 @@ class BuddyController:
             return self.provisioning.enqueue_session(command)
         except BuddyError as exc:
             raise http_error(exc, "Invalid session") from None
+
+    async def conversation_history(self, request: Request) -> object:
+        """Read only Buddy-managed ledger history under the operator boundary."""
+        self.operator(request)
+        try:
+            query = request.query_params
+            if set(query) - {"cursor", "limit"} or any(
+                len(query.getlist(key)) != 1 for key in query
+            ):
+                raise InputError("Invalid history query")
+            command = ConversationHistoryRequest.from_params(
+                request.params["session_id"], query.get("limit", "30"), query.get("cursor")
+            )
+            page = self.conversations.read(command, capture_text=self.cfg.capture_text)
+            if page is None:
+                raise HTTPError(404, "Unknown managed session")
+            return project(page)
+        except BuddyError as exc:
+            raise http_error(exc, "Invalid history query") from None
 
     async def session_lifecycle(self, request: Request) -> object:
         """Apply an explicit session lifecycle transition."""
@@ -676,7 +699,11 @@ class BuddyController:
                 await asyncio.sleep(0.5)
 
     async def codex_service(
-        self, ctx: ServiceContext, status: TaskStatus[None], *, owned: Config
+        self,
+        ctx: ServiceContext,
+        status: TaskStatus[None],
+        *,
+        owned: Config,
     ) -> None:
         """Supervise one explicitly bound native thread."""
         await supervise(
@@ -722,6 +749,7 @@ def create_app(config: Config | None = None) -> AsyncApp:
     app.post("/api/v1/models/discover")(controller.models)
     app.get("/api/v1/threads")(controller.threads)
     app.get("/api/v1/sessions")(controller.managed_sessions)
+    app.get("/api/v1/sessions/{session_id}/history")(controller.conversation_history)
     app.post("/api/v1/sessions")(controller.create_session)
     app.post("/api/v1/sessions/{session_id}/lifecycle")(controller.session_lifecycle)
     app.post("/api/v1/turns/control")(controller.turn_control)

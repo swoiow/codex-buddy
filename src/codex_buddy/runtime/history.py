@@ -8,7 +8,10 @@ from codex_buddy.wire import project
 
 
 async def read_history(
-    rpc: HistoryClient, turn_id: str, *, max_pages: int = 8
+    rpc: HistoryClient,
+    turn_id: str,
+    *,
+    max_pages: int = 8,
 ) -> HistoryProjection:
     """Read persisted assistant output for one exact turn, with bounded pagination."""
     cursor = None
@@ -72,7 +75,10 @@ async def read_history(
 
 
 async def read_turn_evidence(
-    rpc: HistoryClient, turn_id: str, *, max_pages: int = 8
+    rpc: HistoryClient,
+    turn_id: str,
+    *,
+    max_pages: int = 8,
 ) -> dict[str, object]:
     """Expose a wire projection of the bounded history for external consumers."""
     return project(await read_history(rpc, turn_id, max_pages=max_pages))

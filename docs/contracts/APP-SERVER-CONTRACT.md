@@ -99,6 +99,34 @@ Uncertain creation cannot be retried or retired without reconciliation
 count toward the shared provisioning limit of 16, as do queued or
 uncertain dynamic allocations. No raw root or runtime URL is projected.
 
+## Managed conversation history
+
+GET `/api/v1/sessions/{session_id}/history` requires operator authorization
+and a managed session UUID. It reads the existing Buddy job ledger for the
+session's bound native thread, excluding superseded jobs; it does not import
+native Codex history or discover other threads. An unallocated session has
+an empty history; an unknown session returns 404. `limit` defaults to 30
+and accepts integers 1–50. The optional opaque `cursor` is bound to the
+session and thread and retrieves the next older page. Unknown or repeated
+query parameters and invalid or mismatched cursors are rejected.
+
+The response contains `session_id`, `thread_id`, `capture_text`, `entries`
+(oldest first within each page), and `next_cursor` (null when exhausted).
+Each entry contains `job` and nullable `runtime` evidence for that job's
+exact native turn. Disabling capture suppresses stored runtime text but
+not the queued job prompt; a missing projection is not a successful reply.
+
+Conversations submits messages through the existing Jobs Ledger on the
+selected thread, not a separate dispatch path. Its default completion
+policy is `runtime_completed` for continuous chat; choose `manual` for
+independent review before subsequent work. Runtime completion alone does
+not establish business acceptance. The timeline supports older pages,
+refresh and inline review of verifying or uncertain jobs. Drafts are
+thread-scoped, retained in browser memory across navigation and cleared on
+operator lock; a successful submission clears only the submitted draft
+revision. See the [Workflow Contract](WORKFLOW-CONTRACT.md) for execution
+and reconciliation semantics.
+
 ## Approval boundary
 
 Manual approvals additionally require `enable_approvals=true` and a
