@@ -1,6 +1,7 @@
 """Exercise real ledger claims and bounded process-local Stop authority."""
 
 import asyncio
+import sqlite3
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -8,7 +9,13 @@ import pytest
 
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.interaction import InteractionAction, InteractionDecision, InteractionStatus
+from codex_buddy.domain.interaction import (
+    InteractionAction,
+    InteractionDecision,
+    InteractionEvent,
+    InteractionStatus,
+)
+from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.push import notice_for
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
 from codex_buddy.domain.stop import StopDisposition, StopSignal
@@ -143,5 +150,135 @@ async def run_sequential_interactions() -> None:
         )
         assert (await waiting).disposition is StopDisposition.CONTINUE
         assert len(jobs.list()) == 2
+    finally:
+        store.close()
+
+
+def test_cancelled_wait_revokes_authority() -> None:
+    asyncio.run(run_cancelled_wait())
+
+
+async def run_cancelled_wait() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        signal = StopSignal(session_id="cli", turn_id="cancel", already_continued=False)
+        waiting = asyncio.create_task(service.wait(signal, 2))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert not service.pending()
+        with pytest.raises(JobConflict):
+            service.decide(InteractionDecision(
+                id=window.id, action=InteractionAction.CONTINUE, prompt="Late input"
+            ))
+        assert not jobs.list()
+        assert store.events.read_records()[-1].event.status == InteractionStatus.DISCONNECTED
+    finally:
+        store.close()
+
+
+def test_prequeued_job_wins_mobile_race_without_extra_job() -> None:
+    asyncio.run(run_prequeued_race())
+
+
+async def run_prequeued_race() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        signal = StopSignal(session_id="cli", turn_id="race", already_continued=False)
+        waiting = asyncio.create_task(service.wait(signal, 2))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        queued = JobRequest(
+            id=uuid4(), session=signal.session_id, after_turn=signal.turn_id,
+            transport=JobTransport.HOOK, prompt="Previously authorized input",
+        )
+        jobs.enqueue(queued)
+        with pytest.raises(JobConflict):
+            service.decide(InteractionDecision(
+                id=window.id, action=InteractionAction.CONTINUE, prompt="Competing input"
+            ))
+        reply = await waiting
+        assert reply.disposition is StopDisposition.CONTINUE
+        assert queued.prompt in reply.reason
+        (record,) = jobs.list()
+        assert record["id"] == str(queued.id)
+        assert record["state"] == JobState.UNCERTAIN
+    finally:
+        store.close()
+
+
+class FaultyClose:
+    def __init__(self, service: StopInteractions) -> None:
+        self.publish = service.publish
+
+    def __call__(self, item, kind: InteractionEvent, status: InteractionStatus) -> None:
+        if kind is InteractionEvent.CLOSED:
+            raise sqlite3.OperationalError("private fault detail")
+        self.publish(item, kind, status)
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_failed_close_audit_does_not_replace_cancellation_or_claim(monkeypatch, caplog, cancel):
+    asyncio.run(run_failed_close_audit(monkeypatch, caplog, cancel))
+
+
+async def run_failed_close_audit(monkeypatch, caplog, cancel: bool) -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        monkeypatch.setattr(service, "publish", FaultyClose(service))
+        signal = StopSignal(session_id="cli", turn_id="fault", already_continued=False)
+        waiting = asyncio.create_task(service.wait(signal, 2))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        if cancel:
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+            assert not jobs.list()
+        else:
+            service.decide(InteractionDecision(
+                id=window.id, action=InteractionAction.CONTINUE, prompt="Authorized"
+            ))
+            assert (await waiting).disposition is StopDisposition.CONTINUE
+            (record,) = jobs.list()
+            assert record["state"] == JobState.UNCERTAIN
+        assert not service.pending()
+        assert caplog.records
+        assert "private fault detail" not in caplog.text
+    finally:
+        store.close()
+
+
+def test_open_audit_failure_is_not_reported_as_expiration() -> None:
+    asyncio.run(run_open_failure())
+
+
+async def run_open_failure() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        # Abort the opening INSERT, not the terminal audit write.
+        store.db.execute("""
+            CREATE TRIGGER fail_open BEFORE INSERT ON events
+            WHEN json_extract(NEW.body, '$.kind') = 'interaction.opened'
+            BEGIN SELECT RAISE(ABORT, 'opening audit unavailable'); END;
+        """)
+        signal = StopSignal(session_id="cli", turn_id="open-fault", already_continued=False)
+        with pytest.raises(sqlite3.IntegrityError):
+            await service.wait(signal, 2)
+        assert not service.pending()
+        assert not jobs.list()
+        (record,) = store.events.read_records()
+        assert record.event.kind == InteractionEvent.CLOSED
+        assert record.event.status == InteractionStatus.FAILED
     finally:
         store.close()

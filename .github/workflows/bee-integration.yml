@@ -112,7 +112,7 @@ jobs:
               echo 'Expected exactly one Buddy wheel.'
               exit 1
             fi
-            if ! python -m pip install "${wheels[0]}[rt-dev]" "${buddy_wheels[0]}[test]" >"$temp/pip.log" 2>&1; then
+            if ! python -m pip install "${wheels[0]}[rt-dev]" "${buddy_wheels[0]}[test,notifications]" >"$temp/pip.log" 2>&1; then
               diagnose
               exit 1
             fi
@@ -163,9 +163,10 @@ jobs:
       # against controlled Codex WS responses; installed Codex/MCP acceptance is separate.
       # Restricted model-selection and immutable profile regression tests also run here.
       # Exercise immutable manifests, typed model bindings and creator-connection regressions.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24.19.0"
+          package-manager-cache: false
       - name: Build browser contract client
         working-directory: web
         run: |

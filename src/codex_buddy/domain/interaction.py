@@ -30,6 +30,7 @@ class InteractionStatus(StrEnum):
     STOPPED = "stopped"
     EXPIRED = "expired"
     DISCONNECTED = "disconnected"
+    FAILED = "failed"
     DUPLICATE = "duplicate"
 
 

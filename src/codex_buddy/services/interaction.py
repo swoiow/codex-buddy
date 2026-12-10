@@ -1,6 +1,8 @@
 """Own bounded live Stop requests; Jobs remains the only dispatch ledger."""
 
 import asyncio
+import logging
+import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -20,6 +22,9 @@ from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.stop import decide_continuation
 from codex_buddy.storage.events import EventRepository
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -158,9 +163,23 @@ class StopInteractions:
         except asyncio.CancelledError:
             status = InteractionStatus.DISCONNECTED
             raise
+        except Exception:
+            # Preserve the original failure and distinguish it from a normal timeout.
+            status = InteractionStatus.FAILED
+            raise
         finally:
             self.active.pop(key, None)
-            self.publish(item, InteractionEvent.CLOSED, status)
+            try:
+                self.publish(item, InteractionEvent.CLOSED, status)
+            except sqlite3.Error as exc:
+                # The live authority is revoked regardless of audit persistence.
+                # Never mask cancellation or suppress an already durably claimed reply.
+                log.error(
+                    "interaction.close.audit_failed id=%s outcome=%s error=%s",
+                    item.view.id,
+                    status,
+                    type(exc).__name__,
+                )
 
     def decide(self, command: InteractionDecision) -> None:
         """Resolve the exact live window, never a replayed or expired one."""

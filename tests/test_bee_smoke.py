@@ -38,7 +38,18 @@ def test_read_only_http():
                 assert response.status_code == 200
                 assert response.json()["seq"] == 1
                 assert (await client.post("/api/v1/jobs", json={})).status_code == 403
-                assert (await client.post("/api/v1/stop", json=event)).json() == {}
+                stop = {**event, "id": str(uuid4()), "turn_id": "t", "stop_hook_active": False}
+                assert (await client.post("/api/v1/stop", json=stop)).status_code == 401
+                response = await client.post(
+                    "/api/v1/stop", json=stop, headers={"Authorization": "Bearer " + "a" * 32}
+                )
+                assert response.status_code == 200
+                assert response.json() == {}
+                # Replaying the observation must find its existing durable cursor.
+                response = await client.post(
+                    "/api/v1/hooks", json=stop, headers={"Authorization": "Bearer " + "a" * 32}
+                )
+                assert response.json()["seq"] == 2
         finally:
             await app.stop()
 
@@ -639,3 +650,118 @@ def test_blocked_dedicated_thread_parks_and_api_keeps_serving(tmp_path):
                 await app.stop()
 
     asyncio.run(scenario())
+
+
+def test_stop_operator_authority_and_simultaneous_decisions() -> None:
+    asyncio.run(run_stop_operator_authority())
+
+
+async def read_live_stop(client, headers):
+    response = await client.get("/api/v1/stop/interactions", headers=headers)
+    assert response.status_code == 200
+    return response.json()["interactions"]
+
+
+async def run_stop_operator_authority() -> None:
+    cfg = Config(
+        ":memory:", "a" * 32, "b" * 32, (), enable_write=True,
+        operator_token="c" * 32, stop_wait_seconds=5,
+    )
+    hook = {"Authorization": "Bearer " + cfg.hook_token}
+    observer = {"Authorization": "Bearer " + cfg.read_token}
+    operator = {"Authorization": "Bearer " + cfg.operator_token}
+    app = create_app(cfg)
+    await app.start()
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            event = {
+                "id": str(uuid4()), "source": "hook", "kind": "Stop",
+                "session_id": "cli", "turn_id": "t", "stop_hook_active": False, "wait_seconds": 5,
+            }
+            waiting = asyncio.create_task(client.post("/api/v1/stop", json=event, headers=hook))
+            try:
+                (window,) = await wait_for(lambda: read_live_stop(client, operator), bool)
+                command = {"id": window["id"], "action": "continue", "prompt": "Review the result"}
+                assert (await client.get("/api/v1/stop/interactions", headers=observer)).status_code == 401
+                assert (await client.post(
+                    "/api/v1/stop/decide", json=command, headers=observer
+                )).status_code == 401
+                assert (await client.post(
+                    "/api/v1/stop/decide", json={**command, "id": str(uuid4())}, headers=operator
+                )).status_code == 409
+                assert not (await client.get("/api/v1/jobs", headers=operator)).json()["jobs"]
+                first, second = await asyncio.gather(
+                    client.post("/api/v1/stop/decide", json=command, headers=operator),
+                    client.post("/api/v1/stop/decide", json=command, headers=operator),
+                )
+                assert sorted([first.status_code, second.status_code]) == [200, 409]
+                result = await waiting
+                assert result.status_code == 200
+                assert result.json()["decision"] == "block"
+                assert command["prompt"] in result.json()["reason"]
+                assert not await read_live_stop(client, operator)
+                (job,) = (await client.get("/api/v1/jobs", headers=operator)).json()["jobs"]
+                assert job["state"] == "uncertain"
+                assert job["after_turn"] == event["turn_id"]
+            finally:
+                if not waiting.done():
+                    waiting.cancel()
+                    await asyncio.gather(waiting, return_exceptions=True)
+    finally:
+        await app.stop()
+
+
+def test_stop_http_peer_disconnect_revokes_live_window() -> None:
+    """Real Bee HTTP admission with a controlled ASGI disconnect, not CLI acceptance."""
+    asyncio.run(run_stop_http_peer_disconnect())
+
+
+async def run_stop_http_peer_disconnect() -> None:
+    cfg = Config(
+        ":memory:", "a" * 32, "b" * 32, (), enable_write=True,
+        operator_token="c" * 32, stop_wait_seconds=5,
+    )
+    app = create_app(cfg)
+    await app.start()
+    incoming = asyncio.Queue()
+    outgoing = asyncio.Queue()
+    event = {
+        "id": str(uuid4()), "source": "hook", "kind": "Stop", "session_id": "cli",
+        "turn_id": "disconnect", "stop_hook_active": False, "wait_seconds": 5,
+    }
+    body = encode(event).encode()
+    scope = {
+        "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1", "method": "POST", "scheme": "http", "root_path": "",
+        "path": "/api/v1/stop", "raw_path": b"/api/v1/stop", "query_string": b"",
+        "headers": [
+            (b"authorization", ("Bearer " + cfg.hook_token).encode()),
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+        ],
+        "client": ("127.0.0.1", 12345), "server": ("127.0.0.1", 32102),
+    }
+    await incoming.put({"type": "http.request", "body": body, "more_body": False})
+    waiting = asyncio.create_task(app(scope, incoming.get, outgoing.put))
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            operator = {"Authorization": "Bearer " + cfg.operator_token}
+            (window,) = await wait_for(lambda: read_live_stop(client, operator), bool)
+            await incoming.put({"type": "http.disconnect"})
+            # A dead connection must revoke authority before the five-second native deadline.
+            async with asyncio.timeout(1):
+                await wait_for(lambda: read_live_stop(client, operator), lambda rows: not rows)
+            response = await client.post(
+                "/api/v1/stop/decide", headers=operator,
+                json={"id": window["id"], "action": "continue", "prompt": "Must not dispatch"},
+            )
+            assert response.status_code == 409
+            assert not (await client.get("/api/v1/jobs", headers=operator)).json()["jobs"]
+    finally:
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+        await app.stop()

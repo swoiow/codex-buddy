@@ -639,8 +639,6 @@ class BuddyController:
 
     async def stop(self, request: Request) -> object:
         """Resolve an authenticated native Stop signal."""
-        if not self.cfg.enable_write:
-            return {}
         if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
             raise HTTPError(401, "Unauthorized")
         try:
@@ -653,9 +651,12 @@ class BuddyController:
             validate_stop_wait(requested_wait)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
-        if signal.session_id in self.cfg.managed_threads or self.provisioning.owns(
-            signal.session_id
+        if (
+            not self.cfg.enable_write
+            or signal.session_id in self.cfg.managed_threads
+            or self.provisioning.owns(signal.session_id)
         ):
+            # @AI: A successful native allow response must not discard its observation.
             self.store.events.append(event)
             return {}
         return project(
