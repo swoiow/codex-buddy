@@ -65,9 +65,9 @@ def request(
         req = Request(
             url.rstrip("/") + endpoint,
             data=encode(
-                event if stop_wait_seconds is None else {
-                    **event.to_dict(), "wait_seconds": stop_wait_seconds
-                }
+                event
+                if stop_wait_seconds is None
+                else {**event.to_dict(), "wait_seconds": stop_wait_seconds}
             ).encode(),
             headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
             method="POST",

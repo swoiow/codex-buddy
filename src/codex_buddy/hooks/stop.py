@@ -38,9 +38,7 @@ def continue_once(
 def send_stop(event: Event, endpoint: str, *, wait: int) -> object:
     """Retain a failed Stop observation, but never replay a control request."""
     pending = persist_event(event)
-    response = request(
-        event, endpoint, timeout=wait + 5 if wait else 0.5, stop_wait_seconds=wait
-    )
+    response = request(event, endpoint, timeout=wait + 5 if wait else 0.5, stop_wait_seconds=wait)
     StopReply.from_response(response)
     pending.unlink(missing_ok=True)
     return response

@@ -110,9 +110,7 @@ class BuddyController:
         self.store: Database
         self.jobs: Jobs
         self.interactions: StopInteractions
-        self.push = (
-            WebPush.load(cfg.push_key_file, cfg.push_subject) if cfg.push_key_file else None
-        )
+        self.push = WebPush.load(cfg.push_key_file, cfg.push_subject) if cfg.push_key_file else None
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
         self.provisioning: ThreadProvisioning

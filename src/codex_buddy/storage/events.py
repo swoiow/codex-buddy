@@ -52,9 +52,9 @@ class EventRepository:
 
     def contains(self, event_id: str) -> bool:
         """Check whether a durable observation already exists."""
-        return self.db.execute(
-            "SELECT 1 FROM events WHERE id=?", (event_id,)
-        ).fetchone() is not None
+        return (
+            self.db.execute("SELECT 1 FROM events WHERE id=?", (event_id,)).fetchone() is not None
+        )
 
     def read_records(self, after: int = 0, limit: int = 200) -> tuple[StoredEvent, ...]:
         """Read a bounded ordered page after a committed cursor."""

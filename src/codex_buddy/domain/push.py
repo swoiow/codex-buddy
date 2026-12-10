@@ -4,18 +4,20 @@ import base64
 import binascii
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Self
 from urllib.parse import urlsplit
 
 from codex_buddy.domain.events import Event, EventSource
 
 
-PUSH_HOSTS = frozenset({
-    "web.push.apple.com",
-    "fcm.googleapis.com",
-    "updates.push.services.mozilla.com",
-})
+PUSH_HOSTS = frozenset(
+    {
+        "web.push.apple.com",
+        "fcm.googleapis.com",
+        "updates.push.services.mozilla.com",
+    }
+)
 
 
 def validate_endpoint(endpoint: str) -> None:
@@ -126,8 +128,10 @@ def notice_for(event: Event, now: datetime, *, interactive: bool) -> PushNotice 
         )
     if event.source is EventSource.HOOK and event.kind == "PermissionRequest":
         body = "Codex requested permission. Check the local CLI."
-    elif event.source is EventSource.HOOK and event.kind == "Stop" and (
-        not interactive or event.stop_hook_active is True
+    elif (
+        event.source is EventSource.HOOK
+        and event.kind == "Stop"
+        and (not interactive or event.stop_hook_active is True)
     ):
         body = "Codex reached Stop. Open Buddy for details."
     else:

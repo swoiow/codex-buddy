@@ -25,7 +25,7 @@ async def run_remote_decision():
         signal = StopSignal(session_id="cli", turn_id="turn", already_continued=False)
         waiting = asyncio.create_task(service.wait(signal, 2))
         await asyncio.sleep(0)
-        window, = service.pending()
+        (window,) = service.pending()
         assert (await service.wait(signal, 2)).disposition is StopDisposition.ALLOW
         command = InteractionDecision(
             id=window.id, action=InteractionAction.CONTINUE, prompt="Run the tests"
@@ -36,7 +36,7 @@ async def run_remote_decision():
         reply = await waiting
         assert reply.disposition is StopDisposition.CONTINUE
         assert "Run the tests" in reply.reason
-        row, = jobs.list()
+        (row,) = jobs.list()
         assert row["state"] == "uncertain"
         assert row["after_turn"] == signal.turn_id
         assert not service.pending()
@@ -57,7 +57,7 @@ async def run_allow_stop():
         signal = StopSignal(session_id="cli", turn_id="turn", already_continued=False)
         waiting = asyncio.create_task(service.wait(signal, 2))
         await asyncio.sleep(0)
-        window, = service.pending()
+        (window,) = service.pending()
         service.decide(InteractionDecision(id=window.id, action=InteractionAction.STOP))
         assert (await waiting).disposition is StopDisposition.ALLOW
         assert not jobs.list()
@@ -78,12 +78,14 @@ async def run_expired():
         signal = StopSignal(session_id="cli", turn_id="turn", already_continued=False)
         waiting = asyncio.create_task(service.wait(signal, 0.05))
         await asyncio.sleep(0)
-        window, = service.pending()
+        (window,) = service.pending()
         assert (await waiting).disposition is StopDisposition.ALLOW
         with pytest.raises(JobConflict):
-            service.decide(InteractionDecision(
-                id=window.id, action=InteractionAction.CONTINUE, prompt="Late instruction"
-            ))
+            service.decide(
+                InteractionDecision(
+                    id=window.id, action=InteractionAction.CONTINUE, prompt="Late instruction"
+                )
+            )
         assert not jobs.list()
     finally:
         store.close()

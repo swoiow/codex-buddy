@@ -59,9 +59,7 @@ class StopInteractions:
 
     def claim(self, signal: StopSignal) -> StopReply:
         """Reuse the native exact-predecessor durable claim."""
-        return decide_continuation(
-            signal, self.jobs, managed=False, role_prompts=self.role_prompts
-        )
+        return decide_continuation(signal, self.jobs, managed=False, role_prompts=self.role_prompts)
 
     def publish(self, item: LiveStop, kind: str, status: str) -> None:
         """Persist metadata-only interaction events on the existing WS cursor."""
@@ -117,7 +115,9 @@ class StopInteractions:
                 # Existing prequeue clients can still submit through the Jobs API.
                 if item.result.done():
                     reply = item.result.result()
-                    status = "claimed" if reply.disposition is StopDisposition.CONTINUE else "stopped"
+                    status = (
+                        "claimed" if reply.disposition is StopDisposition.CONTINUE else "stopped"
+                    )
                     return reply
                 reply = self.claim(signal)
                 if reply.disposition is StopDisposition.CONTINUE:

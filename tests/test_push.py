@@ -73,8 +73,11 @@ async def run_notifications() -> None:
     try:
         store.push.save(subscription())
         historical = Event(
-            id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
-            session_id="s", at=datetime.now(UTC).isoformat(),
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="PermissionRequest",
+            session_id="s",
+            at=datetime.now(UTC).isoformat(),
         )
         store.events.append(historical)
         sender = ExpiredSender()
@@ -82,8 +85,11 @@ async def run_notifications() -> None:
         await service.tick()
         assert not sender.notices
         fresh = Event(
-            id=uuid4(), source=EventSource.HOOK, kind="PermissionRequest",
-            session_id="s", at=datetime.now(UTC).isoformat(),
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="PermissionRequest",
+            session_id="s",
+            at=datetime.now(UTC).isoformat(),
         )
         store.events.append(fresh)
         await service.tick()
