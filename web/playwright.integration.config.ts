@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import process from "node:process";
 
 export default defineConfig({
   testDir: "./tests/integration",
@@ -8,6 +9,9 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:32120",
     browserName: "chromium",
+    launchOptions: process.env.BUDDY_BROWSER_EXECUTABLE
+      ? { executablePath: process.env.BUDDY_BROWSER_EXECUTABLE }
+      : undefined,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },

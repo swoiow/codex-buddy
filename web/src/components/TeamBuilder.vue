@@ -1,27 +1,29 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, toRefs, watch } from "vue";
 import ModelPicker from "./ModelPicker.vue";
-import type { ModelSelection } from "../types/operator";
 import { useOperatorStore } from "../stores/operator";
+import { useDraftStore } from "../stores/drafts";
+import { operatorBlockReason, requiredTextError, textLength } from "../domain/validation";
 import { roleLabel } from "../domain/jobs";
 import { roles, type Job, type Role, type Step, type TeamWorkflow } from "../types/operator";
 const emit = defineEmits<{ queued: [workflow: string] }>();
 const operator = useOperatorStore();
-const selection = ref<ModelSelection>();
+const drafts = useDraftStore();
+const { selection, mode, objective, workspace, steps, ordinal, workspaceInitialized } = toRefs(
+  drafts.team,
+);
 const selectionReady = ref(true);
-const mode = ref<"static" | "dynamic">("static");
-const objective = ref("");
-const workspace = ref("");
 const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
   workspaces,
   (list) => {
-    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
+    if (!workspaceInitialized.value && list.length) {
+      workspace.value = list[0]!.id;
+      workspaceInitialized.value = true;
+    }
   },
   { immediate: true },
 );
-const steps = ref<Step[]>([]);
-let ordinal = 0;
 const staticRoles = computed(() =>
   roles.filter((role) => Boolean(operator.snapshot?.role_threads[role])),
 );
@@ -34,20 +36,35 @@ const permitted = computed(() =>
       workspaces.value.some((item) => item.id === workspace.value)
     : staticRoles.value.length > 0,
 );
-const valid = computed(
-  () =>
-    operator.canMutate &&
-    permitted.value &&
-    steps.value.length > 0 &&
-    steps.value.length <= maxSteps.value &&
-    steps.value.every(
-      (step, index) =>
-        availableRoles.value.includes(step.role) &&
-        step.prompt.trim() &&
-        promptFor(step).length <= 16000 &&
-        step.depends_on.every((dep) => steps.value.slice(0, index).some((item) => item.id === dep)),
-    ),
-);
+function stepError(step: Step, index: number): string {
+  if (!availableRoles.value.includes(step.role)) return "Choose an available role for this step.";
+  const instructionError = requiredTextError(step.prompt, "Step instruction", 16000);
+  if (instructionError) return instructionError;
+  if (textLength(promptFor(step)) > 16000)
+    return "The shared objective and step instruction together exceed 16000 characters. Shorten either field.";
+  return step.depends_on.every((dep) => steps.value.slice(0, index).some((item) => item.id === dep))
+    ? ""
+    : "Choose predecessors from earlier steps.";
+}
+const blockReason = computed(() => {
+  const command = operatorBlockReason(operator);
+  if (command) return command;
+  if (!permitted.value)
+    return mode.value === "static"
+      ? "Configure a role binding or choose independent threads before submitting."
+      : !selectionReady.value
+        ? "Finish selecting an available model before submitting."
+        : "Choose an available authorized workspace for independent threads.";
+  if (!steps.value.length) return "Add a step or choose a template.";
+  if (steps.value.length > maxSteps.value)
+    return "This mode allows at most " + maxSteps.value + " steps.";
+  for (const [index, step] of steps.value.entries()) {
+    const error = stepError(step, index);
+    if (error) return "Step " + (index + 1) + ": " + error;
+  }
+  return "";
+});
+const valid = computed(() => !blockReason.value);
 function promptFor(step: Step) {
   return (
     (objective.value.trim() ? "Workflow objective: " + objective.value.trim() + "\n\n" : "") +
@@ -56,7 +73,7 @@ function promptFor(step: Step) {
 }
 function add(role: Role = availableRoles.value[0] ?? "analyst", prompt = "", deps: string[] = []) {
   if (steps.value.length >= maxSteps.value) return;
-  steps.value.push({ id: "step-" + ++ordinal, role, prompt, depends_on: deps });
+  steps.value.push({ id: "step-" + ++ordinal.value, role, prompt, depends_on: deps });
 }
 function remove(index: number) {
   const removed = steps.value[index];
@@ -94,12 +111,6 @@ function template(kind: "engineering" | "review") {
   }
 }
 watch(
-  () => operator.dynamicEnabled,
-  (enabled) => {
-    if (!enabled && mode.value === "dynamic") mode.value = "static";
-  },
-);
-watch(
   [staticRoles, () => operator.dynamicEnabled],
   () => {
     if (!steps.value.length && !staticRoles.value.length && operator.dynamicEnabled)
@@ -118,6 +129,8 @@ async function submit() {
   )
     return;
   const id = crypto.randomUUID();
+  const epoch = drafts.epoch;
+  const submittedDraft = JSON.stringify(drafts.team);
   const manifest = {
     id,
     ...(mode.value === "dynamic"
@@ -138,9 +151,11 @@ async function submit() {
     mode.value === "dynamic" ? "Workflow preparation queued." : "Team queued.",
     "Workflow " + id,
   );
-  if (result) {
-    steps.value = [];
-    objective.value = "";
+  if (result && drafts.epoch === epoch) {
+    if (JSON.stringify(drafts.team) === submittedDraft) {
+      steps.value = [];
+      objective.value = "";
+    }
     emit("queued", id);
   }
 }
@@ -192,12 +207,19 @@ async function submit() {
                 required
               >
                 <option value="">Select workspace</option>
+                <option
+                  v-if="workspace && !workspaces.some((item) => item.id === workspace)"
+                  :value="workspace"
+                  disabled
+                >
+                  Previous workspace unavailable
+                </option>
                 <option v-for="item in workspaces" :key="item.id" :value="item.id">
                   {{ item.label }}
                 </option>
               </select></label
             ><ModelPicker
-              v-if="operator.capabilities?.features.model_selection"
+              v-if="operator.capabilities?.features.model_selection || selection"
               v-model="selection"
               v-model:ready="selectionReady"
             />
@@ -279,8 +301,21 @@ async function submit() {
                 rows="3"
                 maxlength="16000"
                 required
+                :aria-invalid="Boolean(stepError(step, index))"
+                :aria-describedby="'team-step-error-' + step.id"
               ></textarea>
             </label>
+            <p
+              v-if="stepError(step, index)"
+              :id="'team-step-error-' + step.id"
+              class="help text-red-700"
+              data-testid="team-step-error"
+            >
+              {{ stepError(step, index) }}
+            </p>
+            <p class="help" data-testid="team-step-budget">
+              {{ textLength(promptFor(step)) }} / 16000 combined characters
+            </p>
             <div>
               <p class="section-title mb-2">Wait for accepted steps</p>
               <p v-if="index === 0" class="help">No predecessors; eligible independently.</p>
@@ -312,6 +347,9 @@ async function submit() {
             {{ operator.busy ? "Submitting…" : "Authorize and queue team" }}
           </button>
         </fieldset>
+        <p v-if="blockReason" class="help" role="status" data-testid="team-validation">
+          {{ blockReason }}
+        </p>
       </form>
     </section>
     <aside class="panel self-start">

@@ -13,13 +13,18 @@ import ApprovalInbox from "./components/ApprovalInbox.vue";
 import ObserverView from "./components/ObserverView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import ThreadsView from "./components/ThreadsView.vue";
+import { useDraftStore } from "./stores/drafts";
+import { useConversationStore } from "./stores/conversations";
 
 const connection = useConnectionStore();
 const operator = useOperatorStore();
 const observer = useObserverStore();
+const drafts = useDraftStore();
+const conversations = useConversationStore();
+const selectedConversation = ref("");
 const pages = [
+  "Conversations",
   "Tasks",
-  "Threads",
   "Teams",
   "Schedules",
   "Approvals",
@@ -27,7 +32,7 @@ const pages = [
   "Settings",
 ] as const;
 type Page = (typeof pages)[number];
-const page = ref<Page>("Tasks");
+const page = ref<Page>("Conversations");
 const selected = ref("");
 const preferredThread = ref("");
 const teamMode = ref<"legacy" | "composition">("legacy");
@@ -43,7 +48,7 @@ const scheduled = computed(() =>
 );
 const pageHelp: Record<Page, string> = {
   Tasks: "Create authorized work, inspect progress, and review results.",
-  Threads: "Create and reuse named, workspace-bound conversations.",
+  Conversations: "Continue Buddy-managed conversations in an authorized workspace.",
   Teams: "Compose independent roles and acceptance-gated dependencies.",
   Schedules: "Inspect queued future executions and configure recurring work.",
   Approvals: "Review runtime requests that need an explicit decision.",
@@ -84,8 +89,12 @@ watch(
     if (!has) {
       selected.value = "";
       preferredThread.value = "";
+      selectedConversation.value = "";
+      drafts.clear();
+      conversations.clear();
     }
   },
+  { flush: "sync" },
 );
 onMounted(() => {
   void connection.refresh();
@@ -301,7 +310,13 @@ onUnmounted(() => {
               @approvals="navigate('Approvals')"
             />
           </div>
-          <ThreadsView v-else-if="page === 'Threads'" @use="useThread" />
+          <ThreadsView
+            v-else-if="page === 'Conversations'"
+            :selected="selectedConversation"
+            @select="selectedConversation = $event"
+            @use="useThread"
+            @task="select"
+          />
           <div v-else-if="page === 'Teams'" class="grid gap-4">
             <div
               v-if="operator.capabilities?.features.manual_composition"

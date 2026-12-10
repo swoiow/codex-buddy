@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useOperatorStore } from "../stores/operator";
 import { describeError } from "../api/client";
 import type { ModelSelection, RuntimeModel } from "../types/operator";
@@ -7,33 +7,54 @@ import type { ModelSelection, RuntimeModel } from "../types/operator";
 const selected = defineModel<ModelSelection | undefined>({ required: true });
 const ready = defineModel<boolean>("ready", { required: true });
 const operator = useOperatorStore();
-const provider = ref("");
-const model = ref("");
+const provider = computed({
+  get: () => selected.value?.provider ?? "",
+  set: (value: string) => {
+    selected.value = value ? { provider: value, model: "" } : undefined;
+  },
+});
+const model = computed({
+  get: () => selected.value?.model ?? "",
+  set: (value: string) => {
+    selected.value =
+      value || provider.value ? { model: value, provider: provider.value || null } : undefined;
+  },
+});
 const models = ref<RuntimeModel[]>([]);
 const loading = ref(false);
 const error = ref("");
 let request: AbortController | undefined;
 const providers = computed(() => operator.capabilities?.model_providers ?? []);
+const providerAvailable = computed(
+  () => !provider.value || providers.value.includes(provider.value),
+);
+const selectionEnabled = computed(() => operator.capabilities?.features.model_selection === true);
 const invalidated = computed(() =>
   Boolean(model.value && !models.value.some((item) => item.model === model.value)),
 );
 
 watch(
-  [provider, model, models, loading],
+  [provider, model, models, loading, providerAvailable, selectionEnabled],
   () => {
-    selected.value = model.value
-      ? { model: model.value, provider: provider.value || null }
-      : undefined;
     ready.value =
       !loading.value &&
       ((!provider.value && !model.value) ||
-        Boolean(model.value && models.value.some((item) => item.model === model.value)));
+        (selectionEnabled.value &&
+          providerAvailable.value &&
+          Boolean(model.value && models.value.some((item) => item.model === model.value))));
   },
   { flush: "sync", immediate: true },
 );
 
 async function discover() {
   request?.abort();
+  if (!selectionEnabled.value || !providerAvailable.value) {
+    request = undefined;
+    models.value = [];
+    loading.value = false;
+    error.value = "The selected runtime provider or model selection is unavailable.";
+    return;
+  }
   const controller = new AbortController();
   request = controller;
   loading.value = true;
@@ -43,7 +64,7 @@ async function discover() {
     if (controller !== request) return;
     models.value = catalog?.models ?? [];
     if (!catalog) error.value = "Runtime catalog unavailable.";
-    else if (invalidated.value)
+    else if (model.value && !catalog.models.some((item) => item.model === model.value))
       error.value = "Selected model is no longer available. Choose another or clear the selection.";
   } catch (cause) {
     if (controller !== request) return;
@@ -56,25 +77,28 @@ async function discover() {
     }
   }
 }
-watch(provider, () => {
-  model.value = "";
-  models.value = [];
-  void discover();
-});
+watch(
+  provider,
+  () => {
+    models.value = [];
+    void discover();
+  },
+  { flush: "sync" },
+);
 function resetSelection() {
-  provider.value = "";
-  model.value = "";
+  selected.value = undefined;
   request?.abort();
   request = undefined;
   loading.value = false;
   models.value = [];
   error.value = "";
 }
+onMounted(() => {
+  if (selected.value) void discover();
+});
 onUnmounted(() => {
   request?.abort();
   request = undefined;
-  selected.value = undefined;
-  ready.value = true;
 });
 </script>
 
@@ -83,8 +107,15 @@ onUnmounted(() => {
     <h4 class="section-title">Runtime selection</h4>
     <label class="field"
       >Provider
-      <select v-model="provider" data-testid="model-provider" :disabled="!operator.canMutate">
+      <select
+        v-model="provider"
+        data-testid="model-provider"
+        :disabled="!operator.canMutate || !selectionEnabled"
+      >
         <option value="">Configured runtime default</option>
+        <option v-if="!providerAvailable" :value="provider" disabled>
+          {{ provider }} (unavailable)
+        </option>
         <option v-for="item in providers" :key="item" :value="item">
           {{ item }}
         </option>
@@ -96,12 +127,14 @@ onUnmounted(() => {
         <select
           v-model="model"
           data-testid="runtime-model"
-          :disabled="loading || !operator.canMutate"
+          :disabled="loading || !operator.canMutate || !selectionEnabled || !providerAvailable"
         >
           <option value="">
             {{ provider ? "Select a discovered model" : "Runtime default" }}
           </option>
-          <option v-if="invalidated" :value="model" disabled>{{ model }} (unavailable)</option>
+          <option v-if="invalidated" :value="model" disabled>
+            {{ model }} ({{ loading ? "checking…" : "unavailable" }})
+          </option>
           <option v-for="item in models" :key="item.model" :value="item.model">
             {{ item.label }}{{ item.default ? " (default)" : "" }}
           </option>
@@ -111,17 +144,18 @@ onUnmounted(() => {
         type="button"
         class="btn shrink-0"
         data-testid="discover-models"
-        :disabled="loading || !operator.canMutate"
+        :disabled="loading || !operator.canMutate || !selectionEnabled || !providerAvailable"
         @click="discover"
       >
         {{ loading ? "Loading…" : "Discover" }}
       </button>
     </div>
     <button
-      v-if="invalidated"
+      v-if="selected"
       type="button"
       class="btn"
       data-testid="reset-model-selection"
+      :disabled="!operator.canMutate"
       @click="resetSelection"
     >
       Clear explicit selection

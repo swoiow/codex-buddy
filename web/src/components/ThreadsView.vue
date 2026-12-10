@@ -1,65 +1,91 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import ModelPicker from "./ModelPicker.vue";
-import type { ModelSelection } from "../types/operator";
+import ConversationComposer from "./ConversationComposer.vue";
+import ConversationTimeline from "./ConversationTimeline.vue";
+import ThreadControls from "./ThreadControls.vue";
 import { useOperatorStore } from "../stores/operator";
+import { useDraftStore } from "../stores/drafts";
 import { formatTime, shortId } from "../domain/jobs";
 import type { ManagedSession } from "../types/operator";
 import StatusPill from "./StatusPill.vue";
 
-const emit = defineEmits<{ use: [thread: string] }>();
+const props = defineProps<{ selected: string }>();
+const emit = defineEmits<{ use: [thread: string]; select: [id: string]; task: [id: string] }>();
 const operator = useOperatorStore();
-const selection = ref<ModelSelection>();
-const selectionReady = ref(true);
-const name = ref("");
-const workspace = ref("");
+const drafts = useDraftStore();
+const draft = computed(() => drafts.threadCreate);
+const selectionReady = ref(!draft.value.selection);
 const showRetired = ref(false);
+const creating = ref(false);
+const mobileList = ref(!props.selected);
 const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 const visible = computed(() =>
   operator.sessions.filter((item) => showRetired.value || item.state !== "retired"),
 );
+const current = computed(() => operator.sessions.find((item) => item.id === props.selected));
+const problems = computed(() => [
+  ...(!draft.value.name.trim() ? ["Enter a conversation name."] : []),
+  ...(draft.value.name.trim().length > 100 ? ["Use at most 100 characters for the name."] : []),
+  ...(!workspaces.value.some((item) => item.id === draft.value.workspace)
+    ? ["Select an available workspace."]
+    : []),
+  ...(!selectionReady.value ? ["Complete the model selection."] : []),
+]);
 const valid = computed(
   () =>
-    selectionReady.value &&
     operator.canMutate &&
     operator.capabilities?.features.reusable_threads &&
-    name.value.trim().length > 0 &&
-    name.value.trim().length <= 100 &&
-    workspaces.value.some((w) => w.id === workspace.value),
+    !problems.value.length,
 );
 watch(
   workspaces,
-  (list) => {
-    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
+  (items) => {
+    if (!draft.value.workspaceInitialized && items.length) {
+      draft.value.workspace = items[0]!.id;
+      draft.value.workspaceInitialized = true;
+    }
   },
   { immediate: true },
 );
-function label(item: ManagedSession) {
+function open(id: string): void {
+  emit("select", id);
+  mobileList.value = false;
+  creating.value = false;
+}
+function label(item: ManagedSession): string {
   return workspaces.value.find((w) => w.id === item.workspace_id)?.label ?? item.workspace_id;
 }
-async function create() {
+async function create(): Promise<void> {
   if (!valid.value) return;
+  const sentName = draft.value.name;
+  const sentEpoch = drafts.epoch;
   const id = crypto.randomUUID();
   const result = await operator.mutate<ManagedSession>(
     "sessions",
     {
       id,
-      name: name.value.trim(),
-      workspace_id: workspace.value,
-      ...(selection.value ? { selection: selection.value } : {}),
+      name: sentName.trim(),
+      workspace_id: draft.value.workspace,
+      ...(draft.value.selection ? { selection: draft.value.selection } : {}),
     },
-    "Thread preparation queued. Select it after allocation succeeds.",
-    "Thread " + id,
+    "Conversation preparation queued.",
+    "Conversation " + id,
   );
-  if (result) name.value = "";
+  if (result && drafts.epoch === sentEpoch) {
+    if (draft.value.name === sentName) draft.value.name = "";
+    open(result.id);
+  }
 }
-async function lifecycle(item: ManagedSession, action: "pause" | "resume" | "retire") {
-  const allowed = {
-    pause: item.can_pause,
-    resume: item.can_resume,
-    retire: item.can_retire,
-  };
-  if (!operator.canMutate || !allowed[action]) return;
+async function lifecycle(
+  item: ManagedSession,
+  action: "pause" | "resume" | "retire",
+): Promise<void> {
+  if (
+    !operator.canMutate ||
+    !{ pause: item.can_pause, resume: item.can_resume, retire: item.can_retire }[action]
+  )
+    return;
   if (
     action === "retire" &&
     !window.confirm(
@@ -80,167 +106,206 @@ async function lifecycle(item: ManagedSession, action: "pause" | "resume" | "ret
 }
 </script>
 <template>
-  <div class="grid gap-5 xl:grid-cols-[minmax(270px,340px)_minmax(0,1fr)]">
-    <section class="panel self-start grid gap-4">
-      <div>
-        <h3 class="title">Create reusable thread</h3>
-        <p class="help mt-1">
-          A named, independent read-only conversation for multiple sequential tasks in the same
-          workspace.
-        </p>
-      </div>
-      <p v-if="!operator.capabilities?.features.reusable_threads" class="alert">
-        Configure an authorized workspace and local App Server to create threads.
-      </p>
-      <form class="grid gap-4" @submit.prevent="create">
-        <label class="field"
-          >Thread name<input
-            data-testid="thread-name"
-            v-model="name"
-            aria-label="Thread name"
-            required
-            maxlength="100"
-            placeholder="e.g. Architecture review"
-            :disabled="!operator.canMutate"
-        /></label>
-        <label class="field"
-          >Workspace<select
-            data-testid="thread-workspace-select"
-            v-model="workspace"
-            aria-label="Workspace"
-            required
-            :disabled="!operator.canMutate"
-          >
-            <option value="">Select workspace</option>
-            <option v-for="item in workspaces" :key="item.id" :value="item.id">
-              {{ item.label }}
-            </option>
-          </select></label
-        >
-        <ModelPicker
-          v-if="operator.capabilities?.features.model_selection"
-          v-model="selection"
-          v-model:ready="selectionReady"
-        />
+  <div class="grid gap-4 xl:grid-cols-[minmax(250px,300px)_minmax(0,1fr)]">
+    <aside
+      class="min-w-0 grid content-start gap-3"
+      :class="!mobileList && current ? 'hidden xl:grid' : ''"
+    >
+      <div class="flex flex-wrap justify-between gap-2">
         <button
-          data-testid="create-thread"
           class="btn btn-primary"
-          :disabled="!valid"
-          type="submit"
+          data-testid="new-conversation"
+          :aria-expanded="creating"
+          @click="creating = !creating"
         >
-          {{ operator.busy ? "Submitting…" : "Create thread" }}
+          New conversation
         </button>
-      </form>
-      <p class="help">
-        Model selection is immutable for this thread; no permission escalation. The backend creates
-        the Codex thread and retains its identity across Buddy restarts.
-      </p>
-    </section>
-    <section class="panel grid gap-4">
-      <div class="flex items-center justify-between flex-wrap gap-2">
-        <div>
-          <h3 class="title">Managed threads</h3>
-          <p class="help">
-            Lifecycle and connection are separate. Pausing does not interrupt a running Codex turn.
-          </p>
-        </div>
         <button
           class="btn"
-          :disabled="operator.busy"
           data-testid="threads-refresh"
+          :disabled="operator.busy"
           @click="operator.refresh()"
         >
           Refresh
         </button>
       </div>
+      <section v-if="creating || !operator.sessions.length" class="panel grid gap-3">
+        <h3 class="title">Create conversation</h3>
+        <p v-if="!operator.capabilities?.features.reusable_threads" class="alert">
+          Configure an authorized workspace and App Server first.
+        </p>
+        <form class="grid gap-3" @submit.prevent="create">
+          <label class="field"
+            >Name<input
+              data-testid="thread-name"
+              v-model="draft.name"
+              required
+              maxlength="100"
+              autocomplete="off"
+          /></label>
+          <label class="field"
+            >Workspace<select data-testid="thread-workspace-select" v-model="draft.workspace">
+              <option value="">Select workspace</option>
+              <option
+                v-if="draft.workspace && !workspaces.some((w) => w.id === draft.workspace)"
+                :value="draft.workspace"
+                disabled
+              >
+                Unavailable · {{ draft.workspace }}
+              </option>
+              <option v-for="item in workspaces" :key="item.id" :value="item.id">
+                {{ item.label }}
+              </option>
+            </select></label
+          >
+          <ModelPicker
+            v-if="operator.capabilities?.features.model_selection || draft.selection"
+            v-model="draft.selection"
+            v-model:ready="selectionReady"
+          />
+          <ul
+            v-if="problems.length"
+            class="help list-disc pl-4"
+            data-testid="conversation-create-validation"
+          >
+            <li v-for="problem in problems" :key="problem">{{ problem }}</li>
+          </ul>
+          <button
+            data-testid="create-thread"
+            class="btn btn-primary"
+            :disabled="!valid"
+            type="submit"
+          >
+            Create conversation
+          </button>
+        </form>
+        <p class="help">
+          Model and workspace bind this conversation. It becomes available after preparation
+          succeeds.
+        </p>
+      </section>
       <label class="flex gap-2 items-center text-sm"
         ><input data-testid="show-retired" v-model="showRetired" type="checkbox" />Show retired
-        threads</label
+        conversations</label
       >
       <div v-if="!visible.length" class="empty">
-        No reusable threads. Create one to keep conversation context between tasks.
+        Create a conversation to keep context across messages.
       </div>
       <article
         v-for="item in visible"
         :key="item.id"
         :data-testid="'managed-thread-' + item.id"
-        class="rounded-lg border border-line p-4 grid gap-3"
+        class="panel grid gap-3"
+        :class="selected === item.id ? 'ring-2 ring-accent' : ''"
       >
-        <div class="flex flex-wrap gap-2 items-start justify-between">
-          <div class="min-w-0">
-            <h4 class="font-semibold break-words">{{ item.name }}</h4>
-            <p class="help">{{ label(item) }} · {{ formatTime(item.created) }}</p>
-          </div>
-          <div class="flex gap-1 flex-wrap">
-            <StatusPill :state="item.state" /><StatusPill
-              :state="item.connected ? 'connected' : 'idle'"
-              :label="
-                item.connected
-                  ? item.busy
-                    ? 'Connected · busy'
-                    : 'Connected · idle'
-                  : 'Disconnected'
-              "
-            />
-          </div>
-        </div>
-        <p v-if="item.selection?.model" class="help">
-          {{ item.selection.provider || "Runtime default" }} ·
-          {{ item.selection.model }}
-        </p>
-        <p class="help mono" v-if="item.thread_id">Thread {{ shortId(item.thread_id) }}</p>
-        <p v-if="item.recovery_error" data-testid="session-recovery-blocked" class="alert">
-          Native history unavailable. No new tasks can use this binding.
-        </p>
-        <p v-if="!item.configuration_available && item.state !== 'retired'" class="alert">
-          Workspace or App Server binding no longer matches. New work is blocked.
-        </p>
-        <p v-if="item.state === 'uncertain'" class="alert">
-          Creation outcome is uncertain. No automatic retry or reassignment. Inspect the runtime
-          before reconciliation.
-        </p>
-        <p v-if="item.state === 'ready' && !item.can_pause" class="help">
-          Active or unreviewed work prevents pausing and retirement.
+        <button
+          class="text-left min-w-0"
+          data-testid="open-conversation"
+          :aria-pressed="selected === item.id"
+          @click="open(item.id)"
+        >
+          <h3 class="font-semibold break-words">{{ item.name }}</h3>
+          <p class="help">{{ label(item) }} · {{ formatTime(item.created) }}</p>
+          <StatusPill class="mt-2" :state="item.state" />
+        </button>
+        <p v-if="item.recovery_error" class="alert" data-testid="session-recovery-blocked">
+          Native history unavailable. New messages are blocked.
         </p>
         <div class="flex flex-wrap gap-2">
           <button
             v-if="item.state === 'ready'"
-            class="btn btn-primary"
-            :disabled="!operator.canMutate || !item.available || !item.thread_id"
+            class="btn text-xs"
             data-testid="use-thread"
+            :disabled="!operator.canMutate || !item.available || !item.thread_id"
             @click="item.thread_id && emit('use', item.thread_id)"
           >
             Use for task
           </button>
           <button
             v-if="item.state === 'ready'"
-            class="btn"
-            :disabled="!operator.canMutate || !item.can_pause"
+            class="btn text-xs"
             data-testid="pause-thread"
+            :disabled="!operator.canMutate || !item.can_pause"
             @click="lifecycle(item, 'pause')"
           >
             Pause management
           </button>
           <button
             v-if="item.state === 'paused'"
-            class="btn"
-            :disabled="!operator.canMutate || !item.can_resume"
+            class="btn text-xs"
             data-testid="resume-thread"
+            :disabled="!operator.canMutate || !item.can_resume"
             @click="lifecycle(item, 'resume')"
           >
             Resume management
           </button>
           <button
             v-if="['queued', 'ready', 'paused'].includes(item.state)"
-            class="btn btn-danger"
-            :disabled="!operator.canMutate || !item.can_retire"
+            class="btn btn-danger text-xs"
             data-testid="retire-thread"
+            :disabled="!operator.canMutate || !item.can_retire"
             @click="lifecycle(item, 'retire')"
           >
             Retire locally
           </button>
         </div>
       </article>
+    </aside>
+    <section
+      v-if="current"
+      class="panel min-w-0 grid content-start gap-4"
+      :class="mobileList ? 'hidden xl:grid' : ''"
+      data-testid="conversation-workspace"
+    >
+      <header class="grid gap-2 border-b border-line pb-3">
+        <button
+          class="btn xl:hidden justify-self-start"
+          data-testid="conversation-back"
+          @click="mobileList = true"
+        >
+          All conversations
+        </button>
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <h3 class="title break-words">{{ current.name }}</h3>
+          <StatusPill
+            :state="current.connected ? 'connected' : current.state"
+            :label="current.busy ? 'Connected · busy' : current.state"
+          />
+        </div>
+        <p class="help">
+          {{ label(current)
+          }}<span v-if="current.thread_id"> · {{ shortId(current.thread_id) }}</span>
+        </p>
+        <p v-if="current.selection?.model" class="help">
+          {{ current.selection.provider || "Runtime default" }} · {{ current.selection.model }}
+        </p>
+        <p v-if="current.recovery_error" class="alert" data-testid="conversation-recovery-blocked">
+          Native history unavailable. New messages are blocked.
+        </p>
+        <p v-if="!current.configuration_available" class="alert">
+          Workspace or App Server binding is unavailable. Select a different conversation
+          explicitly.
+        </p>
+        <p v-if="current.state === 'uncertain'" class="alert">
+          Creation outcome is uncertain. Inspect the runtime before reconciliation.
+        </p>
+        <p v-if="!current.thread_id" class="help" data-testid="conversation-preparing">
+          Preparing the conversation. Sending becomes available once the thread is allocated.
+        </p>
+      </header>
+      <ConversationTimeline :key="current.id" :session="current" @task="emit('task', $event)" />
+      <details v-if="current.thread_id && current.busy" data-testid="conversation-controls">
+        <summary class="cursor-pointer text-sm font-medium">Control the active turn</summary>
+        <ThreadControls :thread-id="current.thread_id" class="mt-3" />
+      </details>
+      <ConversationComposer
+        :key="current.thread_id ?? current.id"
+        :session="current"
+        @queued="operator.refresh()"
+      />
     </section>
+    <div v-else class="panel empty" data-testid="conversation-select">
+      Select a conversation or create one to begin.
+    </div>
   </div>
 </template>
