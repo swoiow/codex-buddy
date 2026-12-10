@@ -129,7 +129,11 @@ class ProfileSaveRequest:
 
 
 def _validate_profile_identity(
-    id: object, revision: object, kind: object, name: object, updated: object
+    id: object,
+    revision: object,
+    kind: object,
+    name: object,
+    updated: object,
 ) -> None:
     """Reject restored profile metadata whose identity fields have wrong types."""
     if (

@@ -28,7 +28,11 @@ class TurnEvidence:
         return self.repository.register(thread_id, turn_id, status, capture_text)
 
     def read(
-        self, thread_id: str, turn_id: str, *, capture_text: bool = False
+        self,
+        thread_id: str,
+        turn_id: str,
+        *,
+        capture_text: bool = False,
     ) -> EvidenceRecord | None:
         """Read typed evidence with text redacted when capture is disabled."""
         record = self.repository.get(thread_id, turn_id)
@@ -37,7 +41,11 @@ class TurnEvidence:
         return record
 
     def get(
-        self, thread_id: str, turn_id: str, *, capture_text: bool = False
+        self,
+        thread_id: str,
+        turn_id: str,
+        *,
+        capture_text: bool = False,
     ) -> dict[str, object] | None:
         """Project the existing HTTP/legacy consumer shape."""
         record = self.read(thread_id, turn_id, capture_text=capture_text)
@@ -65,7 +73,9 @@ class TurnEvidence:
 
 
 async def project_completed_turns(
-    rpc: HistoryClient, evidence: TurnEvidence, queue: asyncio.Queue[str]
+    rpc: HistoryClient,
+    evidence: TurnEvidence,
+    queue: asyncio.Queue[str],
 ) -> None:
     """Process bounded history reads with one worker per connection."""
     while True:

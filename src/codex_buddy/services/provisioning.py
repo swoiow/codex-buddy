@@ -55,7 +55,9 @@ class ThreadProvisioning:
             raise ProvisioningConflict("Static and provisioned thread ownership overlap")
 
     def load_effective_team(
-        self, workflow: str, original: SuperTeam | None
+        self,
+        workflow: str,
+        original: SuperTeam | None,
     ) -> tuple[SuperTeam | None, int]:
         """Restore the latest authorized domain snapshot without mutating history."""
         return self.revisions.latest_team(workflow, original)
@@ -138,7 +140,11 @@ class ThreadProvisioning:
         )
 
     async def allocate(
-        self, workspace: str, selection: ModelSelection | None, *, create: ThreadAllocator
+        self,
+        workspace: str,
+        selection: ModelSelection | None,
+        *,
+        create: ThreadAllocator,
     ) -> str:
         """Validate the exact native identity returned by the authorized allocator."""
         thread_id = await create(workspace, selection)
@@ -152,13 +158,19 @@ class ThreadProvisioning:
         return thread_id
 
     def enqueue_plan(
-        self, team: SuperTeam, workspace: str, selection: ModelSelection | None = None
+        self,
+        team: SuperTeam,
+        workspace: str,
+        selection: ModelSelection | None = None,
     ) -> dict[str, object]:
         """Persist a validated team and execution projection together."""
         return self._enqueue_prepared(compile_team(team), workspace, selection, team=team)
 
     def enqueue(
-        self, manifest: WorkflowManifest, workspace: str, selection: ModelSelection | None = None
+        self,
+        manifest: WorkflowManifest,
+        workspace: str,
+        selection: ModelSelection | None = None,
     ) -> dict[str, object]:
         """Persist an explicit workflow with independent per-step threads."""
         if len(manifest.steps) > MAX_DYNAMIC_STEPS:

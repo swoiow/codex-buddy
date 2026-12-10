@@ -27,7 +27,9 @@ class EventRepository:
     """Persist observations without owning the database connection."""
 
     def __init__(
-        self, db: Connection, transaction: Callable[[], AbstractContextManager[None]]
+        self,
+        db: Connection,
+        transaction: Callable[[], AbstractContextManager[None]],
     ) -> None:
         """Bind the shared connection; schema is owned by Database.initialize()."""
         self.db = db

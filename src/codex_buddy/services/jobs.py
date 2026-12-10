@@ -92,7 +92,11 @@ class Jobs:
             return project(self.job_repository.insert(request, due))
 
     def enqueue_workflow(
-        self, workflow: UUID, entries: tuple[JobRequest, ...], *, commit: bool = True
+        self,
+        workflow: UUID,
+        entries: tuple[JobRequest, ...],
+        *,
+        commit: bool = True,
     ) -> list[dict[str, object]]:
         """Submit one immutable job set inside the caller's transaction."""
         ids = {item.id for item in entries}
@@ -154,7 +158,11 @@ class Jobs:
             failed.update(cancelled)
 
     def handoff(
-        self, job: JobRecord, evidence: EvidenceReader | None = None, *, capture_text: bool = False
+        self,
+        job: JobRecord,
+        evidence: EvidenceReader | None = None,
+        *,
+        capture_text: bool = False,
     ) -> tuple[HandoffRecord, ...]:
         """Read predecessor identities, review evidence and bounded runtime results."""
         result: list[HandoffRecord] = []

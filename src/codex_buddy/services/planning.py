@@ -19,7 +19,11 @@ class Planning:
     """Authorize a planner job and derive proposals independently of SQL."""
 
     def __init__(
-        self, jobs: Jobs, evidence: TurnEvidence, sessions: ManagedSessions, profiles: Profiles
+        self,
+        jobs: Jobs,
+        evidence: TurnEvidence,
+        sessions: ManagedSessions,
+        profiles: Profiles,
     ) -> None:
         """Bind the existing ledger, repositories and business authorities."""
         self.jobs = jobs
@@ -29,7 +33,9 @@ class Planning:
         self.repository = PlanningRepository(jobs.store)
 
     def enqueue(
-        self, request: PlanningRequest, connections: tuple[LiveThread, ...] = ()
+        self,
+        request: PlanningRequest,
+        connections: tuple[LiveThread, ...] = (),
     ) -> dict[str, object]:
         """Authorize one bounded planner turn without allocating an execution plan."""
         old = self.repository.get(request.id)

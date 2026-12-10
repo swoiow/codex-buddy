@@ -65,7 +65,9 @@ class RevisionRepository:
         )
 
     def latest_team(
-        self, workflow: str, original: SuperTeam | None
+        self,
+        workflow: str,
+        original: SuperTeam | None,
     ) -> tuple[SuperTeam | None, int]:
         """Read the effective authorization without rewriting original history."""
         row = self.db.execute(

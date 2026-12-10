@@ -60,7 +60,10 @@ class ApprovalAuditRepository:
     }
 
     def record(
-        self, approval_id: str, state: ApprovalAuditState, decision: ApprovalDecision | None = None
+        self,
+        approval_id: str,
+        state: ApprovalAuditState,
+        decision: ApprovalDecision | None = None,
     ) -> bool:
         """Persist one lifecycle transition, guarded by its legal predecessors.
 
