@@ -192,15 +192,31 @@ jobs:
             --config ruff.toml \
             src/codex_buddy tests
 
-      - name: Run public CI on the formatted branch
+      - name: Run CI only when no open PR owns verification
         if: steps.push.outputs.changed == 'true'
         uses: actions/github-script@v8
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
         with:
           script: |
+            const {owner, repo} = context.repo;
+            const branch = process.env.TARGET_BRANCH;
+            // Bot pushes can create PR synchronize runs (possibly requiring
+            // approval). Do not race them with a second manual CI run.
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: "open", head: owner + ":" + branch, per_page: 100
+            });
+            const open = prs.filter(pr =>
+              pr.head.repo?.full_name === owner + "/" + repo &&
+              pr.head.ref === branch
+            );
+            if (open.length) {
+              core.info("PR CI owns verification: " + open.map(pr => "#" + pr.number).join(", "));
+              return;
+            }
+            // GITHUB_TOKEN does not trigger ordinary push CI, including main.
             await github.rest.actions.createWorkflowDispatch({
-              ...context.repo, workflow_id: "ci.yml", ref: process.env.TARGET_BRANCH
+              owner, repo, workflow_id: "ci.yml", ref: branch
             });
 
       - name: Clear the consumed PR label
