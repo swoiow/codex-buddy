@@ -163,6 +163,7 @@ export interface Capabilities {
     static_jobs: boolean;
     hook_continuation: boolean;
     interactive_stop?: boolean;
+    web_push?: boolean;
     static_teams: boolean;
     dynamic_teams: boolean;
     manual_composition?: boolean;

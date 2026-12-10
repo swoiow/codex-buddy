@@ -6,6 +6,7 @@ import { useObserverStore } from "../stores/observer";
 import FactPanel from "./FactPanel.vue";
 import StatusPill from "./StatusPill.vue";
 import ThreadControls from "./ThreadControls.vue";
+import PushSettings from "./PushSettings.vue";
 const connection = useConnectionStore();
 const operator = useOperatorStore();
 const observer = useObserverStore();
@@ -91,6 +92,7 @@ function connect() {
       </div>
     </section>
     <ThreadControls v-if="operator.hasSession" />
+    <PushSettings v-if="operator.capabilities?.features.web_push" />
     <section v-if="operator.capabilities" class="panel grid gap-3 lg:col-span-2">
       <h2 class="title">Authorized workspaces</h2>
       <p class="help">

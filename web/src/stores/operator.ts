@@ -256,6 +256,11 @@ export const useOperatorStore = defineStore("operator", () => {
       throw cause;
     }
   }
+  async function readPushKey() {
+    if (!capabilities.value?.features.web_push) return null;
+    return readProtected<{ public_key: string }>("notifications/key");
+  }
+
   async function readRevision<T>(workflow: string, signal?: AbortSignal) {
     if (!capabilities.value?.features.plan_revisions) return null;
     return readProtected<T>(
@@ -392,6 +397,7 @@ export const useOperatorStore = defineStore("operator", () => {
     refresh,
     mutate,
     readRevision,
+    readPushKey,
     readPlanning,
     readProfiles,
     readProfileRevision,
