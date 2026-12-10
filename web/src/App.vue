@@ -102,14 +102,23 @@ watch(
 watch(
   [() => observer.cursor, () => observer.status],
   ([cursor, status], [previous, previousStatus]) => {
-    if (!operator.hasSession || !connection.writeEnabled ||
-        !operator.capabilities?.features.interactive_stop) return;
-    if (status === "connected" && (previousStatus !== status ||
-        observer.events.some((event) =>
-          event.seq > previous && event.seq <= cursor &&
-          event.source === "buddy" &&
-          (event.kind === "interaction.opened" || event.kind === "interaction.closed")
-        ))) {
+    if (
+      !operator.hasSession ||
+      !connection.writeEnabled ||
+      !operator.capabilities?.features.interactive_stop
+    )
+      return;
+    if (
+      status === "connected" &&
+      (previousStatus !== status ||
+        observer.events.some(
+          (event) =>
+            event.seq > previous &&
+            event.seq <= cursor &&
+            event.source === "buddy" &&
+            (event.kind === "interaction.opened" || event.kind === "interaction.closed"),
+        ))
+    ) {
       void operator.refresh();
     }
   },
@@ -370,6 +379,7 @@ onUnmounted(() => {
                 teamMode === 'composition' && operator.capabilities?.features.manual_composition
               "
               @queued="select"
+              @inspect="select"
             />
             <TeamBuilder v-else @queued="select" />
           </div>

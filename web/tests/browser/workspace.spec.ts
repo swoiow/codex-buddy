@@ -2502,6 +2502,7 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
     session_id: "native-cli",
     turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "live-stop-observation", context_digest: "fixture-digest",
   };
   model.stopInteractions = [target];
   sendEvent?.("interaction.opened", 1);
@@ -2535,6 +2536,7 @@ test("replayed Stop events cannot restore a closed window; Allow stop sends one 
   const target = {
     id: "replay-stop", session_id: "native-cli", turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "replay-stop-observation", context_digest: "fixture-digest",
   };
   model.stopInteractions = [target];
   const row = { seq: 1, source: "buddy", kind: "interaction.opened",
@@ -2571,6 +2573,7 @@ test("notification navigation requires operator authorization before exposing li
   model.stopInteractions = [{
     id: "push-stop", session_id: "native-cli", turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "push-stop-observation", context_digest: "fixture-digest",
   }];
   await page.goto("/");
   await page.getByTestId("nav-observer").click();

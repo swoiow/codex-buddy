@@ -10,7 +10,7 @@ const props = defineProps<{
   library: ProfileMeta[];
   disabled: boolean;
 }>();
-const emit = defineEmits<{ import: [content: TeamContent] }>();
+const emit = defineEmits<{ import: [content: TeamContent]; inspect: [id: string] }>();
 const operator = useOperatorStore();
 const session = ref("");
 const maxAgents = ref(3),
@@ -65,6 +65,21 @@ const canImport = computed(
     result.value.request.workspace_id === props.workspace &&
     result.value.request.objective === props.objective.trim(),
 );
+/** A proposal exists but the draft context moved on after generation. */
+const proposalStale = computed(
+  () =>
+    result.value?.state === "proposed" &&
+    (result.value.request.workspace_id !== props.workspace ||
+      result.value.request.objective !== props.objective.trim()),
+);
+const terminal = computed(() =>
+  ["invalid", "unavailable", "uncertain", "failed", "cancelled"].includes(
+    result.value?.state ?? "",
+  ),
+);
+const inProgress = computed(() =>
+  ["queued", "running", "dispatching", "projecting"].includes(result.value?.state ?? ""),
+);
 function stop() {
   read?.abort();
   read = undefined;
@@ -87,7 +102,7 @@ async function refresh() {
       const value = await operator.readPlanning<PlanningResult>(id, controller.signal);
       if (read !== controller) return;
       result.value = value?.request.id === id ? value : null;
-    } else result.value = null;
+    } else if (result.value?.state !== "proposed") result.value = null;
   } catch (cause) {
     if (read === controller) {
       result.value = null;
@@ -100,8 +115,10 @@ async function refresh() {
     }
   }
 }
-watch(selected, () => {
-  result.value = null;
+watch(selected, (value) => {
+  // Deselecting (e.g. after an objective edit) keeps a generated proposal so
+  // the stale warning can surface; picking another request replaces it.
+  if (value || result.value?.state !== "proposed") result.value = null;
   void refresh();
 });
 watch(
@@ -121,7 +138,9 @@ watch(
   () => [props.workspace, props.objective],
   () => {
     selected.value = "";
-    result.value = null;
+    // Keep a generated proposal so the stale warning can explain the mismatch
+    // instead of silently dropping it; canImport already rejects the import.
+    if (result.value?.state !== "proposed") result.value = null;
   },
 );
 watch(
@@ -251,8 +270,13 @@ function importProposal() {
       :disabled="!canStart"
       @click="generate"
     >
-      Generate proposal
+      {{ submitting ? "Queuing planning turn…" : "Generate proposal" }}
     </button>
+    <ol class="help grid gap-1" data-testid="planner-steps">
+      <li>1 · Generate a proposal from the objective above.</li>
+      <li>2 · Import it into the draft and adjust roles and stages.</li>
+      <li>3 · Choose a failure policy, then Review execution plan.</li>
+    </ol>
     <div class="flex gap-2 items-end">
       <label class="field flex-1 min-w-0"
         >Prior requests<select data-testid="planner-request" v-model="selected">
@@ -271,23 +295,40 @@ function importProposal() {
         Refresh
       </button>
     </div>
+    <p
+      v-if="requests.length && !matches.length"
+      class="help"
+      data-testid="planner-requests-other-objective"
+    >
+      Prior planning requests exist for other objectives. They are listed here when the task
+      objective matches exactly.
+    </p>
     <p v-if="error" role="alert" class="error" data-testid="planner-error">
       {{ error }}
     </p>
     <div v-if="result" class="grid gap-2" data-testid="planner-result">
       <p class="help">Planning status: {{ result.state }}</p>
-      <p
-        v-if="['invalid', 'unavailable', 'uncertain', 'failed', 'cancelled'].includes(result.state)"
-        class="alert"
-      >
-        No usable proposal. Inspect the planning task in Tasks; do not retry uncertain delivery
-        blindly.
+      <div v-if="terminal" class="alert grid gap-2">
+        <p>
+          No usable proposal. Inspect the planning task in Tasks; do not retry uncertain delivery
+          blindly.
+        </p>
+        <button
+          type="button"
+          class="btn justify-self-start"
+          data-testid="planner-inspect"
+          @click="emit('inspect', result.request.id)"
+        >
+          Inspect planning task
+        </button>
+      </div>
+      <p v-if="inProgress" class="help" data-testid="planner-progress">
+        The planning turn is still working. This panel updates automatically when the planning task
+        changes state; Refresh forces a check.
       </p>
-      <p
-        v-if="['queued', 'running', 'dispatching', 'projecting'].includes(result.state)"
-        class="help"
-      >
-        Refresh to retrieve the final structured result.
+      <p v-if="proposalStale" class="alert" data-testid="planner-proposal-stale">
+        The task objective or workspace changed after this proposal was generated, so it no longer
+        matches the draft. Restore the original objective to import it, or generate a new proposal.
       </p>
       <template v-if="result.proposal">
         <div data-testid="planner-proposal" class="grid gap-2">

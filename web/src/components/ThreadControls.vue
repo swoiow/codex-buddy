@@ -17,6 +17,7 @@ const threads = computed(() =>
 const target = computed(() =>
   threads.value.find((thread) => thread.thread_id === (props.threadId ?? selected.value)),
 );
+const blocked = computed(() => Object.entries(operator.snapshot?.blocked_threads ?? {}));
 const text = computed({
   get: () =>
     target.value?.active_turn
@@ -107,5 +108,25 @@ async function control(action: "steer" | "interrupt") {
       >
     </template>
     <p class="help">Only observed active turns on owned connections can be controlled.</p>
+    <div v-if="blocked.length" class="grid gap-2" data-testid="blocked-threads">
+      <h3 class="section-title">Recovery blocked</h3>
+      <article
+        v-for="[threadId, reason] in blocked"
+        :key="threadId"
+        class="rounded-lg border border-line p-3 grid gap-2"
+        :data-testid="'blocked-thread-' + threadId"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="help break-all">{{
+            threadLabel(threadId, operator.snapshot)
+          }}</span><StatusPill state="blocked" label="Blocked" />
+        </div>
+        <p class="alert">{{ reason }}</p>
+        <p class="help">
+          Supervision is parked for this thread; the rest of the control plane keeps working. Buddy
+          does not retry the binding or drop it automatically.
+        </p>
+      </article>
+    </div>
   </section>
 </template>

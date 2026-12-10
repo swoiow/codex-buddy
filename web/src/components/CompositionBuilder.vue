@@ -16,7 +16,8 @@ import { instantiateTeam } from "../domain/profiles";
 import { describeError } from "../api/client";
 import type { Profile, ProfileMeta, ProfileSave, TeamContent } from "../types/operator";
 
-const emit = defineEmits<{ queued: [id: string] }>();
+const emit = defineEmits<{ queued: [id: string]; inspect: [id: string] }>();
+const importedNotice = ref("");
 const operator = useOperatorStore();
 const drafts = useDraftStore();
 const {
@@ -194,6 +195,36 @@ const planBlock = computed(() => {
         " exceeds its combined 16000-character context budget. Shorten the role, objective, task or criteria.";
 });
 const valid = computed(() => editable.value && !planBlock.value);
+/** Concrete blockers for the Review action, in the order an operator fixes them. */
+const missing = computed(() => {
+  const items: string[] = [];
+  if (!workspaces.value.some((item) => item.id === workspace.value))
+    items.push("select a workspace");
+  if (!sizeValid(objective.value, 8000))
+    items.push("write a task objective (up to 8000 characters)");
+  if (!roles.value.length) items.push("add at least one role");
+  else if (roles.value.some((role) => !sizeValid(role.name, 100))) items.push("name every role");
+  else if (roles.value.some((role) => !sizeValid(role.base_prompt, 8000)))
+    items.push("describe every role's responsibilities");
+  if (roles.value.some((role) => !agents.value.some((agent) => agent.role_id === role.id)))
+    items.push("add an agent instance to every role");
+  else if (
+    agents.value.some((agent) => !assignments.value.some((item) => item.agent_id === agent.id))
+  )
+    items.push("give every agent at least one stage");
+  if (
+    assignments.value.some(
+      (item) =>
+        !sizeValid(item.stage, 100) || !sizeValid(item.task, 8000) || !lines(item.id).length,
+    )
+  )
+    items.push("complete every stage: name, task and at least one acceptance criterion");
+  if (!selectionReady.value) items.push("resolve the shared model selection");
+  else if (agents.value.some((agent) => agentReady.value[agent.id] === false))
+    items.push("resolve every agent's model selection");
+  if (!failurePolicy.value) items.push("choose what happens if a stage fails");
+  return items;
+});
 function teamContent(): TeamContent {
   return {
     roles: roles.value.map((item) => ({
@@ -481,9 +512,12 @@ function importProposal(content: TeamContent) {
   selection.value = undefined;
   selectionReady.value = true;
   runtimeKey.value++;
+  importedNotice.value =
+    "Proposal imported into the draft. Review the roles and stages below, choose what happens if a stage fails, then use Review execution plan.";
 }
 function review() {
   if (!valid.value) return;
+  importedNotice.value = "";
   preview.value = {
     id: crypto.randomUUID(),
     version: 2,
@@ -608,7 +642,16 @@ async function submit() {
           :library="library"
           :disabled="!editable"
           @import="importProposal"
+          @inspect="emit('inspect', $event)"
         />
+        <p
+          v-if="importedNotice"
+          class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-900"
+          role="status"
+          data-testid="plan-imported"
+        >
+          {{ importedNotice }}
+        </p>
         <section
           v-if="operator.capabilities?.features.profile_assets"
           class="rounded-lg border border-line p-3 grid gap-2"
@@ -990,6 +1033,9 @@ async function submit() {
         >
           Review execution plan
         </button>
+        <p v-if="editable && missing.length" class="help" data-testid="plan-missing">
+          To review, still needed: {{ missing.join("; ") }}.
+        </p>
       </fieldset>
       <p v-if="planBlock" class="help" role="status" data-testid="plan-validation">
         {{ planBlock }}

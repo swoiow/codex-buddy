@@ -113,6 +113,8 @@ export interface WorkflowManifest {
 }
 export interface ThreadSnapshot {
   threads: ThreadState[];
+  /** Dedicated threads parked by supervision, mapped to the operator-actionable reason. */
+  blocked_threads?: Record<string, string>;
   configured_threads: string[];
   role_threads: Partial<Record<Role, string>>;
   default_thread: string | null;
@@ -134,9 +136,12 @@ export interface Health {
   status: "ok";
   mode: "read-only" | "write-enabled";
   managed_threads: string[];
+  /** Count only; which threads are blocked stays on the authenticated threads projection. */
+  blocked_threads?: number;
 }
 export interface EventRow {
   seq: number;
+  id?: string;
   source: string;
   session_id: string;
   kind: string;
@@ -356,4 +361,7 @@ export interface StopInteraction {
   session_id: string;
   turn_id: string;
   expires_at: string;
+  /** Exact observation event this window is bound to; match its text by id only. */
+  observation_id: string;
+  context_digest: string;
 }

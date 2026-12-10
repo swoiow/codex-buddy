@@ -48,6 +48,15 @@ watch(
   },
   { immediate: true },
 );
+function recoveryText(code: string): string {
+  return code === "history_unavailable"
+    ? "Native thread history is unavailable (no rollout found). Run a turn for this thread in Codex first; new messages are blocked on this binding until it recovers."
+    : code === "runtime_unverified"
+      ? "Original runtime is unverified. New messages are blocked on this binding."
+      : code === "runtime_changed"
+        ? "App Server endpoint changed. New messages are blocked on this binding."
+        : "Native history unavailable. New messages are blocked on this binding.";
+}
 function open(id: string): void {
   emit("select", id);
   mobileList.value = false;
@@ -209,7 +218,7 @@ async function lifecycle(
           <StatusPill class="mt-2" :state="item.state" />
         </button>
         <p v-if="item.recovery_error" class="alert" data-testid="session-recovery-blocked">
-          Native history unavailable. New messages are blocked.
+          {{ recoveryText(item.recovery_error) }}
         </p>
         <div class="flex flex-wrap gap-2">
           <button
@@ -280,7 +289,7 @@ async function lifecycle(
           {{ current.selection.provider || "Runtime default" }} · {{ current.selection.model }}
         </p>
         <p v-if="current.recovery_error" class="alert" data-testid="conversation-recovery-blocked">
-          Native history unavailable. New messages are blocked.
+          {{ recoveryText(current.recovery_error) }}
         </p>
         <p v-if="!current.configuration_available" class="alert">
           Workspace or App Server binding is unavailable. Select a different conversation
