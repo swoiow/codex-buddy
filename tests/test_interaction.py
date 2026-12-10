@@ -87,4 +87,3 @@ async def run_expired():
         assert not jobs.list()
     finally:
         store.close()
-}
