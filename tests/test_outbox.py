@@ -110,7 +110,9 @@ def test_undeliverable_event_is_quarantined_and_later_events_drain(tmp_path):
 
 
 @pytest.mark.parametrize("failure", [sqlite3.OperationalError, RuntimeError])
-def test_unclassified_append_failure_retains_observation_for_recovery(tmp_path, monkeypatch, failure):
+def test_unclassified_append_failure_retains_observation_for_recovery(
+    tmp_path, monkeypatch, failure
+):
     event = Event(
         id=uuid4(),
         source=EventSource.HOOK,
