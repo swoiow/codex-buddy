@@ -93,4 +93,3 @@ async def run_notifications() -> None:
         assert len(sender.notices) == 1
     finally:
         store.close()
-}

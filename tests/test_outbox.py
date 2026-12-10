@@ -35,4 +35,3 @@ def test_drain_failed_stop_is_observation_only(tmp_path):
         assert len(store.events.read_records()) == 1
     finally:
         store.close()
-}
