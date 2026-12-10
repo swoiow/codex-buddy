@@ -43,6 +43,7 @@ class StopInteractions:
     def __init__(
         self, jobs: Jobs, events: EventRepository, role_prompts: Mapping[str, str]
     ) -> None:
+        """Bind the shared ledger, event repository and role prompts."""
         self.jobs = jobs
         self.events = events
         self.role_prompts = role_prompts
