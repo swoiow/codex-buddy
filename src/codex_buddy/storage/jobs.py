@@ -7,6 +7,7 @@ from cells import json
 
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import AssignmentMetadata, CompletionPolicy, FailurePolicy
+from codex_buddy.domain.conversations import ConversationCursor
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState, JobTransport
 from codex_buddy.storage.database import Database
@@ -84,6 +85,29 @@ class JobRepository:
         """Look up a textual external identity at the persistence boundary."""
         row = self.db.execute("SELECT * FROM jobs WHERE id=?", (key,)).fetchone()
         return self.restore(row) if row is not None else None
+
+    def conversation(
+        self,
+        thread_id: str,
+        limit: int,
+        before: ConversationCursor | None,
+    ) -> tuple[JobRecord, ...]:
+        """Read descending non-superseded jobs with an exclusive stable keyset boundary."""
+        boundary = " AND (created,id)<(?,?)" if before is not None else ""
+        parameters = (
+            (thread_id, before.created, str(before.job_id), limit)
+            if before is not None
+            else (thread_id, limit)
+        )
+        return tuple(
+            self.restore(row)
+            for row in self.db.execute(
+                "SELECT * FROM jobs WHERE session=? AND kind!='superseded'"
+                + boundary
+                + " ORDER BY created DESC,id DESC LIMIT ?",
+                parameters,
+            )
+        )
 
     def recover(self, transport: JobTransport | None, session: str | None) -> None:
         """Persist uncertainty for interrupted dispatches in the selected scope."""
@@ -228,7 +252,11 @@ class JobRepository:
         )
 
     def candidates(
-        self, session: str, transport: JobTransport, after_turn: str | None, now: str
+        self,
+        session: str,
+        transport: JobTransport,
+        after_turn: str | None,
+        now: str,
     ) -> tuple[JobRecord, ...]:
         """Read eligible time/hold-filtered candidates in dispatch order."""
         return tuple(

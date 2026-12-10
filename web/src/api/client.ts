@@ -2,15 +2,35 @@
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number) {
-    super(
-      status === 401
-        ? "Operator credential rejected."
-        : status === 403
-          ? "Operator access is disabled or denied."
-          : "Request failed (HTTP " + status + ").",
-    );
+    super(apiErrorMessage(status));
     this.name = "ApiError";
     this.status = status;
+  }
+}
+
+function apiErrorMessage(status: number): string {
+  switch (status) {
+    case 400:
+    case 422:
+      return "The request was rejected. Check the field requirements and limits before submitting again.";
+    case 401:
+      return "Operator credential rejected.";
+    case 403:
+      return "Operator access is disabled or denied.";
+    case 404:
+      return "This item is no longer available. Refresh and check the selected item.";
+    case 409:
+      return "The command conflicts with the current state, revision or capacity. Refresh and inspect before changing the draft.";
+    case 408:
+      return "The request timed out. Its outcome is unconfirmed; inspect the ledger before sending another command.";
+    case 429:
+      return "Too many requests. Wait, then inspect the current state before submitting again.";
+    default:
+      return status >= 500
+        ? "The service could not confirm the request. Check backend health and inspect the ledger before sending another command."
+        : "Request failed (HTTP " +
+            status +
+            "). Inspect the current state before submitting again.";
   }
 }
 

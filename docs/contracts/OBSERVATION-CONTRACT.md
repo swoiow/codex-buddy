@@ -46,7 +46,7 @@ and reverse proxy only /health, /api/ and /ws/ to 127.0.0.1:32102 under the
 same HTTPS origin. Set origins to that exact https:// hostname (and explicit
 local origins if needed). Preserve Origin and WebSocket upgrade headers;
 never proxy the upstream App Server. Keep the CLI hook destination on loopback.
-See the deployment example in deploy/Caddyfile.example. No tunnel or cloud
+See the [deployment example](../../deploy/Caddyfile.example). No tunnel or cloud
 relay is required. Protect the public ingress with an additional access policy;
 use strong distinct Buddy tokens and do not log Authorization headers.
 
@@ -91,11 +91,11 @@ A mutation is never automatically retried. Ambiguous delivery blocks new
 UI commands until the operator refreshes and explicitly acknowledges
 reconciliation; clearing the UI warning does not resolve a server job.
 
-The Threads workspace creates named reusable sessions and uses their
-server-projected availability and lifecycle flags. A ready session may
-be selected directly in the existing task composer; paused, retired or
-configuration-blocked sessions are not selectable. Operator snapshots
-include session state independently of live connection state.
+The Conversations workspace uses server-projected session availability
+and lifecycle flags. Paused, retired or configuration-blocked sessions
+cannot accept new messages. Operator snapshots include session state
+independently of live connection state. See the
+[managed conversation contract](APP-SERVER-CONTRACT.md#managed-conversation-history).
 
 ## Device notifications
 
@@ -115,8 +115,9 @@ serve the Vue frontend over the existing trusted HTTPS domain. On iOS
 16.4 or newer, add Buddy to the Home Screen, open the installed app,
 unlock the operator and enable notifications under Settings. The
 service worker stores no access token and caches no API data. Clicking
-a notification opens Buddy or focuses the existing Tasks workspace; both
-still require normal authorization.
+a notification opens Buddy at the default Tasks workspace or focuses an
+existing window and selects Tasks. Both require normal operator authorization.
+Conversations remains the second navigation item.
 
 Operator-authenticated endpoints: GET `/api/v1/notifications/key` returns
 the derived public key; POST `/api/v1/notifications/subscribe` accepts the

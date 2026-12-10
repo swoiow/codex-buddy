@@ -13,14 +13,19 @@ import ApprovalInbox from "./components/ApprovalInbox.vue";
 import ObserverView from "./components/ObserverView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import ThreadsView from "./components/ThreadsView.vue";
+import { useDraftStore } from "./stores/drafts";
+import { useConversationStore } from "./stores/conversations";
 import StopInteractions from "./components/StopInteractions.vue";
 
 const connection = useConnectionStore();
 const operator = useOperatorStore();
 const observer = useObserverStore();
+const drafts = useDraftStore();
+const conversations = useConversationStore();
+const selectedConversation = ref("");
 const pages = [
   "Tasks",
-  "Threads",
+  "Conversations",
   "Teams",
   "Schedules",
   "Approvals",
@@ -44,7 +49,7 @@ const scheduled = computed(() =>
 );
 const pageHelp: Record<Page, string> = {
   Tasks: "Create authorized work, inspect progress, and review results.",
-  Threads: "Create and reuse named, workspace-bound conversations.",
+  Conversations: "Continue Buddy-managed conversations in an authorized workspace.",
   Teams: "Compose independent roles and acceptance-gated dependencies.",
   Schedules: "Inspect queued future executions and configure recurring work.",
   Approvals: "Review runtime requests that need an explicit decision.",
@@ -85,8 +90,12 @@ watch(
     if (!has) {
       selected.value = "";
       preferredThread.value = "";
+      selectedConversation.value = "";
+      drafts.clear();
+      conversations.clear();
     }
   },
+  { flush: "sync" },
 );
 // The stream is a change hint, never authority to submit a command.
 // Reconnect/replay and the periodic snapshot fallback share the same refresh.
@@ -327,7 +336,13 @@ onUnmounted(() => {
               @approvals="navigate('Approvals')"
             />
           </div>
-          <ThreadsView v-else-if="page === 'Threads'" @use="useThread" />
+          <ThreadsView
+            v-else-if="page === 'Conversations'"
+            :selected="selectedConversation"
+            @select="selectedConversation = $event"
+            @use="useThread"
+            @task="select"
+          />
           <div v-else-if="page === 'Teams'" class="grid gap-4">
             <div
               v-if="operator.capabilities?.features.manual_composition"

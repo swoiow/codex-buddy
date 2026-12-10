@@ -1,32 +1,33 @@
 {
-  "name": "codex-buddy-web",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "npm run typecheck && vite build",
-    "test:browser": "playwright test",
-    "test:browser:integration": "playwright test --config playwright.integration.config.ts",
-    "preview": "vite preview",
-    "format:check": "prettier --check \"src/**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
-    "typecheck": "vue-tsc -p tsconfig.json && tsc -p tsconfig.node.json"
-  },
   "dependencies": {
-    "vue": "^3.5.47",
-    "pinia": "^4.1.0",
-    "tailwindcss": "^4.3.5",
-    "@tailwindcss/vite": "^4.3.5"
+    "@tailwindcss/vite": "^4.3",
+    "pinia": "^4.1",
+    "tailwindcss": "^4.3",
+    "vue": "^3.5"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.1",
-    "vite": "^8.4.1",
-    "typescript": "~6",
-    "vue-tsc": "~3.4.1",
     "@playwright/test": "^1.65.2",
     "@types/node": "^24",
-    "prettier": "^3.6.2"
+    "@vitejs/plugin-vue": "^6.1",
+    "prettier": "^3",
+    "typescript": "~6",
+    "vite": "^8.4",
+    "vue-tsc": "^3.4"
   },
   "engines": {
     "node": ">=24.19.0 <25"
-  }
+  },
+  "name": "codex-buddy-web",
+  "private": true,
+  "scripts": {
+    "build": "npm run typecheck && vite build",
+    "dev": "vite",
+    "format": "prettier --write \"src/**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
+    "preview": "vite preview",
+    "test:browser": "playwright test",
+    "test:browser:integration": "playwright test --config playwright.integration.config.ts",
+    "typecheck": "vue-tsc -p tsconfig.json && tsc -p tsconfig.node.json"
+  },
+  "type": "module"
 }

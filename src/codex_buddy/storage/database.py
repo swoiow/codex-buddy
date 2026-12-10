@@ -76,6 +76,10 @@ class Database:
         db.execute(
             "CREATE INDEX IF NOT EXISTS jobs_session_state_idx ON jobs(session,state,due,created)"
         )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS jobs_conversation_idx ON jobs(session,created,id) "
+            "WHERE kind!='superseded'"
+        )
         # Managed sessions (formerly SessionRepository.__init__), including the
         # restart recovery that marks interrupted creations uncertain.
         db.execute("""

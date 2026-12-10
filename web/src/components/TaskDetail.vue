@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, useId, watch } from "vue";
 import { useOperatorStore } from "../stores/operator";
 import { useObserverStore } from "../stores/observer";
+import { useDraftStore } from "../stores/drafts";
+import { operatorBlockReason, requiredTextError } from "../domain/validation";
 import { ApiError, describeError } from "../api/client";
 import {
   dependenciesOf,
@@ -15,14 +17,28 @@ import type { Job, TurnEvidence } from "../types/operator";
 import StatusPill from "./StatusPill.vue";
 import FactPanel from "./FactPanel.vue";
 
-const props = defineProps<{ job: Job }>();
+type DetailTab = "Result" | "Activity" | "Evidence" | "Details";
+const props = defineProps<{ job: Job; initialTab?: DetailTab }>();
+const emit = defineEmits<{ updated: [job: Job] }>();
 const operator = useOperatorStore();
 const observer = useObserverStore();
-const tab = ref("Result");
+const drafts = useDraftStore();
+const fieldId = useId();
+const tab = ref<DetailTab>(props.initialTab ?? "Result");
 const evidence = ref<TurnEvidence | null>(null);
 const outputStatus = ref("");
-const review = ref("");
-const steering = ref("");
+const review = computed({
+  get: () => drafts.review(props.job.id).text,
+  set: (value: string) => {
+    drafts.review(props.job.id).text = value;
+  },
+});
+const steering = computed({
+  get: () => (props.job.turn ? drafts.steering(props.job.session, props.job.turn).text : ""),
+  set: (value: string) => {
+    if (props.job.turn) drafts.steering(props.job.session, props.job.turn).text = value;
+  },
+});
 let reading: AbortController | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const deps = computed(() =>
@@ -56,7 +72,12 @@ const terminal = computed(() =>
 const canReview = computed(
   () => ["verifying", "uncertain", "queued"].includes(props.job.state) && operator.canMutate,
 );
-const tabs = ["Result", "Activity", "Evidence", "Details"];
+const reviewError = computed(() =>
+  requiredTextError(review.value, "Independent review evidence", 4000),
+);
+const reviewBlock = computed(() => operatorBlockReason(operator) || reviewError.value);
+const steeringError = computed(() => requiredTextError(steering.value, "Steering input", 16000));
+const tabs: DetailTab[] = ["Result", "Activity", "Evidence", "Details"];
 const captureAllowed = computed(
   () => operator.status === "ready" && operator.snapshot?.capture_text === true,
 );
@@ -120,15 +141,7 @@ async function loadEvidence(attempt = 0) {
 watch(
   () => props.job.id,
   () => {
-    review.value = "";
-    steering.value = "";
-    tab.value = "Result";
-  },
-);
-watch(
-  () => target.value?.active_turn,
-  () => {
-    steering.value = "";
+    tab.value = props.initialTab ?? "Result";
   },
 );
 watch(
@@ -149,35 +162,49 @@ function addFactReference(value: string) {
   if (next.length <= 4000) review.value = next;
 }
 async function decide(decision: "accepted" | "failed" | "cancelled") {
-  if (!canReview.value || !review.value.trim()) return;
+  if (!canReview.value || reviewError.value) return;
   const id = props.job.id;
+  const submitted = review.value;
+  const epoch = drafts.epoch;
   if (!window.confirm("Record " + decision + " for this exact task with the supplied evidence?"))
     return;
   const result = await operator.mutate<Job>(
     "jobs/" + encodeURIComponent(id) + "/review",
-    { decision, evidence: review.value.trim() },
+    { decision, evidence: submitted.trim() },
     "Review decision recorded.",
     "Review " + id,
   );
-  if (result && props.job.id === id) review.value = "";
+  if (result && drafts.epoch === epoch) {
+    if (drafts.review(id).text === submitted) drafts.review(id).text = "";
+    emit("updated", result);
+  }
 }
 async function control(action: "steer" | "interrupt") {
   if (!target.value || !operator.canMutate) return;
   const thread = target.value;
+  const turn = thread.active_turn!;
+  const submitted = steering.value;
+  const epoch = drafts.epoch;
   if (action === "interrupt" && !window.confirm("Interrupt this exact active turn?")) return;
-  if (action === "steer" && !steering.value.trim()) return;
+  if (action === "steer" && steeringError.value) return;
   const result = await operator.mutate<{ status: string }>(
     "turns/control",
     {
       thread_id: thread.thread_id,
-      turn_id: thread.active_turn,
+      turn_id: turn,
       action,
-      ...(action === "steer" ? { text: steering.value.trim() } : {}),
+      ...(action === "steer" ? { text: submitted.trim() } : {}),
     },
     "Control acknowledged; runtime completion remains separate.",
     "Turn control",
   );
-  if (result && action === "steer") steering.value = "";
+  if (
+    result &&
+    action === "steer" &&
+    drafts.epoch === epoch &&
+    drafts.steering(thread.thread_id, turn).text === submitted
+  )
+    drafts.steering(thread.thread_id, turn).text = "";
 }
 </script>
 <template>
@@ -314,14 +341,19 @@ async function control(action: "steer" | "interrupt") {
             maxlength="4000"
             placeholder="Test results, artifact references, independent findings…"
             :disabled="!canReview"
+            :aria-invalid="Boolean(review.trim() && reviewError)"
+            :aria-describedby="fieldId + '-review'"
           ></textarea>
         </label>
+        <p :id="fieldId + '-review'" class="help" role="status" data-testid="review-validation">
+          {{ reviewBlock || "Record the independent evidence supporting this decision." }}
+        </p>
         <div class="flex flex-wrap gap-2">
           <template v-if="job.state !== 'queued'"
             ><button
               type="button"
               class="btn btn-primary"
-              :disabled="!canReview || !review.trim()"
+              :disabled="!canReview || Boolean(reviewError)"
               data-testid="review-accept"
               @click="decide('accepted')"
             >
@@ -330,7 +362,7 @@ async function control(action: "steer" | "interrupt") {
               data-testid="review-fail"
               type="button"
               class="btn btn-danger"
-              :disabled="!canReview || !review.trim()"
+              :disabled="!canReview || Boolean(reviewError)"
               @click="decide('failed')"
             >
               Mark failed
@@ -341,7 +373,7 @@ async function control(action: "steer" | "interrupt") {
             data-testid="review-cancel"
             type="button"
             class="btn btn-danger"
-            :disabled="!canReview || !review.trim()"
+            :disabled="!canReview || Boolean(reviewError)"
             @click="decide('cancelled')"
           >
             Cancel queued task
@@ -404,13 +436,22 @@ async function control(action: "steer" | "interrupt") {
           v-model="steering"
           rows="3"
           maxlength="16000"
+          :aria-invalid="Boolean(steering.trim() && steeringError)"
+          :aria-describedby="fieldId + '-steering'"
         ></textarea>
       </label>
+      <p :id="fieldId + '-steering'" class="help" role="status" data-testid="steering-validation">
+        {{
+          operatorBlockReason(operator) ||
+          steeringError ||
+          "This input supplements the exact active turn; it does not queue a new message."
+        }}
+      </p>
       <div class="mt-2 flex flex-wrap gap-2">
         <button
           data-testid="steer-turn"
           class="btn"
-          :disabled="!operator.canMutate || !steering.trim()"
+          :disabled="!operator.canMutate || Boolean(steeringError)"
           @click="control('steer')"
         >
           Steer</button

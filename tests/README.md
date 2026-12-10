@@ -11,8 +11,12 @@ scheduling, static and dynamic team dependencies, approval restrictions,
 provider-scoped model selection, evidence and capture policy, fact references,
 immutable profile copies and stale edits, plan revision add/remove and history,
 bounded AI planning with capture revocation and unsuccessful proposals, observer
-controls, reusable session lifecycle, and phone-sized task, approval, composition
-and revision controls.
+controls, reusable session lifecycle, conversation pagination and scroll retention,
+review of older jobs, same-thread message queueing, capture revocation, and
+phone-sized conversation, task, approval, composition and revision controls.
+Interactive Stop fixtures also cover authenticated live-window refresh, exact
+operator decisions, replay rejection, ledger reconciliation and notification
+navigation. The root page defaults to Tasks; Conversations is explicitly selected.
 These tests do not prove compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Browser contract integration
@@ -195,3 +199,15 @@ Before App Server testing, record `codex --version` and run
     in an isolated deployment and confirm the old binding is not dispatched.
     Migration from old rows with unknown runtime identity preserves history
     but blocks execution until separately reconciled.
+
+26. Interactive CLI and mobile notification: use the interactive hooks example
+    with one Stop handler, opt in to the bounded wait and connect through the
+    configured HTTPS origin. On an iPhone Home Screen installation, register
+    Web Push and verify a real CLI Stop notification. Test both cold and warm
+    notification opens: Tasks is the default and operator authorization is
+    required before a decision. Continue once with a benign instruction; verify
+    native delivery independently and reconcile the uncertain ledger claim.
+    Repeat for explicit Stop, timeout, peer disconnect and replay; no closed
+    window may authorize work. Verify App Server Conversations still queues
+    messages on its own managed thread. Disable notification or interactive
+    configuration and verify the corresponding capability is unavailable.

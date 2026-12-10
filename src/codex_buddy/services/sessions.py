@@ -44,7 +44,9 @@ class ManagedSessions:
         self.providers = providers
 
     def _resolve_selection(
-        self, row: SessionRecord, allowed_roots: Collection[str] | None = None
+        self,
+        row: SessionRecord,
+        allowed_roots: Collection[str] | None = None,
     ) -> ModelSelection | None:
         item = self.catalog.get(row.workspace_id)
         if (
@@ -157,7 +159,10 @@ class ManagedSessions:
         return self.repository.capacity()
 
     def enqueue(
-        self, request: SessionCreateRequest, *, capacity_available: bool
+        self,
+        request: SessionCreateRequest,
+        *,
+        capacity_available: bool,
     ) -> dict[str, object]:
         """Persist one authorized reservation, independently of the external allocator."""
         if request.selection is not None:
@@ -227,7 +232,10 @@ class ManagedSessions:
         }
 
     def transition(
-        self, session_id: UUID, action: SessionAction, live: LiveThread | None = None
+        self,
+        session_id: UUID,
+        action: SessionAction,
+        live: LiveThread | None = None,
     ) -> dict[str, object]:
         """Pause, resume or retire local management; never delete runtime history."""
         key = str(session_id)

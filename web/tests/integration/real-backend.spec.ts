@@ -10,11 +10,13 @@ test("compiled UI, real Bee and controlled native runtime deliver an independent
   await page.goto("/");
   await page.getByTestId("operator-token").fill("o".repeat(32));
   await page.getByTestId("operator-unlock").click();
+  await page.getByTestId("nav-tasks").click();
   await expect(page.getByTestId("task-composer")).toBeVisible();
   await page.getByTestId("connections").click();
   await page.getByTestId("observer-token").fill("r".repeat(32));
   await page.getByTestId("connect-observer").click();
-  await page.getByTestId("nav-threads").click();
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("new-conversation").click();
   await page.getByTestId("thread-name").fill("Browser contract session");
   const created = page.waitForResponse(
     (response) =>
@@ -46,6 +48,7 @@ test("compiled UI, real Bee and controlled native runtime deliver an independent
     expect(response.ok()).toBeTruthy();
     return ((await response.json()) as { jobs: Job[] }).jobs.find((item) => item.id === job.id)!;
   };
+  await expect.poll(async () => (await ledger()).state, { timeout: 25000 }).toBe("verifying");
   const completed = await ledger();
   expect(completed.state).toBe("verifying");
   expect(completed.session).toBe(thread);
@@ -91,6 +94,7 @@ test("real observer selects an exact CLI predecessor and Stop claims once withou
   await page.goto("/");
   await page.getByTestId("operator-token").fill("o".repeat(32));
   await page.getByTestId("operator-unlock").click();
+  await page.getByTestId("nav-tasks").click();
   await expect(page.getByTestId("task-composer")).toBeVisible();
   await page.getByTestId("connections").click();
   await page.getByTestId("observer-token").fill("r".repeat(32));

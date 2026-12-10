@@ -199,6 +199,39 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
           }),
         },
       });
+    if (path.startsWith("sessions/") && path.endsWith("/history")) {
+      const session = model.sessions.find((item) => item.id === path.split("/")[1]);
+      if (!session) return route.fulfill({ status: 404, json: {} });
+      const all = model.jobs
+        .filter((job) => job.session === session.thread_id && job.kind !== "superseded")
+        .sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
+      const query = new URL(request.url()).searchParams;
+      const end = query.has("cursor") ? Number(query.get("cursor")) : all.length;
+      const start = Math.max(0, end - Number(query.get("limit") ?? 30));
+      return route.fulfill({
+        json: {
+          session_id: session.id,
+          thread_id: session.thread_id,
+          capture_text: model.captureText,
+          entries: all.slice(start, end).map((job) => ({
+            job,
+            runtime: job.turn
+              ? {
+                  thread_id: job.session,
+                  turn_id: job.turn,
+                  turn_status: "completed",
+                  state: "complete",
+                  selection: "final_answer",
+                  text: model.captureText ? "Fixture result " + job.id : null,
+                  digest: "b".repeat(64),
+                  truncated: false,
+                }
+              : null,
+          })),
+          next_cursor: start ? String(start) : null,
+        },
+      });
+    }
     if (path.startsWith("sessions/") && path.endsWith("/lifecycle")) {
       const item = model.sessions.find((session) => session.id === path.split("/")[1])!;
       model.lifecycle.push(body.action);
@@ -555,8 +588,215 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
 async function unlock(page: Page) {
   await page.getByTestId("operator-token").fill(credential);
   await page.getByTestId("operator-unlock").click();
+  await page.getByTestId("nav-tasks").click();
   await expect(page.getByTestId("task-composer")).toBeVisible();
 }
+
+function chatSession(): ManagedSession {
+  return {
+    id: "chat",
+    name: "Fixture conversation",
+    workspace_id: "alpha",
+    thread_id: "primary-thread",
+    state: "ready",
+    created: now,
+    updated: now,
+    available: true,
+    configuration_available: true,
+    connected: true,
+    busy: false,
+    can_pause: true,
+    can_resume: false,
+    can_retire: true,
+  };
+}
+
+test("conversation pages older work, preserves reading position and hides captured output on revocation", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.sessions.push(chatSession());
+  model.sessions.push({
+    ...chatSession(),
+    id: "chat-b",
+    name: "Second conversation",
+    thread_id: "secondary-thread",
+  });
+  for (let index = 0; index < 65; index++) {
+    model.jobs.push({
+      ...jobFrom({
+        id: "history-" + index,
+        session: "primary-thread",
+        transport: "app-server",
+        role: "operator",
+        prompt: "Fixture message " + index,
+      }),
+      created: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
+      state: "accepted",
+      turn: "turn-" + index,
+    });
+  }
+  await page.goto("/");
+  await page.getByTestId("operator-token").fill(credential);
+  await page.getByTestId("operator-unlock").click();
+  await expect(page.getByTestId("nav-tasks")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("managed-thread-chat").getByTestId("open-conversation").click();
+  const rows = page.locator('[data-testid^="message-history-"]');
+  await expect(rows).toHaveCount(30);
+  await page.getByTestId("history-older").click();
+  await expect(rows).toHaveCount(60);
+  await page.getByTestId("history-older").click();
+  await expect(rows).toHaveCount(65);
+  await expect(page.getByTestId("history-older")).toHaveCount(0);
+  const scroller = page.getByTestId("conversation-scroll");
+  await scroller.evaluate((element) => {
+    element.scrollTop = 140;
+    element.dispatchEvent(new Event("scroll"));
+  });
+  await page.getByTestId("nav-tasks").click();
+  await page.getByTestId("nav-conversations").click();
+  await expect(rows).toHaveCount(65);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeCloseTo(140, 0);
+  await page.getByTestId("managed-thread-chat-b").getByTestId("open-conversation").click();
+  await expect(rows).toHaveCount(0);
+  await page.getByTestId("managed-thread-chat").getByTestId("open-conversation").click();
+  await expect(rows).toHaveCount(65);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeCloseTo(140, 0);
+  model.captureText = false;
+  await page.getByTestId("threads-refresh").click();
+  await expect(page.getByTestId("message-response")).toHaveCount(0);
+  await expect(page.getByTestId("conversation-capture-warning")).toBeVisible();
+});
+
+test("reviewing older paginated work updates it beyond the recent task window", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.sessions.push(chatSession());
+  for (let index = 0; index < 235; index++) {
+    model.jobs.push({
+      ...jobFrom({
+        id: "older-" + index,
+        session: "primary-thread",
+        transport: "app-server",
+        role: "operator",
+        prompt: "Historical instruction " + index,
+      }),
+      created: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString(),
+      state: index ? "accepted" : "verifying",
+      turn: "older-turn-" + index,
+    });
+  }
+  await page.route("**/api/v1/jobs", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: { jobs: model.jobs.slice(-200) } })
+      : route.fallback(),
+  );
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("open-conversation").click();
+  await expect(page.locator('[data-testid^="message-older-"]')).toHaveCount(30);
+  for (let loaded = 30; loaded < 235; loaded += 30) {
+    await page.getByTestId("history-older").click();
+    await expect(page.locator('[data-testid^="message-older-"]')).toHaveCount(
+      Math.min(235, loaded + 30),
+    );
+  }
+  const message = page.getByTestId("message-older-0");
+  await message.getByTestId("message-review").click();
+  await message
+    .getByTestId("review-evidence")
+    .fill("Verified the older exact-turn evidence independently");
+  page.once("dialog", (dialog) => dialog.accept());
+  await message.getByTestId("review-accept").click();
+  await expect.poll(() => model.jobs[0].state).toBe("accepted");
+  await expect(message).toBeVisible();
+  await expect(message.getByTestId("message-review")).toHaveCount(0);
+  await expect(message.getByTestId("review-accept")).toHaveCount(0);
+});
+
+test("continuous conversation queues on its fixed thread and offers inline independent review", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.sessions.push(chatSession());
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("open-conversation").click();
+  await page.getByTestId("conversation-instruction").fill("First message");
+  await page.getByTestId("conversation-send").click();
+  await expect.poll(() => model.submissions.length).toBe(1);
+  expect(model.submissions[0]).toMatchObject({
+    session: "primary-thread",
+    role: "operator",
+    completion_policy: "runtime_completed",
+  });
+  await expect(page.getByTestId("conversation-instruction")).toHaveValue("");
+  model.jobs[0].state = "running";
+  model.activeTurn = "current-turn";
+  model.jobs[0].turn = model.activeTurn;
+  await page.getByTestId("threads-refresh").click();
+  await page.getByTestId("conversation-policy").selectOption("manual");
+  await page.getByTestId("conversation-instruction").fill("Second message");
+  await page.getByTestId("conversation-send").click();
+  await expect.poll(() => model.submissions.length).toBe(2);
+  expect(new Set(model.submissions.map((job) => job.id)).size).toBe(2);
+  expect(model.submissions[1]).toMatchObject({
+    session: "primary-thread",
+    completion_policy: "manual",
+  });
+  expect(model.controls).toHaveLength(0);
+  const second = model.jobs.find((job) => job.id === model.submissions[1].id)!;
+  second.state = "verifying";
+  second.turn = "second-turn";
+  model.activeTurn = null;
+  await page.getByTestId("threads-refresh").click();
+  await page.getByTestId("history-refresh").click();
+  await page
+    .getByTestId("message-" + second.id)
+    .getByTestId("message-review")
+    .click();
+  await expect(page.getByTestId("review-accept")).toBeDisabled();
+  await page.getByTestId("review-evidence").fill("Independently verified fixture result");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("review-accept").click();
+  await expect.poll(() => model.reviews.length).toBe(1);
+  expect(model.reviews[0].id).toBe(second.id);
+});
+
+test("conversation remains usable at narrow width without horizontal overflow", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.sessions.push(chatSession());
+  model.jobs.push({
+    ...jobFrom({
+      id: "long",
+      session: "primary-thread",
+      transport: "app-server",
+      role: "operator",
+      prompt: "x".repeat(1000),
+    }),
+    state: "accepted",
+    turn: "long-turn",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByTestId("operator-token").fill(credential);
+  await page.getByTestId("operator-unlock").click();
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("open-conversation").click();
+  await expect(page.getByTestId("conversation-send")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await page.getByTestId("conversation-back").click();
+  await expect(page.getByTestId("open-conversation")).toBeVisible();
+  await expect(page.getByTestId("conversation-workspace")).not.toBeVisible();
+});
 
 test("read-only and invalid credentials do not expose or call protected operations", async ({
   page,
@@ -767,7 +1007,7 @@ test("reusable thread creation, two tasks, pause resume and retirement", async (
   model.staticThreads = false;
   await page.goto("/");
   await unlock(page);
-  await page.getByTestId("nav-threads").click();
+  await page.getByTestId("nav-conversations").click();
   await page.getByTestId("thread-name").fill("Research thread");
   await page.getByTestId("thread-workspace-select").selectOption("beta");
   await page.getByTestId("create-thread").click();
@@ -796,7 +1036,7 @@ test("reusable thread creation, two tasks, pause resume and retirement", async (
   ]);
   expect(new Set(model.submissions.map((job) => job.id)).size).toBe(2);
   expect(model.creations).toHaveLength(1);
-  await page.getByTestId("nav-threads").click();
+  await page.getByTestId("nav-conversations").click();
   await expect(page.getByTestId("pause-thread")).toBeDisabled();
   for (const job of model.jobs) job.state = "accepted";
   await page.getByTestId("threads-refresh").click();
@@ -820,7 +1060,7 @@ test("provider-scoped model selection cannot silently fall back or bypass discov
   model.modelsEnabled = true;
   await page.goto("/");
   await unlock(page);
-  await page.getByTestId("nav-threads").click();
+  await page.getByTestId("nav-conversations").click();
   await page.getByTestId("thread-name").fill("Selected runtime");
   const provider = page.getByTestId("model-provider");
   const picker = page.getByTestId("runtime-model");
@@ -1033,7 +1273,7 @@ test("refreshing a failed model catalog preserves explicit intent instead of sel
   model.modelsEnabled = true;
   await page.goto("/");
   await unlock(page);
-  await page.getByTestId("nav-threads").click();
+  await page.getByTestId("nav-conversations").click();
   await page.getByTestId("thread-name").fill("Preserve explicit model");
   await page.getByTestId("discover-models").click();
   const picker = page.getByTestId("runtime-model");
@@ -1613,7 +1853,7 @@ test("recovery blockage remains visible and prevents a new task on the original 
   await expect(page.getByTestId("runtime-recovery-blocked")).toBeVisible();
   await expect(page.getByTestId("runtime-recovery-agent")).toBeVisible();
   await expect(page.getByTestId("open-review")).toBeEnabled();
-  await page.getByTestId("nav-threads").click();
+  await page.getByTestId("nav-conversations").click();
   await expect(page.getByTestId("session-recovery-blocked")).toBeVisible();
   await expect(page.getByTestId("use-thread")).toBeDisabled();
   await expect(page.getByTestId("retire-thread")).toBeEnabled();
@@ -2247,7 +2487,10 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
     });
   });
   await page.goto("/");
-  await unlock(page);
+  await expect(page.getByTestId("nav-tasks")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("stop-continue")).toHaveCount(0);
+  await page.getByTestId("operator-token").fill(credential);
+  await page.getByTestId("operator-unlock").click();
   await expect(page.getByTestId("stop-empty")).toBeVisible();
   await page.getByTestId("connections").click();
   await page.getByTestId("observer-token").fill("fixture-read");

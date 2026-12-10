@@ -1,38 +1,45 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, toRefs, watch } from "vue";
 import ModelPicker from "./ModelPicker.vue";
-import type { ModelSelection } from "../types/operator";
+import { useDraftStore } from "../stores/drafts";
 import { useOperatorStore } from "../stores/operator";
 import { useObserverStore } from "../stores/observer";
 import { roleLabel, shortId, threadLabel, titleOf } from "../domain/jobs";
-import { roles, type Job, type NewJob, type Role, type TeamWorkflow } from "../types/operator";
+import { operatorBlockReason, requiredTextError, textLength } from "../domain/validation";
+import { roles, type Job, type NewJob, type TeamWorkflow } from "../types/operator";
 
 const props = defineProps<{ preferredThread?: string }>();
 const emit = defineEmits<{ queued: [id: string] }>();
 const operator = useOperatorStore();
-const selection = ref<ModelSelection>();
+const drafts = useDraftStore();
+const draft = drafts.task;
+const {
+  selection,
+  transport,
+  workspace,
+  role,
+  target,
+  hookTurn,
+  prompt,
+  due,
+  predecessors,
+  runtimeOnly,
+} = toRefs(draft);
 const selectionReady = ref(true);
 const observer = useObserverStore();
-const transport = ref<Job["transport"] | "workspace">("app-server");
-const workspace = ref("");
 const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
-  workspaces,
-  (list) => {
-    if (!list.some((item) => item.id === workspace.value)) workspace.value = list[0]?.id ?? "";
+  [workspaces, () => operator.status],
+  ([list, status]) => {
+    if (draft.workspaceInitialized || status !== "ready") return;
+    workspace.value = list[0]?.id ?? "";
+    draft.workspaceInitialized = true;
   },
   { immediate: true },
 );
-const role = ref<Role>("operator");
-const target = ref("");
-const hookTurn = ref("");
 // Set by chooseHook while it retargets: the target watcher must not clear
 // the hook turn that chooseHook is about to assign for that same target.
 let suppressHookTurnClear = false;
-const prompt = ref("");
-const due = ref("");
-const predecessors = ref<string[]>([]);
-const runtimeOnly = ref(false);
 const formError = ref("");
 const submitting = ref(false);
 const threadTargets = computed(() => {
@@ -70,28 +77,25 @@ const candidates = computed(() =>
   ),
 );
 watch(
-  [threadTargets, transport],
+  [threadTargets, () => operator.dynamicEnabled, () => operator.status],
   () => {
-    if (
-      transport.value === "app-server" &&
-      !threadTargets.value.length &&
-      operator.dynamicEnabled
-    ) {
+    if (draft.initialized || operator.status !== "ready") return;
+    draft.initialized = true;
+    if (!threadTargets.value.length && operator.dynamicEnabled) {
       transport.value = "workspace";
       return;
     }
-    if (transport.value === "app-server" && !threadTargets.value.includes(target.value)) {
-      target.value = threadTargets.value.includes(operator.snapshot?.default_thread ?? "")
-        ? operator.snapshot!.default_thread!
-        : (threadTargets.value[0] ?? "");
-    }
+    target.value = threadTargets.value.includes(operator.snapshot?.default_thread ?? "")
+      ? operator.snapshot!.default_thread!
+      : (threadTargets.value[0] ?? "");
   },
   { immediate: true },
 );
 watch(
   () => props.preferredThread,
   (thread) => {
-    if (thread && threadTargets.value.includes(thread)) {
+    if (thread && thread !== draft.appliedPreferredThread) {
+      draft.appliedPreferredThread = thread;
       transport.value = "app-server";
       target.value = thread;
     }
@@ -129,14 +133,6 @@ watch(
   },
   { flush: "sync" },
 );
-watch(hookTargets, (events) => {
-  if (
-    transport.value === "hook" &&
-    !events.some((event) => event.session_id === target.value && event.turn_id === hookTurn.value)
-  ) {
-    hookTurn.value = "";
-  }
-});
 function chooseHook(event: Event) {
   const value = (event.target as HTMLSelectElement).value;
   const chosen = hookTargets.value.find((item) => String(item.seq) === value);
@@ -151,20 +147,56 @@ function chooseHook(event: Event) {
   }
   hookTurn.value = chosen?.turn_id ?? "";
 }
-const valid = computed(
-  () =>
-    !submitting.value &&
-    operator.canMutate &&
-    prompt.value.trim().length > 0 &&
-    prompt.value.trim().length <= 16000 &&
-    (transport.value === "workspace"
-      ? selectionReady.value &&
-        operator.dynamicEnabled &&
-        workspaces.value.some((item) => item.id === workspace.value)
-      : transport.value === "app-server"
-        ? threadTargets.value.includes(target.value)
-        : Boolean(chosenHook.value)),
+watch(
+  [transport, workspace, role, target, hookTurn, prompt, due, predecessors, runtimeOnly, selection],
+  () => draft.revision++,
+  { deep: true, flush: "sync" },
 );
+const instructionError = computed(() => requiredTextError(prompt.value, "Task instruction", 16000));
+const missingPredecessors = computed(() =>
+  predecessors.value.filter((id) => !candidates.value.some((job) => job.id === id)),
+);
+const targetError = computed(() => {
+  if (transport.value === "workspace") {
+    if (!operator.dynamicEnabled) return "New workspace threads are unavailable on this backend.";
+    if (!workspaces.value.some((item) => item.id === workspace.value))
+      return workspace.value
+        ? "The selected workspace is unavailable. Choose a workspace explicitly; your instruction is retained."
+        : "Choose an authorized workspace.";
+    if (!selectionReady.value)
+      return "Resolve the runtime model selection before queuing this task.";
+  } else if (transport.value === "app-server") {
+    if (!threadTargets.value.includes(target.value))
+      return target.value
+        ? "The selected thread is unavailable. Choose another thread explicitly; your instruction is retained."
+        : "Choose an available execution thread.";
+  } else {
+    if (!hookEnabled.value) return "CLI continuation is unavailable on this backend.";
+    if (!chosenHook.value)
+      return "Select an available observed CLI turn. The original turn is never replaced automatically.";
+  }
+  return "";
+});
+const blockedReason = computed(
+  () =>
+    operatorBlockReason(operator) ||
+    targetError.value ||
+    instructionError.value ||
+    (due.value && !Number.isFinite(new Date(due.value).getTime())
+      ? "Choose a valid local date and time."
+      : "") ||
+    (transport.value !== "workspace" && missingPredecessors.value.length
+      ? "A selected predecessor is no longer in the accepted snapshot. Inspect or remove it before submitting."
+      : ""),
+);
+const valid = computed(() => !submitting.value && !blockedReason.value);
+function clearSubmittedInput(revision: number, epoch: number): void {
+  if (drafts.epoch !== epoch || drafts.task !== draft || draft.revision !== revision) return;
+  prompt.value = "";
+  due.value = "";
+  predecessors.value = [];
+  runtimeOnly.value = false;
+}
 async function submit() {
   if (!valid.value) return;
   submitting.value = true;
@@ -186,6 +218,8 @@ async function submitTask() {
     iso = time.toISOString();
   }
   const id = crypto.randomUUID();
+  const revision = draft.revision;
+  const epoch = drafts.epoch;
   if (transport.value === "workspace") {
     const result = await operator.mutate<TeamWorkflow>(
       "teams/dynamic",
@@ -206,10 +240,7 @@ async function submitTask() {
       "Workflow " + id,
     );
     if (result) {
-      prompt.value = "";
-      due.value = "";
-      predecessors.value = [];
-      runtimeOnly.value = false;
+      clearSubmittedInput(revision, epoch);
       emit("queued", result.id);
     }
     return;
@@ -221,13 +252,7 @@ async function submitTask() {
     role: role.value,
     prompt: prompt.value.trim(),
     ...(iso ? { due: iso } : {}),
-    ...(predecessors.value.length
-      ? {
-          depends_on: predecessors.value.filter((id) =>
-            candidates.value.some((job) => job.id === id),
-          ),
-        }
-      : {}),
+    ...(predecessors.value.length ? { depends_on: [...predecessors.value] } : {}),
     ...(transport.value === "hook" ? { after_turn: chosenHook.value!.turn_id } : {}),
     ...(transport.value === "app-server" && role.value === "operator" && runtimeOnly.value
       ? { completion_policy: "runtime_completed" as const }
@@ -240,10 +265,7 @@ async function submitTask() {
     "Task " + id,
   );
   if (result) {
-    prompt.value = "";
-    due.value = "";
-    predecessors.value = [];
-    runtimeOnly.value = false;
+    clearSubmittedInput(revision, epoch);
     emit("queued", result.id);
   }
 }
@@ -309,6 +331,9 @@ async function submitTask() {
           <label class="field"
             >Execution target<select data-testid="execution-target" v-model="target" required>
               <option value="">Select configured thread</option>
+              <option v-if="target && !threadTargets.includes(target)" :value="target" disabled>
+                {{ displayThread(target) }} (unavailable)
+              </option>
               <option v-for="id in threadTargets" :key="id" :value="id">
                 {{ displayThread(id) }}
               </option>
@@ -336,13 +361,20 @@ async function submitTask() {
               required
             >
               <option value="">Select workspace</option>
+              <option
+                v-if="workspace && !workspaces.some((item) => item.id === workspace)"
+                :value="workspace"
+                disabled
+              >
+                {{ workspace }} (unavailable)
+              </option>
               <option v-for="item in workspaces" :key="item.id" :value="item.id">
                 {{ item.label }}
               </option>
             </select></label
           >
           <ModelPicker
-            v-if="operator.capabilities?.features.model_selection"
+            v-if="operator.capabilities?.features.model_selection || selection"
             v-model="selection"
             v-model:ready="selectionReady"
           />
@@ -357,11 +389,14 @@ async function submitTask() {
           <label class="field"
             >Observed CLI turn<select
               data-testid="hook-target"
-              :value="chosenHook ? String(chosenHook.seq) : ''"
+              :value="chosenHook ? String(chosenHook.seq) : hookTurn ? 'unavailable' : ''"
               @change="chooseHook"
               required
             >
               <option value="">Select an observed active turn</option>
+              <option v-if="hookTurn && !chosenHook" value="unavailable" disabled>
+                {{ shortId(target) }} · {{ shortId(hookTurn) }} (unavailable)
+              </option>
               <option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">
                 {{ shortId(event.session_id) }} · {{ event.kind }} ·
                 {{ shortId(event.turn_id || "") }}
@@ -379,11 +414,30 @@ async function submitTask() {
             v-model="prompt"
             rows="6"
             maxlength="16000"
+            :aria-invalid="Boolean(prompt && instructionError)"
+            :aria-describedby="
+              prompt && instructionError
+                ? 'task-instruction-count task-instruction-feedback'
+                : 'task-instruction-count'
+            "
             required
             placeholder="Describe the objective and acceptance criteria…"
           ></textarea
-          ><span class="help text-right">{{ prompt.length }} / 16000</span></label
+          ><span id="task-instruction-count" class="help text-right"
+            >{{ textLength(prompt) }} / 16000</span
+          ></label
         >
+        <p
+          id="task-instruction-feedback"
+          v-if="prompt && instructionError"
+          class="error"
+          role="alert"
+        >
+          {{ instructionError }}
+        </p>
+        <p v-if="targetError" data-testid="task-target-error" class="alert" role="status">
+          {{ targetError }}
+        </p>
         <details class="rounded-lg border border-line p-3">
           <summary data-testid="task-scheduling" class="cursor-pointer font-medium">
             Scheduling & dependencies
@@ -398,7 +452,9 @@ async function submitTask() {
                 >Empty means eligible immediately. The ledger stores UTC.</span
               ></label
             >
-            <div v-if="transport !== 'workspace' && candidates.length">
+            <div
+              v-if="transport !== 'workspace' && (candidates.length || missingPredecessors.length)"
+            >
               <p class="section-title mb-2">Accepted predecessors</p>
               <label
                 v-for="job in candidates.slice(0, 20)"
@@ -410,6 +466,14 @@ async function submitTask() {
                   type="checkbox"
                   :value="job.id"
                 /><span class="min-w-0 break-words">{{ titleOf(job) }}</span></label
+              >
+              <label
+                v-for="id in missingPredecessors"
+                :key="id"
+                class="mb-2 flex items-start gap-2 text-xs"
+                ><input v-model="predecessors" type="checkbox" :value="id" /><span
+                  >{{ shortId(id) }} · unavailable in the accepted snapshot</span
+                ></label
               >
             </div>
             <label
@@ -424,6 +488,18 @@ async function submitTask() {
           </div>
         </details>
         <p v-if="formError" role="alert" class="error">{{ formError }}</p>
+        <p
+          v-if="
+            blockedReason &&
+            blockedReason !== targetError &&
+            (!prompt || blockedReason !== instructionError)
+          "
+          data-testid="task-blocked"
+          class="help"
+          role="status"
+        >
+          {{ blockedReason }}
+        </p>
         <button
           data-testid="queue-task"
           class="btn btn-primary w-full"

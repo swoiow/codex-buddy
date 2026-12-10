@@ -6,6 +6,7 @@ import type {
   ApprovalRecord,
   ApprovalRequest,
   Capabilities,
+  ConversationHistory,
   FactEvidence,
   Job,
   ManagedSession,
@@ -324,6 +325,30 @@ export const useOperatorStore = defineStore("operator", () => {
       throw new Error("Invalid model catalog");
     return value;
   }
+  async function readConversationHistory(sessionId: string, cursor?: string, signal?: AbortSignal) {
+    const session = sessions.value.find((item) => item.id === sessionId);
+    if (!session) return null;
+    const query = new URLSearchParams({ limit: "30" });
+    if (cursor) query.set("cursor", cursor);
+    const value = await readProtected<ConversationHistory>(
+      "sessions/" + encodeURIComponent(sessionId) + "/history?" + query,
+      undefined,
+      signal,
+    );
+    if (
+      value &&
+      (value.session_id !== sessionId ||
+        value.thread_id !== session.thread_id ||
+        !Array.isArray(value.entries) ||
+        value.entries.some(
+          ({ job, runtime }) =>
+            job.session !== value.thread_id ||
+            (runtime && (runtime.thread_id !== job.session || runtime.turn_id !== job.turn)),
+        ))
+    )
+      throw new Error("Invalid conversation identity");
+    return value;
+  }
   async function readEvidence(job: Job, signal?: AbortSignal) {
     if (!snapshot.value?.capture_text || !job.turn) return null;
     const value = await readProtected<TurnEvidence>(
@@ -404,6 +429,7 @@ export const useOperatorStore = defineStore("operator", () => {
     readReport,
     readModels,
     readEvidence,
+    readConversationHistory,
     readFact,
     reconcile,
   };
