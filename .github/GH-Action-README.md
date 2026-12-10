@@ -87,7 +87,7 @@ git push origin ruff-feat__example
 - Report remaining lint violations requiring manual or agent intervention.
 - When changes were pushed and Ruff verification passes, explicitly dispatch public CI on the target branch. No-op formatting does not dispatch extra CI.
 
-The workflow does not force-push changes. Branch protection rules remain applicable. Python 3.14 is the execution baseline; `ruff.toml` deliberately retains its `py313` target. No new PAT or private package credentials are needed.
+The workflow does not force-push changes. Branch protection rules remain applicable. Python 3.14 is the execution baseline; `ruff.toml` deliberately retains its `py313` target. For public and private repositories, both the remote branch check and push use the job-scoped `GITHUB_TOKEN` without persisting credentials in the self-hosted workspace. The job needs `contents: write`; repository or organization policy must permit the update. No new PAT or private package credentials are needed.
 
 ## CI — Continuous Integration
 
