@@ -153,7 +153,7 @@ jobs:
               assert callable(entries[name].load())
           print("Installed Buddy wheel role resource and CLI entry points OK")
           PY
-          python -m pytest -q -W error --tb=no tests --junitxml=bee-results.xml
+          python -m pytest -q -W error --tb=short tests --junitxml=bee-results.xml
           python - <<'PY'
           from xml.etree import ElementTree
           cases = ElementTree.parse('bee-results.xml').findall('.//testcase')

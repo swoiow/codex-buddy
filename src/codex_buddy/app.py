@@ -8,14 +8,23 @@ from dataclasses import replace
 from functools import partial
 from uuid import UUID
 
-from beeapi import AsyncApp, HTTPError, Request, Resources, ServiceContext, TaskStatus, WebSocket
+from beeapi import (
+    AsyncApp,
+    HTTPError,
+    Request,
+    Resources,
+    ServiceContext,
+    StreamingResponse,
+    TaskStatus,
+    WebSocket,
+)
 from cells import json
 
 from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.errors import BuddyError, FailureKind, InputError
-from codex_buddy.domain.events import validate_hook
+from codex_buddy.domain.events import Event, validate_hook
 from codex_buddy.domain.interaction import InteractionDecision
 from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
 from codex_buddy.domain.models import ModelSelection
@@ -659,11 +668,23 @@ class BuddyController:
             # @AI: A successful native allow response must not discard its observation.
             self.store.events.append(event)
             return {}
-        return project(
-            await self.interactions.wait(
-                signal, min(requested_wait, self.cfg.stop_wait_seconds), observation=event
-            )
+        seconds = min(requested_wait, self.cfg.stop_wait_seconds)
+        if not seconds or signal.already_continued:
+            return project(await self.interactions.wait(signal, 0, observation=event))
+        # @AI: Bee owns the ASGI receive channel and cancels the producer on
+        # peer disconnect. Do not wait inside the ordinary HTTP handler.
+        return StreamingResponse(
+            self.stop_stream(signal, event, seconds),
+            content_type=b"application/json",
+            watch_disconnect=True,
         )
+
+    async def stop_stream(
+        self, signal: StopSignal, event: Event, seconds: int
+    ) -> AsyncIterator[bytes]:
+        """Emit one native JSON decision under Bee's disconnect-aware response lifecycle."""
+        reply = await self.interactions.wait(signal, seconds, observation=event)
+        yield encode(reply).encode("utf-8")
 
     async def push_info(self, request: Request) -> object:
         """Expose only the derived public VAPID key to authorized operators."""

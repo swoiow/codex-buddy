@@ -56,6 +56,10 @@ HTTP allowance. Existing authorized prequeued work wins. Otherwise a live
 request may receive one authenticated operator decision through
 GET `/api/v1/stop/interactions` and POST `/api/v1/stop/decide` with
 `{id, action: "stop"}` or `{id, action: "continue", prompt}`.
+Interactive waits use Bee-ASGI's disconnect-aware streaming response.
+The producer emits exactly one JSON decision, not an event stream; peer
+disconnect cancels the live wait and revokes its authority. A claim already
+committed before disconnection remains uncertain, never automatically retried.
 The window is process-local, bounded, expires to native Stop, and is not
 restored after restart. Committed interaction events are historical facts,
 not live authority. The decision is recorded before native delivery is known;

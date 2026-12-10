@@ -795,6 +795,14 @@ async def run_stop_http_peer_disconnect() -> None:
             # A dead connection must revoke authority before the five-second native deadline.
             async with asyncio.timeout(1):
                 await wait_for(lambda: read_live_stop(client, operator), lambda rows: not rows)
+                await waiting
+            frames = []
+            while not outgoing.empty():
+                frames.append(outgoing.get_nowait())
+            assert not any(
+                frame["type"] == "http.response.body" and frame.get("body")
+                for frame in frames
+            )
             response = await client.post(
                 "/api/v1/stop/decide",
                 headers=operator,
