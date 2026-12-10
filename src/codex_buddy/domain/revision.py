@@ -5,8 +5,9 @@ from enum import StrEnum
 from typing import Self
 from uuid import UUID
 
-from codex_buddy.domain.composition import MAX_ASSIGNMENTS, Assignment, SuperTeam, bounded_text
+from codex_buddy.domain.composition import MAX_ASSIGNMENTS, Assignment, SuperTeam
 from codex_buddy.domain.errors import RevisionConflict
+from codex_buddy.domain.validation import bounded_text
 
 
 MAX_REVISIONS = 16

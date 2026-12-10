@@ -1,6 +1,6 @@
 """SQLite dynamic workflow and thread allocations."""
 
-from sqlite3 import Row
+from sqlite3 import Connection, Row
 from uuid import UUID
 
 from cells import json
@@ -12,20 +12,19 @@ from codex_buddy.domain.errors import ProvisioningConflict
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workflows import PreparingThread, ProvisionRecord, WorkflowRecord
-from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
 
 class WorkflowRepository:
     """Own workflow and allocation SQL, including cross-domain read projections."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(self, db: Connection) -> None:
         """Bind the shared connection only.
 
         Schema and restart recovery are owned by Database.initialize() at
         startup, never by this constructor.
         """
-        self.db = store.db
+        self.db = db
 
     @staticmethod
     def restore(row: Row) -> WorkflowRecord:

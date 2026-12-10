@@ -1,21 +1,28 @@
 """SQLite turn evidence persistence."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from sqlite3 import Connection
+
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.evidence import EvidenceRecord, HistoryProjection
-from codex_buddy.storage.database import Database
 
 
 class EvidenceRepository:
     """Own evidence SQL, row restoration and durable write operations."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(
+        self,
+        db: Connection,
+        transaction: Callable[[], AbstractContextManager[None]],
+    ) -> None:
         """Bind the shared connection only.
 
         Schema and restart recovery are owned by Database.initialize() at
         startup, never by this constructor.
         """
-        self.db = store.db
-        self.transaction = store.transaction
+        self.db = db
+        self.transaction = transaction
 
     def register(self, thread_id: str, turn_id: str, status: str, capture_text: bool) -> bool:
         """Register an observed terminal turn once; queue only with capture consent."""

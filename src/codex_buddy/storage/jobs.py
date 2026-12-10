@@ -1,6 +1,6 @@
 """SQLite dispatch ledger and row restoration."""
 
-from sqlite3 import Row
+from sqlite3 import Connection, Row
 from uuid import UUID
 
 from cells import json
@@ -10,20 +10,19 @@ from codex_buddy.domain.composition import AssignmentMetadata, CompletionPolicy,
 from codex_buddy.domain.conversations import ConversationCursor
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState, JobTransport
-from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
 
 class JobRepository:
     """Own all job ledger SQL and restore canonical records; never decide business policy."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(self, db: Connection) -> None:
         """Bind the existing ledger connection without a second transaction owner.
 
         Schema, migrations and indexes are owned by Database.initialize() at
         startup; this constructor must never commit or write.
         """
-        self.db = store.db
+        self.db = db
 
     @staticmethod
     def restore(row: Row) -> JobRecord:
@@ -118,7 +117,7 @@ class JobRepository:
             (transport, transport, session, session),
         )
 
-    def insert(self, request: "JobRequest", due: str) -> JobRecord:
+    def insert(self, request: JobRequest, due: str) -> JobRecord:
         """Insert the validated creation record inside the caller's transaction."""
         self.db.execute(
             "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,"

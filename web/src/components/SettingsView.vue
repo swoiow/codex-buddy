@@ -32,6 +32,14 @@ function connect() {
           "
         />
       </div>
+      <div
+        v-if="connection.health?.blocked_threads"
+        class="flex justify-between items-center"
+        data-testid="health-blocked-threads"
+      >
+        <span>Recovery-blocked threads</span
+        ><StatusPill state="blocked" :label="connection.health.blocked_threads + ' blocked'" />
+      </div>
       <p class="help">
         Same-origin API and WebSocket. Tokens remain in browser memory, not local storage.
       </p>

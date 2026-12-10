@@ -1,6 +1,5 @@
 """Super Team domain: immutable identities, responsibilities and collaboration."""
 
-import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum, StrEnum, auto
@@ -9,6 +8,8 @@ from uuid import UUID
 
 from codex_buddy.domain.errors import CompositionError
 from codex_buddy.domain.models import ModelSelection
+from codex_buddy.domain.validation import bounded_text as _bounded_text
+from codex_buddy.domain.validation import identity as _identity
 from codex_buddy.wire import construct_record
 
 
@@ -53,28 +54,6 @@ class AssignmentMetadata:
     completion_policy: CompletionPolicy
 
 
-def identity(value: object, error: type[ValueError] = CompositionError) -> str:
-    """Validate an opaque local identifier, independent of predefined roles.
-
-    Callers outside the composition domain pass their own domain error so a
-    shared helper never misclassifies another domain's rejection.
-    """
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value):
-        raise error("Invalid plan identity")
-    return value
-
-
-def bounded_text(value: object, limit: int, error: type[ValueError] = CompositionError) -> str:
-    """Require bounded, nonempty authored instructions.
-
-    Callers outside the composition domain pass their own domain error so a
-    shared helper never misclassifies another domain's rejection.
-    """
-    if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
-        raise error("Invalid plan text")
-    return value.strip()
-
-
 def _parse_records[T](data: object, limit: int, parse: Callable[[object], T]) -> tuple[T, ...]:
     if not isinstance(data, list) or not 1 <= len(data) <= limit:
         raise CompositionError("Invalid team cardinality")
@@ -82,7 +61,7 @@ def _parse_records[T](data: object, limit: int, parse: Callable[[object], T]) ->
 
 
 def _role_fields(name: object, base_prompt: object) -> tuple[str, str]:
-    return bounded_text(name, 100), bounded_text(base_prompt, 8000)
+    return _bounded_text(name, 100), _bounded_text(base_prompt, 8000)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -132,7 +111,7 @@ class Role:
 
     def __post_init__(self) -> None:
         """Normalize the role and validate its local identity."""
-        identity(self.id)
+        _identity(self.id)
         name, base_prompt = _role_fields(self.name, self.base_prompt)
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "base_prompt", base_prompt)
@@ -148,8 +127,8 @@ class Agent:
 
     def __post_init__(self) -> None:
         """Validate identity and the three distinct selection states."""
-        identity(self.id)
-        identity(self.role_id)
+        _identity(self.id)
+        _identity(self.role_id)
         if not isinstance(self.selection, (ModelChoice, ModelSelection)):
             raise CompositionError("Invalid agent selection")
 
@@ -200,19 +179,19 @@ class Assignment:
 
     def __post_init__(self) -> None:
         """Validate and normalize local work without mutating the source payload."""
-        identity(self.id)
-        identity(self.agent_id)
-        object.__setattr__(self, "stage", bounded_text(self.stage, 100))
-        object.__setattr__(self, "task", bounded_text(self.task, 8000))
+        _identity(self.id)
+        _identity(self.agent_id)
+        object.__setattr__(self, "stage", _bounded_text(self.stage, 100))
+        object.__setattr__(self, "task", _bounded_text(self.task, 8000))
         if not isinstance(self.acceptance, tuple) or not 1 <= len(self.acceptance) <= 12:
             raise CompositionError("Acceptance criteria required")
         object.__setattr__(
-            self, "acceptance", tuple(bounded_text(item, 1000) for item in self.acceptance)
+            self, "acceptance", tuple(_bounded_text(item, 1000) for item in self.acceptance)
         )
         if not isinstance(self.depends_on, tuple):
             raise CompositionError("Invalid assignment dependencies")
         for dep in self.depends_on:
-            identity(dep)
+            _identity(dep)
         if len(set(self.depends_on)) != len(self.depends_on):
             raise CompositionError("Invalid assignment dependencies")
         if self.completion_policy is not None and not isinstance(
@@ -472,8 +451,8 @@ class SuperTeam:
         """Validate task scope, composition and its combined context budget."""
         if not isinstance(self.id, UUID) or not isinstance(self.composition, TeamComposition):
             raise CompositionError("Invalid team identity or composition")
-        identity(self.workspace_id)
-        object.__setattr__(self, "objective", bounded_text(self.objective, 8000))
+        _identity(self.workspace_id)
+        object.__setattr__(self, "objective", _bounded_text(self.objective, 8000))
         if self.failure_policy is not None and not isinstance(self.failure_policy, FailurePolicy):
             raise CompositionError("Invalid team failure policy")
         self.composition.validate_context_budget(self.objective)

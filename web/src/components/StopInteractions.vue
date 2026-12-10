@@ -14,34 +14,67 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const active = computed(() =>
   operator.interactions.filter((item) => Date.parse(item.expires_at) > now.value),
 );
-const unresolved = computed(() => operator.jobs.filter(
-  (job) => job.transport === "hook" && job.state === "uncertain",
-));
+const unresolved = computed(() =>
+  operator.jobs.filter((job) => job.transport === "hook" && job.state === "uncertain"),
+);
 const target = computed(() => active.value.find((item) => item.id === selected.value));
 const remaining = computed(() =>
-  target.value ? Math.max(0, Math.ceil((Date.parse(target.value.expires_at) - now.value) / 1000)) : 0,
+  target.value
+    ? Math.max(0, Math.ceil((Date.parse(target.value.expires_at) - now.value) / 1000))
+    : 0,
 );
 const allowed = computed(() => operator.canMutate && !!target.value && remaining.value > 0);
-const response = computed(() => {
-  if (!target.value || operator.snapshot?.capture_text !== true || operator.status !== "ready")
-    return "";
-  return (
-    [...observer.events]
-      .reverse()
-      .find(
-        (event) =>
-          event.kind === "Stop" &&
-          event.session_id === target.value?.session_id &&
-          event.turn_id === target.value?.turn_id,
-      )?.last_assistant_message ?? ""
-  );
-});
-watch(active, (items) => {
-  if (!items.some((item) => item.id === selected.value)) {
-    selected.value = items[0]?.id ?? "";
-    prompt.value = "";
-  }
-}, { immediate: true });
+const observed = computed(() =>
+  observer.events.find((event) => event.id === target.value?.observation_id),
+);
+const contextState = ref<"unavailable" | "checking" | "verified" | "mismatch">("unavailable");
+const response = ref("");
+const canContinue = computed(
+  () => allowed.value && !["checking", "mismatch"].includes(contextState.value),
+);
+watch(
+  [target, observed, () => operator.snapshot?.capture_text, () => operator.status],
+  async ([window, event, capture, status], _previous, onCleanup) => {
+    let current = true;
+    onCleanup(() => (current = false));
+    response.value = "";
+    contextState.value = "unavailable";
+    if (!window || !event || capture !== true || status !== "ready") return;
+    if (
+      event.source !== "hook" ||
+      event.kind !== "Stop" ||
+      event.session_id !== window.session_id ||
+      event.turn_id !== window.turn_id
+    ) {
+      contextState.value = "mismatch";
+      return;
+    }
+    const text = event.last_assistant_message ?? "";
+    contextState.value = "checking";
+    try {
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const digest = Array.from(new Uint8Array(bytes), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      if (!current) return;
+      contextState.value = digest === window.context_digest ? "verified" : "mismatch";
+      if (contextState.value === "verified") response.value = text;
+    } catch {
+      if (current) contextState.value = "mismatch";
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
+watch(
+  active,
+  (items) => {
+    if (!items.some((item) => item.id === selected.value)) {
+      selected.value = items[0]?.id ?? "";
+      prompt.value = "";
+    }
+  },
+  { immediate: true },
+);
 watch(selected, () => {
   prompt.value = "";
 });
@@ -52,7 +85,10 @@ onUnmounted(() => clearInterval(timer));
 
 async function decide(item: StopInteraction, action: "continue" | "stop") {
   if (!allowed.value || target.value?.id !== item.id) return;
-  if (action === "continue" && (!prompt.value.trim() || prompt.value.trim().length > 16000))
+  if (
+    action === "continue" &&
+    (!canContinue.value || !prompt.value.trim() || prompt.value.trim().length > 16000)
+  )
     return;
   const result = await operator.mutate(
     "stop/decide",
@@ -65,15 +101,27 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
 </script>
 
 <template>
-  <section v-if="operator.capabilities?.features.interactive_stop" class="panel grid gap-3"
-    data-testid="stop-interactions">
+  <section
+    v-if="operator.capabilities?.features.interactive_stop"
+    class="panel grid gap-3"
+    data-testid="stop-interactions"
+  >
     <h2 class="title">CLI interaction</h2>
-    <p class="help">A live Stop hook can accept one instruction. An expired hook cannot wake an idle CLI.</p>
+    <p class="help">
+      A live Stop hook can accept one instruction. An expired hook cannot wake an idle CLI.
+    </p>
     <div v-if="unresolved.length" class="grid gap-2" data-testid="stop-reconciliation">
-      <p class="help">Verify previous CLI delivery before another continuation. Never retry an
-        uncertain instruction automatically.</p>
-      <button v-for="job in unresolved" :key="job.id" class="btn min-w-0"
-        :data-testid="'stop-review-' + job.id" @click="emit('review', job.id)">
+      <p class="help">
+        Verify previous CLI delivery before another continuation. Never retry an uncertain
+        instruction automatically.
+      </p>
+      <button
+        v-for="job in unresolved"
+        :key="job.id"
+        class="btn min-w-0"
+        :data-testid="'stop-review-' + job.id"
+        @click="emit('review', job.id)"
+      >
         Review {{ job.session.slice(0, 12) }} / {{ job.id.slice(0, 8) }}
       </button>
     </div>
@@ -88,19 +136,41 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
         </select>
       </label>
       <p class="font-semibold" data-testid="stop-remaining">{{ remaining }}s remaining</p>
-      <pre v-if="response" class="bg-canvas rounded-lg p-2 whitespace-pre-wrap break-words">{{ response }}</pre>
+      <pre
+        v-if="response"
+        data-testid="stop-context"
+        class="bg-canvas rounded-lg p-2 whitespace-pre-wrap break-words"
+      >{{ response }}</pre>
+      <p v-if="contextState === 'mismatch'" class="alert" data-testid="stop-context-mismatch">
+        Context verification failed. Allow stop or inspect the local CLI.
+      </p>
       <label class="field">
         Next instruction
-        <textarea v-model="prompt" data-testid="stop-prompt" rows="4" maxlength="16000"
-          :disabled="!allowed" />
+        <textarea
+          v-model="prompt"
+          data-testid="stop-prompt"
+          rows="4"
+          maxlength="16000"
+          :disabled="!allowed"
+        />
       </label>
       <div class="grid gap-2 sm:grid-cols-2">
-        <button class="btn btn-primary" data-testid="stop-continue"
-          :disabled="!allowed || !prompt.trim()" @click="decide(target, 'continue')">
+        <button
+          class="btn btn-primary"
+          data-testid="stop-continue"
+          :disabled="!canContinue || !prompt.trim()"
+          @click="decide(target, 'continue')"
+        >
           Continue
         </button>
-        <button class="btn" data-testid="stop-allow" :disabled="!allowed"
-          @click="decide(target, 'stop')">Allow stop</button>
+        <button
+          class="btn"
+          data-testid="stop-allow"
+          :disabled="!allowed"
+          @click="decide(target, 'stop')"
+        >
+          Allow stop
+        </button>
       </div>
       <p class="help">Control is authorized by the server, not the event stream or countdown.</p>
     </template>

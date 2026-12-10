@@ -1,11 +1,15 @@
-"""Domain failures with declared semantics; only transport loss permits reconnect.
+"""Domain failures and the shared error-semantics kernel.
+
+Runtime, hook and configuration failures live with their owners
+(runtime.errors, hooks.errors, config) and import the kernel from here;
+only transport loss permits reconnect.
 
 Every BuddyError subclass declares its full semantics on the class itself:
 the failure kind, the HTTP surface (status and whether the message may be
-shown to an operator) and the recovery policy. This module is the single
-source for those semantics — the HTTP layer translates through them instead
-of improvising a mapping per handler, and the runtime reads recovery from
-them instead of hard-coding which failures may reconnect or park.
+shown to an operator) and the recovery policy. The HTTP layer translates
+through those declarations instead of improvising a mapping per handler,
+and the runtime reads recovery from them instead of hard-coding which
+failures may reconnect or park.
 """
 
 from dataclasses import dataclass
@@ -63,51 +67,29 @@ class InputError(DomainError):
     semantics = ErrorSemantics(FailureKind.MALFORMED, 400, False, RecoveryPolicy.TERMINAL)
 
 
-class RuntimeTransportError(BuddyError, ConnectionError):
-    """Native transport disconnected or timed out; delivery may be uncertain."""
+class PolicyAuthorityError(DomainError):
+    """Local policy does not authorize the requested native operation.
 
-    semantics = ErrorSemantics(FailureKind.TRANSPORT, 502, False, RecoveryPolicy.RETRY)
-
-
-class RuntimeProtocolError(BuddyError, ValueError):
-    """External response violates the known protocol or execution binding."""
-
-    semantics = ErrorSemantics(FailureKind.PROTOCOL, 502, False, RecoveryPolicy.TERMINAL)
-
-
-class RuntimeAuthorityError(DomainError):
-    """A requested native operation is not authorized by local policy.
-
-    Raised both for unauthorized providers and for the catalog precondition
-    (selection submitted before discovery); the declared surface is the
-    precondition one, because its message is the operator's next action.
+    Same operator surface as the runtime catalog precondition (409,
+    exposable: the message names what policy refused), but the kind is
+    authority, not a missing precondition the operator can satisfy by
+    discovering first. The two are unrelated by inheritance: a catch naming
+    one does not cover the other.
     """
 
-    semantics = ErrorSemantics(FailureKind.PRECONDITION, 409, True, RecoveryPolicy.OPERATOR_ACTION)
+    semantics = ErrorSemantics(FailureKind.AUTHORITY, 409, True, RecoveryPolicy.OPERATOR_ACTION)
 
 
-class RuntimeRejected(BuddyError, RuntimeError):
-    """The native server explicitly rejected a request."""
-
-    semantics = ErrorSemantics(FailureKind.REJECTED, 502, False, RecoveryPolicy.TERMINAL)
-
-
-class RecoveryBlocked(BuddyError, RuntimeError):
-    """Native history is unavailable; retry cannot prove recovery."""
-
-    semantics = ErrorSemantics(FailureKind.BLOCKED, 503, False, RecoveryPolicy.PARK)
-
-
-class PlanningConflict(DomainError):
-    """The planner command is invalid or conflicts with planner state."""
+class PlanningError(DomainError):
+    """Malformed planner command at a decoding or invariant boundary."""
 
     semantics = ErrorSemantics(FailureKind.MALFORMED, 400, False, RecoveryPolicy.TERMINAL)
 
 
-class EvidenceUnavailable(BuddyError, ValueError):
-    """The native history response cannot establish turn evidence."""
+class PlanningConflict(PlanningError):
+    """The planner command conflicts with current planner or session state."""
 
-    semantics = ErrorSemantics(FailureKind.PROTOCOL, 502, False, RecoveryPolicy.TERMINAL)
+    semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
 class JobConflict(DomainError):
@@ -176,25 +158,13 @@ class TurnConflict(DomainError):
     semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
-class FactResultError(BuddyError, ValueError):
-    """A provider result is not usable within the bounded evidence contract."""
+class PushError(DomainError):
+    """Malformed browser Push subscription or endpoint."""
 
-    semantics = ErrorSemantics(FailureKind.PROTOCOL, 502, False, RecoveryPolicy.TERMINAL)
-
-
-class FactRejected(BuddyError, RuntimeError):
-    """The remote fact tool explicitly rejected its invocation."""
-
-    semantics = ErrorSemantics(FailureKind.REJECTED, 502, False, RecoveryPolicy.TERMINAL)
+    semantics = ErrorSemantics(FailureKind.MALFORMED, 400, False, RecoveryPolicy.TERMINAL)
 
 
-class FactTransportError(BuddyError, RuntimeError):
-    """The configured fact provider could not be reached or authenticated."""
+class InteractionError(DomainError):
+    """Malformed live Stop interaction decision."""
 
-    semantics = ErrorSemantics(FailureKind.TRANSPORT, 502, False, RecoveryPolicy.RETRY)
-
-
-class HookDeliveryError(BuddyError):
-    """The hook transport or its acknowledgment could not be validated."""
-
-    semantics = ErrorSemantics(FailureKind.TRANSPORT, 502, False, RecoveryPolicy.RETRY)
+    semantics = ErrorSemantics(FailureKind.MALFORMED, 400, False, RecoveryPolicy.TERMINAL)

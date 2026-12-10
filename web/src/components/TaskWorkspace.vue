@@ -73,9 +73,11 @@ const filtered = computed(() =>
     );
   }),
 );
-const group = computed(() => groups.value.find(
-  (group) => group.id === props.selected || group.jobs.some((job) => job.id === props.selected),
-));
+const group = computed(() =>
+  groups.value.find(
+    (group) => group.id === props.selected || group.jobs.some((job) => job.id === props.selected),
+  ),
+);
 const job = computed(
   () => group.value?.jobs.find((j) => j.id === selectedJob.value) ?? group.value?.jobs[0],
 );
@@ -83,9 +85,13 @@ watch(group, (value) => {
   if (!value?.jobs.some((j) => j.id === selectedJob.value))
     selectedJob.value = value?.jobs[0]?.id ?? "";
 });
-watch(() => props.selected, (id) => {
-  if (group.value?.jobs.some((job) => job.id === id)) selectedJob.value = id;
-}, { immediate: true });
+watch(
+  () => props.selected,
+  (id) => {
+    if (group.value?.jobs.some((job) => job.id === id)) selectedJob.value = id;
+  },
+  { immediate: true },
+);
 watch(
   filtered,
   (value) => {

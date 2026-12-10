@@ -11,11 +11,14 @@ def decide_continuation(
     signal: StopSignal,
     jobs: Jobs,
     *,
-    managed: bool,
     role_prompts: Mapping[str, str],
 ) -> StopReply:
-    """Use the durable ledger to authorize at most one continuation for this turn."""
-    if signal.already_continued or managed:
+    """Use the durable ledger to authorize at most one continuation for this turn.
+
+    Managed/provisioned sessions never reach here: resolve_stop splits
+    observe-only sessions off before any claim is attempted.
+    """
+    if signal.already_continued:
         return StopReply()
     job = jobs.claim(signal.session_id, JobTransport.HOOK, signal.turn_id)
     if job is None:

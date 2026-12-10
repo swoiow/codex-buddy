@@ -75,6 +75,7 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
     compositionEnabled: false,
     profilesEnabled: false,
     planningEnabled: false,
+    planningCapabilityOverride: false,
     revisionsEnabled: false,
     revision: null as RevisionState | null,
     revisionHistory: new Map<number, RevisionSnapshot>(),
@@ -129,7 +130,8 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
             manual_composition: model.compositionEnabled,
             agent_lifecycle: model.compositionEnabled,
             profile_assets: model.profilesEnabled,
-            ai_planning: model.planningEnabled && model.captureText,
+            ai_planning:
+              model.planningEnabled && (model.captureText || model.planningCapabilityOverride),
             plan_revisions: model.revisionsEnabled,
             manual_approvals: true,
             runtime_text: model.captureText,
@@ -1506,7 +1508,15 @@ test("AI planning proposal remains a draft until independent plan authorization"
   };
   await page.getByTestId("planner-refresh").click();
   await expect(page.getByTestId("planner-import")).toBeEnabled();
+  await page.getByTestId("plan-objective").fill("Different objective");
+  await expect(page.getByTestId("planner-proposal-stale")).toBeVisible();
+  await expect(page.getByTestId("planner-import")).toBeDisabled();
+  // Capture revocation must clear the still-mounted panel even with a stale capability flag.
+  model.planningCapabilityOverride = true;
   model.captureText = false;
+  await expect(page.getByTestId("planner-result")).toHaveCount(0, { timeout: 7000 });
+  await expect(page.getByTestId("planning-panel")).toBeVisible();
+  model.planningCapabilityOverride = false;
   await expect(page.getByTestId("planning-panel")).toHaveCount(0, {
     timeout: 7000,
   });
@@ -1515,6 +1525,8 @@ test("AI planning proposal remains a draft until independent plan authorization"
   await expect(page.getByTestId("planning-panel")).toBeVisible({
     timeout: 7000,
   });
+  await expect(page.getByTestId("planner-proposal")).toHaveCount(0);
+  await page.getByTestId("plan-objective").fill("Improve speaking");
   await page.getByTestId("planner-request").selectOption(item.request.id);
   await expect(page.getByTestId("planner-import")).toBeEnabled();
   await page.getByTestId("planner-import").click();
@@ -2502,6 +2514,7 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
     session_id: "native-cli",
     turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "live-stop-observation", context_digest: "fixture-digest",
   };
   model.stopInteractions = [target];
   sendEvent?.("interaction.opened", 1);
@@ -2535,6 +2548,7 @@ test("replayed Stop events cannot restore a closed window; Allow stop sends one 
   const target = {
     id: "replay-stop", session_id: "native-cli", turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "replay-stop-observation", context_digest: "fixture-digest",
   };
   model.stopInteractions = [target];
   const row = { seq: 1, source: "buddy", kind: "interaction.opened",
@@ -2571,6 +2585,7 @@ test("notification navigation requires operator authorization before exposing li
   model.stopInteractions = [{
     id: "push-stop", session_id: "native-cli", turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "push-stop-observation", context_digest: "fixture-digest",
   }];
   await page.goto("/");
   await page.getByTestId("nav-observer").click();
@@ -2590,5 +2605,64 @@ test("notification navigation requires operator authorization before exposing li
     }));
   });
   await expect(page.getByTestId("stop-target")).toHaveValue("push-stop");
+  expect(model.stopDecisions).toHaveLength(0);
+});
+
+
+test("Stop context shows only the exact verified observation and blocks conflicting text", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.interactiveEnabled = true;
+  let publish: ((events: object[]) => void) | undefined;
+  await page.routeWebSocket("**/ws/v1/events", (socket) => {
+    socket.onMessage(() => {
+      socket.send(JSON.stringify({ events: [] }));
+      publish = (events) => socket.send(JSON.stringify({ events }));
+    });
+  });
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("connections").click();
+  await page.getByTestId("observer-token").fill("fixture-read");
+  await page.getByTestId("connect-observer").click();
+  await expect.poll(() => Boolean(publish)).toBe(true);
+  await page.getByTestId("nav-tasks").click();
+  const text = "Verified assistant context";
+  const digest = await page.evaluate(async (value) => {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }, text);
+  const target = {
+    id: "context-window",
+    session_id: "native-cli",
+    turn_id: "native-turn",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+    observation_id: "verified-observation",
+    context_digest: digest,
+  };
+  const event = {
+    seq: 1,
+    id: target.observation_id,
+    source: "hook",
+    kind: "Stop",
+    session_id: target.session_id,
+    turn_id: target.turn_id,
+    at: now,
+    last_assistant_message: text,
+  };
+  model.stopInteractions = [target];
+  publish?.([event, { ...event, seq: 2, id: "other-observation", last_assistant_message: "Other" }]);
+  await expect(page.getByTestId("stop-context")).toBeVisible();
+  // Exact runtime evidence, not cosmetic UI copy.
+  expect((await page.getByTestId("stop-context").textContent())?.trim()).toBe(text);
+  await page.getByTestId("stop-prompt").fill("Continue after verified context");
+  await expect(page.getByTestId("stop-continue")).toBeEnabled();
+  model.stopInteractions = [{ ...target, observation_id: "other-observation" }];
+  publish?.([{ ...event, seq: 3, source: "buddy", kind: "interaction.opened", id: "hint" }]);
+  await expect(page.getByTestId("stop-context-mismatch")).toBeVisible();
+  await expect(page.getByTestId("stop-context")).toHaveCount(0);
+  await expect(page.getByTestId("stop-continue")).toBeDisabled();
+  await expect(page.getByTestId("stop-allow")).toBeEnabled();
   expect(model.stopDecisions).toHaveLength(0);
 });

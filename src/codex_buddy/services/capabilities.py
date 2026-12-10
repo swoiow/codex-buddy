@@ -7,6 +7,11 @@ from codex_buddy.domain.workspaces import WorkspaceCatalog, public_workspaces
 from codex_buddy.runtime.facts import FactProvider
 
 
+def ai_planning_enabled(cfg: Config, catalog: WorkspaceCatalog) -> bool:
+    """Single predicate behind the planning gate and its projection below."""
+    return bool(catalog and cfg.capture_text)
+
+
 def capabilities(
     cfg: Config,
     catalog: WorkspaceCatalog,
@@ -25,7 +30,7 @@ def capabilities(
             "manual_composition": bool(catalog),
             "agent_lifecycle": bool(catalog),
             "profile_assets": cfg.enable_write,
-            "ai_planning": bool(catalog and cfg.capture_text),
+            "ai_planning": ai_planning_enabled(cfg, catalog),
             "plan_revisions": bool(catalog),
             "manual_approvals": cfg.enable_approvals,
             "runtime_text": cfg.capture_text,

@@ -14,7 +14,6 @@ from codex_buddy.domain.approval import (
     ApprovalRequest,
 )
 from codex_buddy.domain.errors import ApprovalError
-from codex_buddy.storage.approval import ApprovalAuditRepository
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 
@@ -35,11 +34,19 @@ class PendingApproval:
 
 
 class ApprovalBroker:
-    """Own live manual decisions and delivery semantics; no database statements."""
+    """Own live manual decisions and delivery semantics; no database statements.
+
+    Thread contract: every method runs on the owning event-loop thread.
+    The synchronous methods are not thread-safe by design -- register,
+    list_pending and decide read the running loop's clock, decide and
+    abandon resolve/cancel loop futures, and all of them touch the shared
+    pending map and the loop-affine audit connection. Callers on other
+    threads must hand work to the loop instead of calling in directly.
+    """
 
     def __init__(self, store: Database, timeout: int = 120):
         """Bind the audit boundary and initialize connection-local pending requests."""
-        self.audit = ApprovalAuditRepository(store)
+        self.audit = store.approvals
         self.timeout = timeout
         self.pending: dict[str, PendingApproval] = {}
 

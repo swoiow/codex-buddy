@@ -56,8 +56,10 @@ working directories are projected from hooks. Prompt/message capture
 requires opt-in at both hook and server. The hook subprocess retains
 undelivered events in a local outbox and retries on later invocations;
 this is not guaranteed delivery. Failed deliveries remain in the outbox;
-malformed pending records are retained with an `.invalid` suffix rather
-than blocking later replay. Hook diagnostics contain no raw payload or
+malformed pending records and deterministic persistence constraint failures
+are retained with an `.invalid` suffix rather than blocking later replay.
+Transient or unclassified persistence failures retain the original `.json`
+for recovery; processing continues with other records in the current batch. Hook diagnostics contain no raw payload or
 credentials and never emit a native control response. Optional
 `server.drain_outbox=true` enables a supervised local drainer. Use only
 when Buddy and the CLI share the same trusted account and `BUDDY_OUTBOX`

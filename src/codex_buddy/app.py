@@ -2,10 +2,12 @@
 
 import asyncio
 import hmac
-from collections.abc import AsyncIterator, Callable
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from functools import partial
+from enum import StrEnum
+from functools import partial, wraps
 from uuid import UUID
 
 from beeapi import (
@@ -20,49 +22,60 @@ from beeapi import (
 )
 from cells import json
 
-from codex_buddy.config import Config
+from codex_buddy.config import Config, ConfigurationError
 from codex_buddy.domain.approval import ApprovalDecision
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.conversations import ConversationHistoryRequest
 from codex_buddy.domain.errors import BuddyError, FailureKind, InputError
 from codex_buddy.domain.events import Event, validate_hook
 from codex_buddy.domain.interaction import InteractionDecision
-from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
+from codex_buddy.domain.jobs import JobRequest, JobState
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.planning import PlanningRequest
 from codex_buddy.domain.profiles import ProfileSaveRequest
-from codex_buddy.domain.push import PushSubscription, validate_endpoint
+from codex_buddy.domain.push import PushSubscription, unsubscribe_endpoint
 from codex_buddy.domain.revision import RevisionControl, RevisionRequest
 from codex_buddy.domain.sessions import SessionAction, SessionCreateRequest
 from codex_buddy.domain.stop import StopSignal, validate_stop_wait
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.turns import TurnCommand
 from codex_buddy.domain.workspaces import select_workspace
+from codex_buddy.environment import outbox_path
 from codex_buddy.network import origin_allowed
 from codex_buddy.runtime.facts import prepare_providers, retrieve
 from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
-from codex_buddy.runtime.provisioning import provision_teams
-from codex_buddy.runtime.rpc import SupervisionState, discover_models, supervise
+from codex_buddy.runtime.rpc import discover_models
 from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.services.approval import ApprovalBroker
-from codex_buddy.services.capabilities import capabilities
+from codex_buddy.services.capabilities import ai_planning_enabled, capabilities
 from codex_buddy.services.conversations import ConversationHistory
+from codex_buddy.services.events import EventLedger
 from codex_buddy.services.evidence import TurnEvidence
-from codex_buddy.services.interaction import StopInteractions
+from codex_buddy.services.interaction import StopInteractions, resolve_stop
 from codex_buddy.services.jobs import Jobs
-from codex_buddy.services.notifications import Notifications, register_subscription
-from codex_buddy.services.outbox import drain_outbox
+from codex_buddy.services.notifications import Notifications, PushSubscriptions
+from codex_buddy.services.outbox import drain_outbox_async
 from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
 from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.services.replanning import Replanning
 from codex_buddy.services.scheduler import prepare, schedule_service
+from codex_buddy.services.sessions import ManagedSessions
 from codex_buddy.services.summary import WorkflowReports
+from codex_buddy.services.supervision import SupervisionState, provision_teams, supervise
 from codex_buddy.services.team import submit_team
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.outbox import outbox_path
 from codex_buddy.wire import encode, project
 
+
+try:
+    # @AI: Optional protocol adapter, loaded once at the composition root.
+    # Absence is only an error when push is actually configured.
+    from codex_buddy.runtime.web_push import WebPush
+except ImportError:
+    WebPush = None
+
+log = logging.getLogger(__name__)
 
 BLOCKED_REASONS = {
     "history_unavailable": (
@@ -88,6 +101,10 @@ def decode_input[T](decoder: Callable[..., T], value: object) -> T:
     """Normalize external decoder failures without catching service implementation faults."""
     try:
         return decoder(value)
+    except BuddyError:
+        # Modeled failures keep their declared semantics; DomainError is a
+        # ValueError, so this must precede the malformed-input catch below.
+        raise
     except (ValueError, TypeError, KeyError) as exc:
         raise InputError("Malformed command") from exc
 
@@ -102,6 +119,83 @@ def http_error(exc: BuddyError, fallback: str) -> HTTPError:
     """
     semantics = exc.semantics
     return HTTPError(semantics.status, str(exc) if semantics.exposable else fallback)
+
+
+class Auth(StrEnum):
+    """Auth level declared for every route at registration in create_app.
+
+    The registry is the auth manifest: a route is public, hook-token or
+    read-token only where it says so, and OPERATOR must match the guard
+    decorator on the handler (register() fails startup otherwise).
+    """
+
+    OPERATOR = "operator"
+    READ = "read"
+    HOOK_TOKEN = "hook-token"
+    PUBLIC = "public"
+
+
+type Handler = Callable[[BuddyController, Request], Awaitable[object]]
+
+
+def operator_guard(handler: Handler) -> Handler:
+    """Require operator auth before the handler body runs.
+
+    For handlers with no modeled-failure surface of their own: BuddyErrors
+    keep surfacing exactly as they did before the guard was structural.
+    """
+
+    @wraps(handler)
+    async def guarded(self: BuddyController, request: Request) -> object:
+        self.operator(request)
+        return await handler(self, request)
+
+    guarded.auth_level = Auth.OPERATOR
+    return guarded
+
+
+def operator_fallback(fallback: str | tuple[str, str]) -> Callable[[Handler], Handler]:
+    """Require operator auth and translate modeled failures via http_error.
+
+    A string is the uniform fallback text; a pair is (malformed-kind text,
+    other-kind text) for handlers whose surface forks on FailureKind.
+    """
+
+    def decorate(handler: Handler) -> Handler:
+        @wraps(handler)
+        async def guarded(self: BuddyController, request: Request) -> object:
+            self.operator(request)
+            try:
+                return await handler(self, request)
+            except BuddyError as exc:
+                if isinstance(fallback, tuple):
+                    text = (
+                        fallback[0] if exc.semantics.kind is FailureKind.MALFORMED else fallback[1]
+                    )
+                else:
+                    text = fallback
+                raise http_error(exc, text) from None
+
+        guarded.auth_level = Auth.OPERATOR
+        return guarded
+
+    return decorate
+
+
+def register(
+    registrar: Callable[[Callable[..., Awaitable[object]]], object],
+    handler: Callable[..., Awaitable[object]],
+    auth: Auth,
+) -> None:
+    """Register one route under its declared auth level, failing closed.
+
+    An OPERATOR declaration requires the handler's guard decorator, and a
+    guarded handler may not be registered as anything else, so a forgotten
+    guard fails startup instead of silently publishing the route.
+    """
+    if (auth is Auth.OPERATOR) != (getattr(handler, "auth_level", None) is Auth.OPERATOR):
+        raise RuntimeError(f"Route auth declaration mismatch: {handler.__name__} as {auth}")
+    registrar(handler)
 
 
 class BuddyController:
@@ -123,16 +217,23 @@ class BuddyController:
         self.interactions: StopInteractions
         self.push = None
         if cfg.push_key_file:
-            # @AI: Load the optional protocol adapter only when explicitly configured.
-            # Missing dependencies fail startup rather than silently disabling notifications.
-            from codex_buddy.runtime.web_push import WebPush  # noqa: PLC0415
-
+            if WebPush is None:
+                # Configured push with a missing extra fails startup with a
+                # classified error rather than silently disabling it.
+                raise ConfigurationError(
+                    "Web Push is configured but the notifications extra is not installed"
+                )
             self.push = WebPush.load(cfg.push_key_file, cfg.push_subject)
         self.approvals: ApprovalBroker
         self.evidence: TurnEvidence
+        self.ledger: EventLedger
+        self.subscriptions: PushSubscriptions
+        self.sessions: ManagedSessions
         self.provisioning: ThreadProvisioning
         self.profiles: Profiles
         self.planning: Planning
+        self.replanning: Replanning
+        self.reports: WorkflowReports
 
     async def discover_provider_models(self, provider: str | None) -> tuple[ModelEntry, ...]:
         """Discover only models authorized by the configured runtime."""
@@ -146,14 +247,23 @@ class BuddyController:
         # startup (Database.initialize is idempotent); repositories never do.
         self.store.initialize()
         try:
+            # Composition root: Database constructed every repository once;
+            # services bind theirs from it, and the root injects the shared
+            # collaborators (sessions, revisions, events) explicitly. Every
+            # service below is lifespan-bound, none is built per request.
+            self.ledger = EventLedger(self.store)
+            self.subscriptions = PushSubscriptions(self.store)
             self.jobs = Jobs(self.store)
-            self.conversations = ConversationHistory(self.store)
+            self.evidence = TurnEvidence(self.store)
+            self.conversations = ConversationHistory(self.store, self.evidence)
             self.interactions = StopInteractions(
                 self.jobs, self.store.events, self.cfg.role_prompts
             )
             self.profiles = Profiles(self.store)
             self.approvals = ApprovalBroker(self.store, self.cfg.approval_timeout)
-            self.evidence = TurnEvidence(self.store)
+            self.sessions = ManagedSessions(
+                self.store, self.catalog or {}, self.cfg.app_server_url, self.cfg.model_providers
+            )
             self.provisioning = ThreadProvisioning(
                 self.store,
                 self.jobs,
@@ -161,9 +271,16 @@ class BuddyController:
                 self.catalog,
                 self.cfg.app_server_url,
                 self.cfg.model_providers,
+                sessions=self.sessions,
             )
             self.planning = Planning(
-                self.jobs, self.evidence, self.provisioning.sessions, self.profiles
+                self.jobs, self.evidence, self.sessions, self.profiles, self.store.planning
+            )
+            self.replanning = Replanning(
+                self.jobs, self.store.revisions, self.store.transaction, self.provisioning
+            )
+            self.reports = WorkflowReports(
+                self.jobs, self.evidence, self.provisioning, self.sessions, self.cfg
             )
             yield self.store
         finally:
@@ -185,13 +302,12 @@ class BuddyController:
 
     async def hook(self, request: Request) -> object:
         """Authenticate and persist a bounded native hook event."""
-        if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
-            raise HTTPError(401, "Unauthorized")
+        self.require_hook_token(request)
         try:
             event = validate_hook(await request.json(), self.cfg.capture_text)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid event") from None
-        return {"seq": self.store.events.append(event).seq}
+        return {"seq": self.ledger.append(event).seq}
 
     def operator(self, request: Request) -> None:
         """Require enabled write mode and the operator credential."""
@@ -200,14 +316,19 @@ class BuddyController:
         if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.operator_token):
             raise HTTPError(401, "Unauthorized")
 
+    def require_hook_token(self, request: Request) -> None:
+        """Require the native hook credential before any body is parsed."""
+        if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
+            raise HTTPError(401, "Unauthorized")
+
+    @operator_guard
     async def product_capabilities(self, request: Request) -> object:
         """Return the capabilities authorized for this deployment."""
-        self.operator(request)
         return capabilities(self.cfg, self.catalog, self.providers)
 
+    @operator_fallback("Model discovery failed")
     async def models(self, request: Request) -> object:
         """Discover models through the authorized runtime."""
-        self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Model discovery is not enabled")
         data = await request.json()
@@ -217,14 +338,11 @@ class BuddyController:
             or (data["provider"] is not None and not isinstance(data["provider"], str))
         ):
             raise HTTPError(400, "Specify provider or null")
-        try:
-            return project(await self.model_catalog.list(data["provider"]))
-        except BuddyError as exc:
-            raise http_error(exc, "Model discovery failed") from None
+        return project(await self.model_catalog.list(data["provider"]))
 
+    @operator_guard
     async def threads(self, request: Request) -> object:
         """Return owned live and configured thread metadata."""
-        self.operator(request)
         return {
             "threads": self.connections.list(),
             "blocked_threads": {
@@ -238,84 +356,65 @@ class BuddyController:
             "approvals_enabled": self.cfg.enable_approvals,
         }
 
+    @operator_guard
     async def managed_sessions(self, request: Request) -> object:
         """List reusable sessions and observed live state."""
-        self.operator(request)
-        return {"sessions": self.provisioning.sessions.list(self.connections.snapshots())}
+        return {"sessions": self.sessions.list(self.connections.snapshots())}
 
+    @operator_fallback("Invalid session")
     async def create_session(self, request: Request) -> object:
         """Accept an authorized reusable-session creation command."""
-        self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Reusable sessions are not enabled")
-        try:
-            command = decode_input(SessionCreateRequest.from_payload, await request.json())
-            await self.model_catalog.ensure_authorized(command.selection)
-            return self.provisioning.enqueue_session(command)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid session") from None
+        command = decode_input(SessionCreateRequest.from_payload, await request.json())
+        await self.model_catalog.ensure_authorized(command.selection)
+        return self.provisioning.enqueue_session(command)
 
+    @operator_fallback("Invalid history query")
     async def conversation_history(self, request: Request) -> object:
         """Read only Buddy-managed ledger history under the operator boundary."""
-        self.operator(request)
-        try:
-            query = request.query_params
-            if set(query) - {"cursor", "limit"} or any(
-                len(query.getlist(key)) != 1 for key in query
-            ):
-                raise InputError("Invalid history query")
-            command = ConversationHistoryRequest.from_params(
-                request.params["session_id"], query.get("limit", "30"), query.get("cursor")
-            )
-            page = self.conversations.read(command, capture_text=self.cfg.capture_text)
-            if page is None:
-                raise HTTPError(404, "Unknown managed session")
-            return project(page)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid history query") from None
+        query = request.query_params
+        if set(query) - {"cursor", "limit"} or any(len(query.getlist(key)) != 1 for key in query):
+            raise InputError("Invalid history query")
+        command = ConversationHistoryRequest.from_params(
+            request.params["session_id"], query.get("limit", "30"), query.get("cursor")
+        )
+        page = self.conversations.read(command, capture_text=self.cfg.capture_text)
+        if page is None:
+            raise HTTPError(404, "Unknown managed session")
+        return project(page)
 
+    @operator_fallback(
+        ("Invalid or unknown session lifecycle action", "Blocked session lifecycle action")
+    )
     async def session_lifecycle(self, request: Request) -> object:
         """Apply an explicit session lifecycle transition."""
-        self.operator(request)
-        try:
-            data = await request.json()
-            key = request.params["session_id"]
-            record = self.provisioning.sessions.view(key)
-            if not record:
-                raise InputError()
-            live = next(
-                (
-                    item
-                    for item in self.connections.snapshots()
-                    if item.thread_id == record.thread_id
-                ),
-                None,
-            )
-            match data:
-                case {"action": str(action), **unexpected} if not unexpected:
-                    return self.provisioning.sessions.transition(
-                        decode_input(UUID, key), decode_input(SessionAction, action), live
-                    )
-                case _:
-                    raise InputError("Invalid lifecycle action")
-        except BuddyError as exc:
-            fallback = (
-                "Invalid or unknown session lifecycle action"
-                if exc.semantics.kind is FailureKind.MALFORMED
-                else "Blocked session lifecycle action"
-            )
-            raise http_error(exc, fallback) from None
+        data = await request.json()
+        key = request.params["session_id"]
+        record = self.sessions.view(key)
+        if not record:
+            raise InputError()
+        live = next(
+            (item for item in self.connections.snapshots() if item.thread_id == record.thread_id),
+            None,
+        )
+        match data:
+            case {"action": str(action), **unexpected} if not unexpected:
+                return self.sessions.transition(
+                    decode_input(UUID, key), decode_input(SessionAction, action), live
+                )
+            case _:
+                raise InputError("Invalid lifecycle action")
 
+    @operator_guard
     async def turn_control(self, request: Request) -> object:
         """Steer or interrupt the exact observed active turn."""
-        self.operator(request)
+        # @AI: Sole inner-except exception: this fallback forks on status,
+        # not kind, so it cannot ride @operator_fallback's kind pair.
         try:
             data = await request.json()
             command = TurnCommand.from_payload(data)
-            if self.provisioning.sessions.owns(
-                command.thread_id
-            ) and not self.provisioning.sessions.eligible(command.thread_id):
-                raise InputError("Session is not available")
+            self.provisioning.require_turn_control_eligible(command.thread_id)
             await control_turn(self.connections, command)
         except BuddyError as exc:
             fallback = (
@@ -326,9 +425,9 @@ class BuddyController:
             raise http_error(exc, fallback) from None
         return {"status": "acknowledged"}
 
+    @operator_guard
     async def turn_evidence(self, request: Request) -> object:
         """Return captured evidence for an authorized terminal turn."""
-        self.operator(request)
         data = await request.json()
         if not isinstance(data, dict):
             raise HTTPError(400, "Invalid evidence lookup")
@@ -342,82 +441,63 @@ class BuddyController:
             raise HTTPError(404, "No observed terminal turn")
         return result
 
+    @operator_guard
     async def approval_list(self, request: Request) -> object:
         """Return pending approvals and durable audit metadata."""
-        self.operator(request)
         return {
             "pending": self.approvals.list_pending(),
             "history": project(self.approvals.history()),
         }
 
+    @operator_fallback("Invalid or expired approval")
     async def approval_decide(self, request: Request) -> object:
         """Record an authorized native approval decision."""
-        self.operator(request)
         if not self.cfg.enable_approvals:
             raise HTTPError(403, "Manual approval mode disabled")
-        try:
-            data = await request.json()
-            match data:
-                case {
-                    "id": str(approval_id),
-                    "digest": str(digest),
-                    "decision": str(decision),
-                    **unexpected,
-                } if not unexpected:
-                    self.approvals.decide(
-                        approval_id, digest, decode_input(ApprovalDecision, decision)
-                    )
-                case _:
-                    raise InputError("Invalid approval decision payload")
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid or expired approval") from None
+        data = await request.json()
+        match data:
+            case {
+                "id": str(approval_id),
+                "digest": str(digest),
+                "decision": str(decision),
+                **unexpected,
+            } if not unexpected:
+                self.approvals.decide(approval_id, digest, decode_input(ApprovalDecision, decision))
+            case _:
+                raise InputError("Invalid approval decision payload")
         return {"status": "decision_recorded"}
 
+    @operator_guard
     async def list_jobs(self, request: Request) -> object:
         """Return the bounded job ledger projection."""
-        self.operator(request)
         return {"jobs": self.jobs.list()}
 
+    @operator_fallback(("Invalid job or target", "Job identity, dependency or state conflict"))
     async def enqueue(self, request: Request) -> object:
         """Authorize and enqueue a standalone job."""
-        self.operator(request)
-        try:
-            data = input_record(await request.json())
-            command = decode_input(JobRequest.from_payload, data)
-            if command.workflow is not None or "workflow" in data:
-                raise InputError("Use the team endpoint")
-            if command.transport is JobTransport.APP_SERVER:
-                if command.session in self.cfg.managed_threads:
-                    role_thread = dict(self.cfg.role_threads).get(command.role)
-                    if role_thread and command.session != role_thread:
-                        raise InputError("Role binding changed")
-                elif not self.provisioning.sessions.eligible(command.session):
-                    raise InputError("Session not available")
-            elif command.session in self.cfg.managed_threads or self.provisioning.owns(
-                command.session
-            ):
-                raise InputError("Hook cannot target a managed thread")
-            return self.jobs.enqueue(command)
-        except BuddyError as exc:
-            fallback = (
-                "Invalid job or target"
-                if exc.semantics.kind is FailureKind.MALFORMED
-                else "Job identity, dependency or state conflict"
-            )
-            raise http_error(exc, fallback) from None
+        data = input_record(await request.json())
+        command = decode_input(JobRequest.from_payload, data)
+        return self.provisioning.enqueue_standalone(
+            command,
+            workflow_declared="workflow" in data,
+            managed_threads=self.cfg.managed_threads,
+            role_threads=dict(self.cfg.role_threads),
+        )
 
+    @operator_guard
     async def facts(self, request: Request) -> object:
         """List deployment-owned fact provider identities."""
-        self.operator(request)
         return {
             "providers": [
                 {"name": name, "tool": spec.tool} for name, spec in self.providers.items()
             ]
         }
 
+    @operator_fallback(
+        ("Invalid fact arguments", "Fact retrieval failed; check local configuration and provider")
+    )
     async def fact(self, request: Request) -> object:
         """Retrieve a bounded result from one authorized provider."""
-        self.operator(request)
         name = request.params["provider"]
         spec = self.providers.get(name)
         if not spec:
@@ -434,245 +514,195 @@ class BuddyController:
             raise HTTPError(429, "Fact retrieval busy") from None
         try:
             return project(await retrieve(name, spec, arguments))
-        except BuddyError as exc:
-            fallback = (
-                "Invalid fact arguments"
-                if exc.semantics.kind is FailureKind.MALFORMED
-                else "Fact retrieval failed; check local configuration and provider"
-            )
-            raise http_error(exc, fallback) from None
         finally:
             self.fact_slots.release()
 
+    @operator_guard
     async def dynamic_teams(self, request: Request) -> object:
         """Return dynamic workflow preparation state."""
-        self.operator(request)
         return {"enabled": bool(self.catalog), "workflows": self.provisioning.list()}
 
+    @operator_fallback("Invalid dynamic workflow or capacity exceeded")
     async def dynamic_team(self, request: Request) -> object:
         """Authorize a dynamic workflow and its runtime selection."""
-        self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Dynamic teams are not enabled")
-        try:
-            data = input_record(await request.json())
-            workspace = select_workspace(self.catalog, data)
-            selection = decode_input(ModelSelection.from_payload, data.pop("selection", {}))
-            self.model_catalog.authorize(selection)
-            manifest = decode_input(WorkflowManifest.from_payload, data)
-            return self.provisioning.enqueue(manifest, workspace, selection)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid dynamic workflow or capacity exceeded") from None
+        data = input_record(await request.json())
+        workspace, selection = self.authorized_selection(data)
+        manifest = decode_input(WorkflowManifest.from_payload, data)
+        return self.provisioning.enqueue(manifest, workspace, selection)
 
+    @operator_guard
     async def list_profiles(self, request: Request) -> object:
         """Return reusable role and team profile metadata."""
-        self.operator(request)
         return {"profiles": project(self.profiles.list())}
 
+    @operator_fallback("Invalid profile identity")
     async def read_profile(self, request: Request) -> object:
         """Return the current revision of a profile."""
-        self.operator(request)
-        try:
-            result = self.profiles.get(decode_input(UUID, request.params["profile_id"]))
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid profile identity") from None
+        result = self.profiles.get(decode_input(UUID, request.params["profile_id"]))
         if result is None:
             raise HTTPError(404, "Unknown profile")
         return project(result)
 
+    @operator_fallback("Invalid profile revision")
     async def read_profile_revision(self, request: Request) -> object:
         """Return an exact immutable profile revision."""
-        self.operator(request)
-        try:
-            revision = decode_input(int, request.params["revision"])
-            result = self.profiles.get(decode_input(UUID, request.params["profile_id"]), revision)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid profile revision") from None
+        revision = decode_input(int, request.params["revision"])
+        result = self.profiles.get(decode_input(UUID, request.params["profile_id"]), revision)
         if result is None:
             raise HTTPError(404, "Unknown profile revision")
         return project(result)
 
+    @operator_fallback(
+        ("Invalid profile", "Profile conflict or capacity exceeded; reload before editing")
+    )
     async def save_profile(self, request: Request) -> object:
         """Save an explicitly authorized profile revision."""
-        self.operator(request)
-        try:
-            command = decode_input(ProfileSaveRequest.from_payload, await request.json())
-            return project(self.profiles.save(command))
-        except BuddyError as exc:
-            fallback = (
-                "Invalid profile or capacity exceeded"
-                if exc.semantics.kind is FailureKind.MALFORMED
-                else "Profile revision conflict; reload before editing"
-            )
-            raise http_error(exc, fallback) from None
+        command = decode_input(ProfileSaveRequest.from_payload, await request.json())
+        return project(self.profiles.save(command))
 
-    def planner_access(self, request: Request) -> None:
-        """Require planning capability and capture authority."""
-        self.operator(request)
-        if not self.catalog or not self.cfg.capture_text:
+    def authorized_selection(self, data: dict[str, object]) -> tuple[str, ModelSelection | None]:
+        """Resolve the workspace and authorize the declared model selection.
+
+        Consumes the ``selection`` member so the remaining payload decodes as
+        the manifest or plan alone; check order matches the handlers this
+        was extracted from (workspace, selection decode, authorization).
+        """
+        workspace = select_workspace(self.catalog, data)
+        selection = decode_input(ModelSelection.from_payload, data.pop("selection", {}))
+        self.model_catalog.authorize(selection)
+        return workspace, selection
+
+    def require_planning_capability(self) -> None:
+        """Require planning capability; operator auth is the decorator's."""
+        if not ai_planning_enabled(self.cfg, self.catalog):
             raise HTTPError(403, "Planning requires an authorized workspace and text capture")
 
+    @operator_guard
     async def list_planning(self, request: Request) -> object:
         """Return current planning requests."""
-        self.planner_access(request)
+        self.require_planning_capability()
         return {"requests": self.planning.list()}
 
+    @operator_fallback(
+        ("Invalid planning request", "Planning request conflicts with current state or capacity")
+    )
     async def start_planning(self, request: Request) -> object:
         """Enqueue a bounded non-executable planning request."""
-        self.planner_access(request)
-        try:
-            command = decode_input(PlanningRequest.from_payload, await request.json())
-            return self.planning.enqueue(command, self.connections.snapshots())
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid planning request or session unavailable") from None
+        self.require_planning_capability()
+        command = decode_input(PlanningRequest.from_payload, await request.json())
+        return self.planning.enqueue(command, self.connections.snapshots())
 
+    @operator_fallback("Invalid planning identity")
     async def read_planning(self, request: Request) -> object:
         """Return the state of an exact planning request."""
-        self.planner_access(request)
-        try:
-            result = self.planning.read(decode_input(UUID, request.params["planning_id"]))
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid planning identity") from None
+        self.require_planning_capability()
+        result = self.planning.read(decode_input(UUID, request.params["planning_id"]))
         if result is None:
             raise HTTPError(404, "Unknown planning request")
         return result
 
+    @operator_fallback("Revision unavailable for this workflow")
     async def read_revision(self, request: Request) -> object:
         """Return the current effective plan revision."""
-        self.operator(request)
-        try:
-            return Replanning(self.provisioning).read(
-                decode_input(UUID, request.params["workflow_id"])
-            )
-        except BuddyError as exc:
-            raise http_error(exc, "Revision unavailable for this workflow") from None
+        return self.replanning.read(decode_input(UUID, request.params["workflow_id"]))
 
+    @operator_fallback("Invalid revision identity")
     async def read_revision_history(self, request: Request) -> object:
         """Return an exact historical revision."""
-        self.operator(request)
-        try:
-            result = Replanning(self.provisioning).history(
-                decode_input(UUID, request.params["workflow_id"]),
-                decode_input(int, request.params["revision"]),
-            )
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid revision identity") from None
+        result = self.replanning.history(
+            decode_input(UUID, request.params["workflow_id"]),
+            decode_input(int, request.params["revision"]),
+        )
         if result is None:
             raise HTTPError(404, "Unknown plan revision")
         return result
 
+    @operator_fallback("Revision control blocked")
     async def control_revision(self, request: Request) -> object:
         """Apply a bounded plan dispatch-control command."""
-        self.operator(request)
-        try:
-            return Replanning(self.provisioning).control(
-                decode_input(UUID, request.params["workflow_id"]),
-                decode_input(RevisionControl.from_payload, await request.json()),
-            )
-        except BuddyError as exc:
-            raise http_error(exc, "Revision control blocked") from None
+        return self.replanning.control(
+            decode_input(UUID, request.params["workflow_id"]),
+            decode_input(RevisionControl.from_payload, await request.json()),
+        )
 
+    @operator_fallback("Revision blocked by stale boundary or invalid graph")
     async def apply_revision(self, request: Request) -> object:
         """Apply an authorized revision against the current boundary."""
-        self.operator(request)
-        try:
-            return Replanning(self.provisioning).apply(
-                decode_input(UUID, request.params["workflow_id"]),
-                decode_input(RevisionRequest.from_payload, await request.json()),
-            )
-        except BuddyError as exc:
-            raise http_error(exc, "Revision blocked by stale boundary or invalid graph") from None
+        return self.replanning.apply(
+            decode_input(UUID, request.params["workflow_id"]),
+            decode_input(RevisionRequest.from_payload, await request.json()),
+        )
 
+    @operator_fallback("Invalid execution plan or capacity exceeded")
     async def submit_plan(self, request: Request) -> object:
         """Authorize a composed plan and its model selections."""
-        self.operator(request)
         if not self.catalog:
             raise HTTPError(403, "Adaptive composition is not enabled")
-        try:
-            data = input_record(await request.json())
-            workspace = select_workspace(self.catalog, data)
-            selection = decode_input(ModelSelection.from_payload, data.pop("selection", {}))
-            self.model_catalog.authorize(selection)
-            team = decode_input(SuperTeam.from_payload, data)
-            choices = {agent.resolve_selection(selection) for agent in team.composition.agents}
-            for choice in choices - {selection, None}:
-                self.model_catalog.authorize(choice)
-            return self.provisioning.enqueue_plan(team, workspace, selection)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid execution plan or capacity exceeded") from None
+        data = input_record(await request.json())
+        workspace, selection = self.authorized_selection(data)
+        team = decode_input(SuperTeam.from_payload, data)
+        choices = {agent.resolve_selection(selection) for agent in team.composition.agents}
+        for choice in choices - {selection, None}:
+            self.model_catalog.authorize(choice)
+        return self.provisioning.enqueue_plan(team, workspace, selection)
 
+    @operator_guard
     async def read_plan(self, request: Request) -> object:
         """Return the authorized plan snapshot."""
-        self.operator(request)
         result = self.provisioning.read_plan(request.params["workflow_id"])
         if result is None:
             raise HTTPError(404, "Unknown execution plan")
         return result
 
+    @operator_fallback("Invalid team workflow")
     async def teams(self, request: Request) -> object:
         """Submit a workflow using configured role threads."""
-        self.operator(request)
-        try:
-            data = input_record(await request.json())
-            if {"selection", "model", "provider", "modelProvider"} & data.keys():
-                raise InputError("Configured roles use their existing runtime configuration")
-            manifest = decode_input(WorkflowManifest.from_payload, data)
-            if self.provisioning.get(str(manifest.id)):
-                raise InputError("Workflow ID already used for dynamic provisioning")
-            return {"jobs": submit_team(self.jobs, self.cfg.role_threads, manifest)}
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid team workflow") from None
+        data = input_record(await request.json())
+        if {"selection", "model", "provider", "modelProvider"} & data.keys():
+            raise InputError("Configured roles use their existing runtime configuration")
+        manifest = decode_input(WorkflowManifest.from_payload, data)
+        if self.provisioning.get(str(manifest.id)):
+            raise InputError("Workflow ID already used for dynamic provisioning")
+        return {"jobs": submit_team(self.jobs, self.cfg.role_threads, manifest)}
 
+    @operator_fallback("Invalid workflow")
     async def workflow_report(self, request: Request) -> object:
         """Return the current workflow report projection."""
-        self.operator(request)
-        reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
-        try:
-            result = reports.read(decode_input(UUID, request.params["workflow_id"]))
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid workflow") from None
+        result = self.reports.read(decode_input(UUID, request.params["workflow_id"]))
         if result is None:
             raise HTTPError(404, "Unknown workflow")
         return result
 
+    @operator_fallback("Summary blocked by source acceptance or target authority")
     async def queue_summary(self, request: Request) -> object:
         """Enqueue an acceptance-gated workflow synthesis."""
-        self.operator(request)
         data = await request.json()
-        reports = WorkflowReports(self.jobs, self.evidence, self.provisioning, self.cfg)
-        try:
-            if (
-                not isinstance(data, dict)
-                or set(data) != {"session"}
-                or not isinstance(data["session"], str)
-            ):
-                raise InputError()
-            return reports.enqueue(
-                decode_input(UUID, request.params["workflow_id"]), data["session"]
-            )
-        except BuddyError as exc:
-            raise http_error(
-                exc, "Summary blocked by source acceptance or target authority"
-            ) from None
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"session"}
+            or not isinstance(data["session"], str)
+        ):
+            raise InputError()
+        return self.reports.enqueue(
+            decode_input(UUID, request.params["workflow_id"]), data["session"]
+        )
 
+    @operator_fallback(("Invalid review", "Review conflicts with current job state"))
     async def review(self, request: Request) -> object:
         """Record an explicit operator decision and evidence."""
-        self.operator(request)
         data = await request.json()
-        try:
-            match data:
-                case {"decision": str(decision), "evidence": str(evidence)}:
-                    state = decode_input(JobState, decision)
-                case _:
-                    raise InputError("Invalid job review")
-            return self.jobs.review(request.params["job_id"], state, evidence)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid review") from None
+        match data:
+            case {"decision": str(decision), "evidence": str(evidence)}:
+                state = decode_input(JobState, decision)
+            case _:
+                raise InputError("Invalid job review")
+        return self.jobs.review(request.params["job_id"], state, evidence)
 
     async def stop(self, request: Request) -> object:
         """Resolve an authenticated native Stop signal."""
-        if not matches(request.headers.get("authorization"), "Bearer " + self.cfg.hook_token):
-            raise HTTPError(401, "Unauthorized")
+        self.require_hook_token(request)
         try:
             data = await request.json()
             signal = StopSignal.from_event(data)
@@ -683,79 +713,75 @@ class BuddyController:
             validate_stop_wait(requested_wait)
         except (ValueError, TypeError):
             raise HTTPError(400, "Invalid stop event") from None
-        if (
-            not self.cfg.enable_write
-            or signal.session_id in self.cfg.managed_threads
-            or self.provisioning.owns(signal.session_id)
-        ):
-            # @AI: A successful native allow response must not discard its observation.
-            self.store.events.append(event)
-            return {}
-        seconds = min(requested_wait, self.cfg.stop_wait_seconds)
-        if not seconds or signal.already_continued:
-            return project(await self.interactions.wait(signal, 0, observation=event))
-        # @AI: Bee owns the ASGI receive channel and cancels the producer on
-        # peer disconnect. Do not wait inside the ordinary HTTP handler.
-        return StreamingResponse(
-            self.stop_stream(signal, event, seconds),
-            content_type=b"application/json",
-            watch_disconnect=True,
+        outcome = await resolve_stop(
+            self.interactions,
+            self.provisioning,
+            self.ledger,
+            signal,
+            event,
+            write_enabled=self.cfg.enable_write,
+            managed_threads=self.cfg.managed_threads,
+            requested_wait=requested_wait,
+            max_wait=self.cfg.stop_wait_seconds,
+            has_caller_timestamp=isinstance(data.get("at"), str),
         )
+        if outcome.stream_seconds:
+            # @AI: Bee owns the ASGI receive channel and cancels the producer
+            # on peer disconnect. Do not wait inside the ordinary HTTP handler.
+            return StreamingResponse(
+                self.stop_stream(signal, event, outcome.stream_seconds),
+                content_type=b"application/json",
+                watch_disconnect=True,
+            )
+        if outcome.reply is None:
+            return {}
+        return project(outcome.reply)
 
     async def stop_stream(
-        self, signal: StopSignal, event: Event, seconds: int
+        self,
+        signal: StopSignal,
+        event: Event,
+        seconds: int,
     ) -> AsyncIterator[bytes]:
         """Emit one native JSON decision under Bee's disconnect-aware response lifecycle."""
         reply = await self.interactions.wait(signal, seconds, observation=event)
         yield encode(reply).encode("utf-8")
 
+    @operator_guard
     async def push_info(self, request: Request) -> object:
         """Expose only the derived public VAPID key to authorized operators."""
-        self.operator(request)
         if self.push is None:
             raise HTTPError(403, "Web Push disabled")
         return {"public_key": self.push.public_key}
 
+    @operator_fallback(("Invalid push subscription", "Push subscription capacity exceeded"))
     async def push_subscribe(self, request: Request) -> object:
         """Register a validated browser subscription."""
-        self.operator(request)
         if self.push is None:
             raise HTTPError(403, "Web Push disabled")
-        try:
-            subscription = decode_input(PushSubscription.from_payload, await request.json())
-            register_subscription(self.store.push, subscription)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid push subscription") from None
+        subscription = decode_input(PushSubscription.from_payload, await request.json())
+        self.subscriptions.register(subscription)
         return {"status": "registered"}
 
+    @operator_fallback("Invalid push endpoint")
     async def push_unsubscribe(self, request: Request) -> object:
         """Revoke one subscription without returning any subscription credentials."""
-        self.operator(request)
-        data = await request.json()
-        match data:
-            case {"endpoint": str(endpoint), **extra} if not extra:
-                try:
-                    validate_endpoint(endpoint)
-                except ValueError:
-                    raise HTTPError(400, "Invalid push endpoint") from None
-            case _:
-                raise HTTPError(400, "Invalid push endpoint")
-        self.store.push.remove(endpoint)
+        endpoint = decode_input(unsubscribe_endpoint, await request.json())
+        self.subscriptions.remove(endpoint)
         return {"status": "removed"}
 
+    @operator_guard
     async def pending_interactions(self, request: Request) -> object:
         """Return authoritative live windows, not historical event replays."""
-        self.operator(request)
         return {"interactions": project(self.interactions.pending())}
 
+    @operator_fallback(
+        ("Invalid interaction decision", "Interaction is no longer active or already decided")
+    )
     async def decide_interaction(self, request: Request) -> object:
         """Allow an authenticated operator to resolve one exact live window."""
-        self.operator(request)
-        try:
-            command = decode_input(InteractionDecision.from_payload, await request.json())
-            self.interactions.decide(command)
-        except BuddyError as exc:
-            raise http_error(exc, "Invalid or closed interaction") from None
+        command = decode_input(InteractionDecision.from_payload, await request.json())
+        self.interactions.decide(command)
         return {"status": "decision_recorded"}
 
     async def stream(self, ws: WebSocket) -> None:
@@ -783,7 +809,7 @@ class BuddyController:
         # Read committed rows directly, so replay and live delivery share one cursor.
         # Bounded batches and send timeout isolate slow clients.
         while True:
-            batch = self.store.events.read(after)
+            batch = self.ledger.read(after)
             await asyncio.wait_for(ws.send_text(encode({"events": batch})), 5)
             if batch:
                 after = batch[-1]["seq"]
@@ -802,7 +828,7 @@ class BuddyController:
             ctx,
             status,
             owned,
-            self.store,
+            self.store.events,
             self.jobs,
             self.connections,
             self.approvals if self.cfg.enable_approvals else None,
@@ -816,7 +842,7 @@ class BuddyController:
             ctx,
             status,
             self.cfg,
-            self.store,
+            self.store.events,
             self.jobs,
             self.connections,
             self.evidence,
@@ -830,12 +856,17 @@ class BuddyController:
             raise RuntimeError("Web Push service requires a sender")
         notifications = Notifications(
             self.store.events,
-            self.store.push,
+            self.subscriptions,
             self.push,
         )
         status.started(None)
         while not ctx.stopping:
-            await notifications.tick()
+            try:
+                await notifications.tick()
+            except Exception as exc:
+                # Best-effort delivery must survive a bad tick; cancellation
+                # is a BaseException and still propagates.
+                log.warning("notification.tick_failed error=%s", type(exc).__name__)
             await ctx.wait_or_stop(0.5)
 
     async def outbox_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
@@ -843,7 +874,10 @@ class BuddyController:
         status.started(None)
         path = outbox_path()
         while not ctx.stopping:
-            drain_outbox(path, self.store.events, self.cfg.capture_text)
+            try:
+                await drain_outbox_async(path, self.store.events, self.cfg.capture_text)
+            except Exception as exc:
+                log.warning("outbox.drain_failed error=%s", type(exc).__name__)
             await ctx.wait_or_stop(2)
 
     async def scheduler(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
@@ -857,49 +891,79 @@ def create_app(config: Config | None = None) -> AsyncApp:
     controller = BuddyController(cfg)
     app = AsyncApp(max_body_bytes=128_000)
     app.resource("events")(controller.events_resource)
-    app.get("/health")(controller.health)
-    app.post("/api/v1/hooks")(controller.hook)
-    app.get("/api/v1/capabilities")(controller.product_capabilities)
-    app.post("/api/v1/models/discover")(controller.models)
-    app.get("/api/v1/threads")(controller.threads)
-    app.get("/api/v1/sessions")(controller.managed_sessions)
-    app.get("/api/v1/sessions/{session_id}/history")(controller.conversation_history)
-    app.post("/api/v1/sessions")(controller.create_session)
-    app.post("/api/v1/sessions/{session_id}/lifecycle")(controller.session_lifecycle)
-    app.post("/api/v1/turns/control")(controller.turn_control)
-    app.post("/api/v1/turns/evidence")(controller.turn_evidence)
-    app.get("/api/v1/approvals")(controller.approval_list)
-    app.post("/api/v1/approvals/decide")(controller.approval_decide)
-    app.get("/api/v1/jobs")(controller.list_jobs)
-    app.post("/api/v1/jobs")(controller.enqueue)
-    app.get("/api/v1/facts")(controller.facts)
-    app.post("/api/v1/facts/{provider}")(controller.fact)
-    app.get("/api/v1/teams/dynamic")(controller.dynamic_teams)
-    app.post("/api/v1/teams/dynamic")(controller.dynamic_team)
-    app.get("/api/v1/profiles")(controller.list_profiles)
-    app.get("/api/v1/profiles/{profile_id}")(controller.read_profile)
-    app.get("/api/v1/profiles/{profile_id}/revisions/{revision}")(controller.read_profile_revision)
-    app.post("/api/v1/profiles")(controller.save_profile)
-    app.get("/api/v1/planning")(controller.list_planning)
-    app.post("/api/v1/planning")(controller.start_planning)
-    app.get("/api/v1/planning/{planning_id}")(controller.read_planning)
-    app.get("/api/v1/plans/{workflow_id}/revision")(controller.read_revision)
-    app.get("/api/v1/plans/{workflow_id}/revisions/{revision}")(controller.read_revision_history)
-    app.post("/api/v1/plans/{workflow_id}/revision/control")(controller.control_revision)
-    app.post("/api/v1/plans/{workflow_id}/revision")(controller.apply_revision)
-    app.post("/api/v1/plans")(controller.submit_plan)
-    app.get("/api/v1/plans/{workflow_id}")(controller.read_plan)
-    app.post("/api/v1/teams")(controller.teams)
-    app.get("/api/v1/workflows/{workflow_id}/report")(controller.workflow_report)
-    app.post("/api/v1/workflows/{workflow_id}/summary")(controller.queue_summary)
-    app.post("/api/v1/jobs/{job_id}/review")(controller.review)
-    app.post("/api/v1/stop")(controller.stop)
-    app.get("/api/v1/notifications/key")(controller.push_info)
-    app.post("/api/v1/notifications/subscribe")(controller.push_subscribe)
-    app.post("/api/v1/notifications/unsubscribe")(controller.push_unsubscribe)
-    app.get("/api/v1/stop/interactions")(controller.pending_interactions)
-    app.post("/api/v1/stop/decide")(controller.decide_interaction)
-    app.websocket("/ws/v1/events")(controller.stream)
+    register(app.get("/health"), controller.health, Auth.PUBLIC)
+    register(app.post("/api/v1/hooks"), controller.hook, Auth.HOOK_TOKEN)
+    register(app.get("/api/v1/capabilities"), controller.product_capabilities, Auth.OPERATOR)
+    register(app.post("/api/v1/models/discover"), controller.models, Auth.OPERATOR)
+    register(app.get("/api/v1/threads"), controller.threads, Auth.OPERATOR)
+    register(app.get("/api/v1/sessions"), controller.managed_sessions, Auth.OPERATOR)
+    register(
+        app.get("/api/v1/sessions/{session_id}/history"),
+        controller.conversation_history,
+        Auth.OPERATOR,
+    )
+    register(app.post("/api/v1/sessions"), controller.create_session, Auth.OPERATOR)
+    register(
+        app.post("/api/v1/sessions/{session_id}/lifecycle"),
+        controller.session_lifecycle,
+        Auth.OPERATOR,
+    )
+    register(app.post("/api/v1/turns/control"), controller.turn_control, Auth.OPERATOR)
+    register(app.post("/api/v1/turns/evidence"), controller.turn_evidence, Auth.OPERATOR)
+    register(app.get("/api/v1/approvals"), controller.approval_list, Auth.OPERATOR)
+    register(app.post("/api/v1/approvals/decide"), controller.approval_decide, Auth.OPERATOR)
+    register(app.get("/api/v1/jobs"), controller.list_jobs, Auth.OPERATOR)
+    register(app.post("/api/v1/jobs"), controller.enqueue, Auth.OPERATOR)
+    register(app.get("/api/v1/facts"), controller.facts, Auth.OPERATOR)
+    register(app.post("/api/v1/facts/{provider}"), controller.fact, Auth.OPERATOR)
+    register(app.get("/api/v1/teams/dynamic"), controller.dynamic_teams, Auth.OPERATOR)
+    register(app.post("/api/v1/teams/dynamic"), controller.dynamic_team, Auth.OPERATOR)
+    register(app.get("/api/v1/profiles"), controller.list_profiles, Auth.OPERATOR)
+    register(app.get("/api/v1/profiles/{profile_id}"), controller.read_profile, Auth.OPERATOR)
+    register(
+        app.get("/api/v1/profiles/{profile_id}/revisions/{revision}"),
+        controller.read_profile_revision,
+        Auth.OPERATOR,
+    )
+    register(app.post("/api/v1/profiles"), controller.save_profile, Auth.OPERATOR)
+    register(app.get("/api/v1/planning"), controller.list_planning, Auth.OPERATOR)
+    register(app.post("/api/v1/planning"), controller.start_planning, Auth.OPERATOR)
+    register(app.get("/api/v1/planning/{planning_id}"), controller.read_planning, Auth.OPERATOR)
+    register(
+        app.get("/api/v1/plans/{workflow_id}/revision"), controller.read_revision, Auth.OPERATOR
+    )
+    register(
+        app.get("/api/v1/plans/{workflow_id}/revisions/{revision}"),
+        controller.read_revision_history,
+        Auth.OPERATOR,
+    )
+    register(
+        app.post("/api/v1/plans/{workflow_id}/revision/control"),
+        controller.control_revision,
+        Auth.OPERATOR,
+    )
+    register(
+        app.post("/api/v1/plans/{workflow_id}/revision"), controller.apply_revision, Auth.OPERATOR
+    )
+    register(app.post("/api/v1/plans"), controller.submit_plan, Auth.OPERATOR)
+    register(app.get("/api/v1/plans/{workflow_id}"), controller.read_plan, Auth.OPERATOR)
+    register(app.post("/api/v1/teams"), controller.teams, Auth.OPERATOR)
+    register(
+        app.get("/api/v1/workflows/{workflow_id}/report"), controller.workflow_report, Auth.OPERATOR
+    )
+    register(
+        app.post("/api/v1/workflows/{workflow_id}/summary"), controller.queue_summary, Auth.OPERATOR
+    )
+    register(app.post("/api/v1/jobs/{job_id}/review"), controller.review, Auth.OPERATOR)
+    register(app.post("/api/v1/stop"), controller.stop, Auth.HOOK_TOKEN)
+    register(app.get("/api/v1/notifications/key"), controller.push_info, Auth.OPERATOR)
+    register(app.post("/api/v1/notifications/subscribe"), controller.push_subscribe, Auth.OPERATOR)
+    register(
+        app.post("/api/v1/notifications/unsubscribe"), controller.push_unsubscribe, Auth.OPERATOR
+    )
+    register(app.get("/api/v1/stop/interactions"), controller.pending_interactions, Auth.OPERATOR)
+    register(app.post("/api/v1/stop/decide"), controller.decide_interaction, Auth.OPERATOR)
+    register(app.websocket("/ws/v1/events"), controller.stream, Auth.READ)
     for index, thread in enumerate(cfg.managed_threads):
         app.service(f"codex-{index}", depends_on=("events",))(
             partial(controller.codex_service, owned=replace(cfg, thread_id=thread))

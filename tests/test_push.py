@@ -8,20 +8,26 @@ from threading import Event as ThreadEvent
 from uuid import uuid4
 
 import pytest
+
+
+# cryptography ships with the optional notifications extra, not [test].
+pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.errors import PushError
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import InteractionStatus
 from codex_buddy.domain.push import (
     MAX_PUSH_SUBSCRIPTIONS,
     Delivery,
+    PushConflict,
     PushNotice,
     PushSubscription,
     notice_for,
+    unsubscribe_endpoint,
 )
-from codex_buddy.services.notifications import Notifications, register_subscription
+from codex_buddy.services.notifications import Notifications, PushSubscriptions
 from codex_buddy.storage.database import Database
 
 
@@ -46,10 +52,11 @@ def subscription(endpoint: str = "https://web.push.apple.com/test") -> PushSubsc
         "https://web.push.apple.com.evil.test/test",
         "https://web.push.apple.com@127.0.0.1/test",
         "https://web.push.apple.com:443/test",
+        "https://[broken",
     ],
 )
 def test_reject_untrusted_endpoint(endpoint: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(PushError):
         subscription(endpoint)
 
 
@@ -87,7 +94,7 @@ def test_notifications_do_not_replay_and_remove_expired_subscription() -> None:
 async def run_notifications() -> None:
     store = Database(":memory:")
     try:
-        register_subscription(store.push, subscription())
+        PushSubscriptions(store).register(subscription())
         historical = Event(
             id=uuid4(),
             source=EventSource.HOOK,
@@ -97,7 +104,7 @@ async def run_notifications() -> None:
         )
         store.events.append(historical)
         sender = ExpiredSender()
-        service = Notifications(store.events, store.push, sender)
+        service = Notifications(store.events, PushSubscriptions(store), sender)
         await service.tick()
         assert not sender.notices
         fresh = Event(
@@ -121,13 +128,13 @@ def test_subscription_capacity_is_service_policy_and_update_preserves_identity()
     store = Database(":memory:")
     try:
         for index in range(MAX_PUSH_SUBSCRIPTIONS):
-            register_subscription(store.push, subscription(f"https://web.push.apple.com/{index}"))
-        register_subscription(store.push, subscription("https://web.push.apple.com/0"))
-        with pytest.raises(JobConflict):
-            register_subscription(store.push, subscription("https://web.push.apple.com/overflow"))
+            PushSubscriptions(store).register(subscription(f"https://web.push.apple.com/{index}"))
+        PushSubscriptions(store).register(subscription("https://web.push.apple.com/0"))
+        with pytest.raises(PushConflict):
+            PushSubscriptions(store).register(subscription("https://web.push.apple.com/overflow"))
         assert len(store.push.list()) == MAX_PUSH_SUBSCRIPTIONS
         store.push.remove("https://web.push.apple.com/0")
-        register_subscription(store.push, subscription("https://web.push.apple.com/overflow"))
+        PushSubscriptions(store).register(subscription("https://web.push.apple.com/overflow"))
         assert len(store.push.list()) == MAX_PUSH_SUBSCRIPTIONS
     finally:
         store.close()
@@ -181,8 +188,8 @@ async def run_subscription_replacement() -> None:
     sender = BlockingSender()
     original = subscription()
     try:
-        register_subscription(store.push, original)
-        service = Notifications(store.events, store.push, sender)
+        PushSubscriptions(store).register(original)
+        service = Notifications(store.events, PushSubscriptions(store), sender)
         store.events.append(
             Event(
                 id=uuid4(),
@@ -196,7 +203,7 @@ async def run_subscription_replacement() -> None:
         try:
             assert await asyncio.to_thread(sender.started.wait, 2)
             replacement = replace(original, auth=key(b"b" * 16))
-            register_subscription(store.push, replacement)
+            PushSubscriptions(store).register(replacement)
             sender.release.set()
             await delivery
             assert store.push.list() == (replacement,)
@@ -215,8 +222,8 @@ async def run_cancelled_delivery() -> None:
     store = Database(":memory:")
     sender = BlockingSender()
     original = subscription()
-    register_subscription(store.push, original)
-    service = Notifications(store.events, store.push, sender)
+    PushSubscriptions(store).register(original)
+    service = Notifications(store.events, PushSubscriptions(store), sender)
     store.events.append(
         Event(
             id=uuid4(),
@@ -238,3 +245,104 @@ async def run_cancelled_delivery() -> None:
         store.close()
         sender.release.set()
         assert await asyncio.to_thread(sender.finished.wait, 2)
+
+
+def test_push_failures_are_modeled() -> None:
+    with pytest.raises(PushError):
+        PushSubscription.from_payload({"endpoint": "https://evil.example/x", "keys": {}})
+    with pytest.raises(PushError):
+        unsubscribe_endpoint({"endpoint": "https://web.push.apple.com/x", "extra": 1})
+    with pytest.raises(PushError):
+        unsubscribe_endpoint({})
+    with pytest.raises(PushError):
+        unsubscribe_endpoint({"endpoint": 42})
+    assert (
+        unsubscribe_endpoint({"endpoint": "https://web.push.apple.com/x"})
+        == "https://web.push.apple.com/x"
+    )
+
+
+def test_invalid_restored_subscription_is_skipped_and_expired(caplog) -> None:
+    store = Database(":memory:")
+    try:
+        valid = subscription()
+        PushSubscriptions(store).register(valid)
+        store.db.execute(
+            "INSERT INTO push_subscriptions(endpoint,p256dh,auth) VALUES(?,?,?)",
+            ("https://web.push.apple.com/poison", "not-a-key", "not-a-key"),
+        )
+        store.db.commit()
+        with caplog.at_level("WARNING"):
+            assert store.push.list() == (valid,)
+        assert "poison" not in caplog.text
+        # The poison row is gone, so later delivery never sees it again.
+        assert store.push.list() == (valid,)
+        rows = store.db.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0]
+        assert rows == 1
+    finally:
+        store.close()
+
+
+class FlakySender:
+    """Raise for one endpoint, expire the other; record every attempt."""
+
+    def __init__(self, failing_endpoint: str) -> None:
+        self.failing_endpoint = failing_endpoint
+        self.attempts: list[str] = []
+
+    def send(self, sub: PushSubscription, notice: PushNotice) -> Delivery:
+        self.attempts.append(sub.endpoint)
+        if sub.endpoint == self.failing_endpoint:
+            raise RuntimeError("provider exploded")
+        return Delivery.EXPIRED
+
+
+def test_sender_failure_is_isolated_and_cursor_advances() -> None:
+    asyncio.run(run_sender_failure())
+
+
+async def run_sender_failure() -> None:
+    store = Database(":memory:")
+    try:
+        failing = subscription("https://web.push.apple.com/failing")
+        expiring = subscription("https://web.push.apple.com/expiring")
+        PushSubscriptions(store).register(failing)
+        PushSubscriptions(store).register(expiring)
+        sender = FlakySender(failing.endpoint)
+        service = Notifications(store.events, PushSubscriptions(store), sender)
+        for _ in range(2):
+            store.events.append(
+                Event(
+                    id=uuid4(),
+                    source=EventSource.HOOK,
+                    kind="PermissionRequest",
+                    session_id="s",
+                    at=datetime.now(UTC).isoformat(),
+                )
+            )
+        # Neither record is lost to the sender exception, the expired
+        # subscription is still removed, and the tick does not raise.
+        await service.tick()
+        assert sender.attempts.count(failing.endpoint) == 2
+        assert sender.attempts.count(expiring.endpoint) == 1
+        assert store.push.list() == (failing,)
+        # Cursor advanced past both records: nothing is redelivered.
+        await service.tick()
+        assert len(sender.attempts) == 3
+    finally:
+        store.close()
+
+
+def test_malformed_restored_url_does_not_block_valid_subscription() -> None:
+    store = Database(":memory:")
+    try:
+        valid = subscription()
+        PushSubscriptions(store).register(valid)
+        store.db.execute(
+            "INSERT INTO push_subscriptions(endpoint,p256dh,auth) VALUES(?,?,?)",
+            ("https://[broken", valid.p256dh, valid.auth),
+        )
+        assert store.push.list() == (valid,)
+        assert store.db.execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0] == 1
+    finally:
+        store.close()

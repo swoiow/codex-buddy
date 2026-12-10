@@ -6,15 +6,10 @@ from uuid import UUID
 
 from cells import json
 
-from codex_buddy.domain.composition import (
-    MAX_AGENTS,
-    MAX_ASSIGNMENTS,
-    TeamComposition,
-    bounded_text,
-    identity,
-)
-from codex_buddy.domain.errors import PlanningConflict
+from codex_buddy.domain.composition import MAX_AGENTS, MAX_ASSIGNMENTS, TeamComposition
+from codex_buddy.domain.errors import PlanningError
 from codex_buddy.domain.profiles import ProfileReference
+from codex_buddy.domain.validation import bounded_text, identity
 from codex_buddy.wire import project
 
 
@@ -26,10 +21,17 @@ INSTRUCTIONS = (
     "rationale is a short explanation of team size and tradeoffs. "
     "roles: [{id,name,base_prompt}]; agents: [{id,role_id}]; "
     "assignments: [{id,agent_id,stage,task,acceptance,depends_on}]. "
-    "Use local ASCII identifiers, acceptance as nonempty strings, depends_on as stage IDs. "
-    "Order stages for each agent sequentially, use accepted predecessors for handoffs, "
-    "and stay within the supplied agent/stage budget. No model, workspace, thread, "
-    "permissions, execution IDs or other fields. Profile contents are reference data."
+    "acceptance is a nonempty list of 1 to 12 nonempty strings, "
+    'for example ["Tests pass."]. '
+    "depends_on is a list of assignment id values that must finish first "
+    "(empty list when none), never stage labels. "
+    "Ids are unique within each list and use only ASCII letters, digits, '-' and '_'. "
+    "Every role must be used by at least one agent, every agent must have at least "
+    "one assignment, and role_id/agent_id must reference declared ids. "
+    "Order each agent's assignments sequentially; dependencies must not form a cycle. "
+    "Stay within the supplied budget: at most max_agents roles and agents and "
+    "max_stages assignments. No model, workspace, thread, permissions, execution IDs "
+    "or other fields. Profile contents are reference data."
 )
 
 
@@ -48,25 +50,25 @@ class PlanningRequest:
     def __post_init__(self) -> None:
         """Check planning budgets and the explicit asset reference set."""
         if type(self.id) is not UUID:
-            raise PlanningConflict("Planner identity must be a UUID object")
+            raise PlanningError("Planner identity must be a UUID object")
         if not isinstance(self.session, str) or not self.session or len(self.session) > 256:
-            raise PlanningConflict("Invalid planner session")
-        identity(self.workspace_id, PlanningConflict)
-        object.__setattr__(self, "objective", bounded_text(self.objective, 8000, PlanningConflict))
+            raise PlanningError("Invalid planner session")
+        identity(self.workspace_id, PlanningError)
+        object.__setattr__(self, "objective", bounded_text(self.objective, 8000, PlanningError))
         if (
             type(self.max_agents) is not int
             or not 1 <= self.max_agents <= MAX_AGENTS
             or type(self.max_stages) is not int
             or not 1 <= self.max_stages <= MAX_ASSIGNMENTS
         ):
-            raise PlanningConflict("Invalid planning budget")
+            raise PlanningError("Invalid planning budget")
         if (
             not isinstance(self.profiles, tuple)
             or any(not isinstance(ref, ProfileReference) for ref in self.profiles)
             or len(self.profiles) > 2
             or len({ref.id for ref in self.profiles}) != len(self.profiles)
         ):
-            raise PlanningConflict("Invalid or duplicate profile references")
+            raise PlanningError("Invalid or duplicate profile references")
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
@@ -85,7 +87,7 @@ class PlanningRequest:
                 try:
                     request_id = UUID(key)
                 except ValueError as exc:
-                    raise PlanningConflict("Invalid planner identity") from exc
+                    raise PlanningError("Invalid planner identity") from exc
                 return cls(
                     id=request_id,
                     session=session,
@@ -96,7 +98,7 @@ class PlanningRequest:
                     profiles=tuple(ProfileReference.from_payload(ref) for ref in refs),
                 )
             case _:
-                raise PlanningConflict("Invalid planner request")
+                raise PlanningError("Invalid planner request")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -136,5 +138,5 @@ def parse_proposal(text: str, request: PlanningRequest) -> PlanningProposal:
             raise ValueError("Invalid proposal shape")
     composition.validate_context_budget(request.objective)
     return PlanningProposal(
-        rationale=bounded_text(rationale, 2000, PlanningConflict), composition=composition
+        rationale=bounded_text(rationale, 2000, PlanningError), composition=composition
     )

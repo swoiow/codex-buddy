@@ -1,6 +1,5 @@
 """Short-lived hook reporter. No control output in observer mode."""
 
-import os
 import sys
 from http.client import HTTPException
 from urllib.parse import urlsplit
@@ -8,10 +7,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from cells import json
 
-from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
+from codex_buddy.environment import HookEnvironment
+from codex_buddy.hooks.errors import HookDeliveryError
 from codex_buddy.network import hook_base_url
-from codex_buddy.storage.outbox import outbox_path, pending_events, persist_event
+from codex_buddy.storage.outbox import pending_events, persist_event
 from codex_buddy.wire import encode
 
 
@@ -27,6 +27,7 @@ def request(
     event: Event,
     endpoint: str,
     *,
+    token: str,
     timeout: float = 0.5,
     stop_wait_seconds: int | None = None,
 ) -> object:
@@ -38,7 +39,6 @@ def request(
             target.scheme == "http" and target.hostname not in ("127.0.0.1", "::1", "localhost")
         ):
             raise ValueError("Use HTTPS outside loopback")
-        token = os.environ.get("BUDDY_HOOK_TOKEN", "")
         if not token:
             raise ValueError("Hook credential is missing")
         req = Request(
@@ -66,25 +66,35 @@ def request(
         raise HookDeliveryError("Invalid hook response") from exc
 
 
-def send(event: Event) -> bool:
+def send(event: Event, *, token: str) -> bool:
     """Submit an event and check the durable ingress acknowledgment."""
-    result = request(event, "/api/v1/hooks")
+    result = request(event, "/api/v1/hooks", token=token)
     return isinstance(result, dict) and type(result.get("seq")) is int and result["seq"] > 0
 
 
-def report(raw: object) -> None:
+def report(raw: object, environment: HookEnvironment) -> None:
     """Persist and deliver a projected event, retaining failed deliveries."""
-    event = project_hook(raw, os.getenv("BUDDY_CAPTURE_TEXT") == "1")
-    path = persist_event(event)
-    if not send(event):
+    event = project_hook(raw, environment.capture_text)
+    path = persist_event(event, environment.outbox)
+    if not send(event, token=environment.hook_token):
         raise HookDeliveryError("Missing durable hook acknowledgment")
     path.unlink(missing_ok=True)
+    # Per-event isolation: one failing stored event must not prevent later
+    # pending events in this invocation. Failures are still reported once
+    # the batch has had its chance, and failed files stay for replay.
+    failed = False
     for pending, stored in pending_events(
-        outbox_path(), capture_text=os.getenv("BUDDY_CAPTURE_TEXT") == "1"
+        environment.outbox, capture_text=environment.capture_text
     ):
-        if not send(stored):
-            raise HookDeliveryError("Missing durable replay acknowledgment")
-        pending.unlink(missing_ok=True)
+        try:
+            if not send(stored, token=environment.hook_token):
+                failed = True
+                continue
+            pending.unlink(missing_ok=True)
+        except Exception:
+            failed = True
+    if failed:
+        raise HookDeliveryError("Missing durable replay acknowledgment")
 
 
 def main() -> None:
@@ -93,7 +103,7 @@ def main() -> None:
         raw = sys.stdin.buffer.read(2_000_001)
         if len(raw) > 2_000_000:
             raise ValueError("Hook input exceeds budget")
-        report(json.loads(raw))
+        report(json.loads(raw), HookEnvironment.load())
     except (ValueError, OSError, HookDeliveryError):
         print("buddy-hook: observation unavailable", file=sys.stderr)
     except Exception as exc:

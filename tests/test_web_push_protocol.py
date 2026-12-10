@@ -5,10 +5,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-import http_ece
 import pytest
-import requests
 from cells import json
+
+
+# Optional notifications extra: a [test]-only install must still collect.
+http_ece = pytest.importorskip("http_ece")
+requests = pytest.importorskip("requests")
+pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -69,7 +73,10 @@ def make_vapid(path: Path) -> tuple[WebPush, ec.EllipticCurvePrivateKey]:
     [(201, Delivery.ACCEPTED), (302, Delivery.FAILED), (410, Delivery.EXPIRED)],
 )
 def test_push_protocol_uses_real_crypto_and_never_redirects(
-    tmp_path: Path, monkeypatch, status: int, delivery: Delivery
+    tmp_path: Path,
+    monkeypatch,
+    status: int,
+    delivery: Delivery,
 ) -> None:
     sender, vapid_private = make_vapid(tmp_path / "vapid.pem")
     browser_private = ec.generate_private_key(ec.SECP256R1())

@@ -1,25 +1,26 @@
 """SQLite reusable session persistence."""
 
+from sqlite3 import Connection
+
 from cells import json
 
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.errors import SessionConflict
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import SessionCreateRequest, SessionRecord
-from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
 
 class SessionRepository:
     """Own session persistence and its activity read model."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(self, db: Connection) -> None:
         """Bind the shared connection only.
 
         Schema and restart recovery are owned by Database.initialize() at
         startup, never by this constructor.
         """
-        self.db = store.db
+        self.db = db
 
     @staticmethod
     def restore(row) -> SessionRecord:

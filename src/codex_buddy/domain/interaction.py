@@ -6,6 +6,18 @@ from typing import Self
 from uuid import UUID
 
 from codex_buddy.domain.composition import MAX_PROMPT
+from codex_buddy.domain.errors import (
+    ErrorSemantics,
+    FailureKind,
+    InteractionError,
+    RecoveryPolicy,
+)
+
+
+class InteractionConflict(InteractionError):
+    """A valid decision conflicts with the live window's current state."""
+
+    semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
 class InteractionAction(StrEnum):
@@ -45,27 +57,34 @@ class InteractionDecision:
     def __post_init__(self) -> None:
         """Establish decision invariants for both HTTP and direct callers."""
         if type(self.id) is not UUID or type(self.action) is not InteractionAction:
-            raise ValueError("Invalid interaction identity or action")
+            raise InteractionError("Invalid interaction identity or action")
         if type(self.prompt) is not str:
-            raise ValueError("Invalid continuation prompt")
+            raise InteractionError("Invalid continuation prompt")
         if self.action is InteractionAction.STOP:
             if self.prompt:
-                raise ValueError("Stop cannot carry a prompt")
+                raise InteractionError("Stop cannot carry a prompt")
         else:
             prompt = self.prompt.strip()
             if not 0 < len(prompt) <= MAX_PROMPT:
-                raise ValueError("Invalid continuation prompt")
+                raise InteractionError("Invalid continuation prompt")
             object.__setattr__(self, "prompt", prompt)
 
     @classmethod
     def from_payload(cls, data: object) -> Self:
         """Decode the two permitted decision shapes at ingress."""
-        match data:
-            case {"id": str(key), "action": "stop", **extra} if not extra:
-                return cls(id=UUID(key), action=InteractionAction.STOP)
-            case {"id": str(key), "action": "continue", "prompt": str(prompt), **extra} if (
-                not extra
-            ):
-                return cls(id=UUID(key), action=InteractionAction.CONTINUE, prompt=prompt)
-            case _:
-                raise ValueError("Invalid interaction decision")
+        try:
+            match data:
+                case {"id": str(key), "action": "stop", **extra} if not extra:
+                    return cls(id=UUID(key), action=InteractionAction.STOP)
+                case {"id": str(key), "action": "continue", "prompt": str(prompt), **extra} if (
+                    not extra
+                ):
+                    return cls(id=UUID(key), action=InteractionAction.CONTINUE, prompt=prompt)
+                case _:
+                    raise InteractionError("Invalid interaction decision")
+        except ValueError as exc:
+            # UUID parsing is the only bare ValueError left; modeled errors
+            # (a ValueError subclass) pass through unchanged.
+            if isinstance(exc, InteractionError):
+                raise
+            raise InteractionError("Invalid interaction decision") from exc

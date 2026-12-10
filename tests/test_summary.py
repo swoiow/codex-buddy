@@ -20,10 +20,10 @@ from codex_buddy.storage.database import Database
 
 def config(database=":memory:"):
     return Config(
-        database,
-        "h" * 32,
-        "r" * 32,
-        (),
+        database=database,
+        hook_token="h" * 32,
+        read_token="r" * 32,
+        origins=(),
         enable_write=True,
         operator_token="o" * 32,
         app_server_url="ws://127.0.0.1:32008",
@@ -37,7 +37,13 @@ def context(cfg, catalog=None):
     jobs = Jobs(store)
     evidence = TurnEvidence(store)
     provision = ThreadProvisioning(store, jobs, cfg.managed_threads, catalog, cfg.app_server_url)
-    return store, jobs, evidence, provision, WorkflowReports(jobs, evidence, provision, cfg)
+    return (
+        store,
+        jobs,
+        evidence,
+        provision,
+        WorkflowReports(jobs, evidence, provision, provision.sessions, cfg),
+    )
 
 
 def manifest():
@@ -162,7 +168,7 @@ def test_failed_source_and_capture_policy():
         assert report["sources"][1]["unaccepted_dependencies"] == [a["id"]]
         assert report["sources"][0]["runtime"]["text"] is None
         enabled = WorkflowReports(
-            jobs, evidence, provision, replace(reports.cfg, capture_text=True)
+            jobs, evidence, provision, provision.sessions, replace(reports.cfg, capture_text=True)
         )
         assert (
             enabled.read(UUID(data["id"]))["sources"][0]["runtime"]["text"] == "Captured analysis"

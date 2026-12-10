@@ -4,14 +4,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from uuid import UUID
 
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
-from codex_buddy.domain.errors import (
-    RuntimeAuthorityError,
-    RuntimeProtocolError,
-    RuntimeRejected,
-    RuntimeTransportError,
-    SessionConflict,
-    WorkspaceError,
-)
+from codex_buddy.domain.errors import PolicyAuthorityError, SessionConflict, WorkspaceError
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import (
     SessionAction,
@@ -21,8 +14,12 @@ from codex_buddy.domain.sessions import (
 )
 from codex_buddy.domain.turns import LiveThread
 from codex_buddy.domain.workspaces import WorkspaceCatalog, canonical_root, resolve_workspace
+from codex_buddy.runtime.errors import (
+    RuntimeProtocolError,
+    RuntimeRejected,
+    RuntimeTransportError,
+)
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.sessions import SessionRepository
 from codex_buddy.wire import project
 
 
@@ -37,7 +34,7 @@ class ManagedSessions:
         providers: Collection[str] = (),
     ) -> None:
         """Bind the deployment authority, persistence and transaction scope."""
-        self.repository = SessionRepository(store)
+        self.repository = store.sessions
         self.transaction = store.transaction
         self.catalog = catalog
         self.runtime_url = runtime_url
@@ -67,7 +64,7 @@ class ManagedSessions:
     def _allowed(self, row: SessionRecord, allowed_roots: Collection[str] | None = None) -> bool:
         try:
             self._resolve_selection(row, allowed_roots)
-        except (SessionConflict, RuntimeAuthorityError, WorkspaceError):
+        except (SessionConflict, PolicyAuthorityError, WorkspaceError):
             return False
         return True
 
@@ -199,7 +196,7 @@ class ManagedSessions:
         for row in self.repository.by_state("queued"):
             try:
                 selection = self._resolve_selection(row, allowed_roots)
-            except (SessionConflict, RuntimeAuthorityError, WorkspaceError):
+            except (SessionConflict, PolicyAuthorityError, WorkspaceError):
                 continue
             break
         else:

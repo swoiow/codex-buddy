@@ -3,8 +3,9 @@
 from dataclasses import dataclass
 from typing import Self
 
-from codex_buddy.domain.errors import RuntimeAuthorityError, RuntimeProtocolError, WorkspaceError
+from codex_buddy.domain.errors import PolicyAuthorityError, WorkspaceError
 from codex_buddy.domain.workspaces import canonical_root
+from codex_buddy.runtime.errors import RuntimeProtocolError
 
 
 # Source: supplied Codex WebSocket API inventory, 2026-12-02.
@@ -32,7 +33,7 @@ def require_request(method: str, *, write_enabled: bool) -> None:
         return
     if write_enabled and method in WRITE_REQUESTS:
         return
-    raise RuntimeAuthorityError("App Server request is not enabled by Buddy policy")
+    raise PolicyAuthorityError("App Server request is not enabled by Buddy policy")
 
 
 @dataclass(frozen=True, slots=True)

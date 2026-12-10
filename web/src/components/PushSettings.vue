@@ -49,9 +49,11 @@ async function subscribe() {
       { endpoint: data.endpoint, keys: data.keys },
       "Push subscription registered; delivery has not been verified.",
     );
-    if (result) message.value = "Registered. Wait for a real Codex notification to verify delivery.";
+    if (result)
+      message.value = "Registered. Wait for a real Codex notification to verify delivery.";
   } catch {
-    message.value = "Push subscription failed. Check permission or add this site to the Home Screen.";
+    message.value =
+      "Push subscription failed. Check permission or add this site to the Home Screen.";
   } finally {
     busy.value = false;
   }

@@ -1,11 +1,38 @@
 /** Same-origin API; never persist or include bearer credentials in error messages. */
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number) {
-    super(apiErrorMessage(status));
+  /** Operator-exposable failure detail supplied by the backend error model. */
+  readonly serverDetail?: string;
+  constructor(status: number, serverDetail?: string) {
+    super(
+      // 401 details from this backend only ever say "Unauthorized"; the
+      // curated credential text is clearer. Every other status prefers the
+      // backend's operator-exposable detail when one was supplied, with the
+      // per-status generic text as fallback.
+      status === 401 ? "Operator credential rejected." : serverDetail || apiErrorMessage(status),
+    );
     this.name = "ApiError";
     this.status = status;
+    this.serverDetail = serverDetail;
   }
+}
+
+/** Extract the backend's public `detail` field from an error response body. */
+async function readServerDetail(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    if (
+      body !== null &&
+      typeof body === "object" &&
+      "detail" in body &&
+      typeof (body as { detail: unknown }).detail === "string" &&
+      (body as { detail: string }).detail.trim()
+    )
+      return (body as { detail: string }).detail;
+  } catch {
+    // A missing or non-JSON error body leaves the status-based message.
+  }
+  return undefined;
 }
 
 function apiErrorMessage(status: number): string {
@@ -53,7 +80,7 @@ async function request<T>(
     credentials: "same-origin",
     redirect: "error",
   });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) throw new ApiError(response.status, await readServerDetail(response));
   return response.json() as Promise<T>;
 }
 

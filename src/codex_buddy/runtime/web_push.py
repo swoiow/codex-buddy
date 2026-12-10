@@ -4,6 +4,7 @@ import base64
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import requests
 from cryptography.hazmat.primitives import serialization
@@ -11,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
+from codex_buddy.config import ConfigurationError
 from codex_buddy.domain.push import Delivery, PushNotice, PushSubscription, decode_key
 from codex_buddy.wire import encode
 
@@ -36,14 +38,19 @@ class WebPush:
     subject: str
 
     @classmethod
-    def load(cls, key_file: str, subject: str) -> "WebPush":
+    def load(cls, key_file: str, subject: str) -> Self:
         """Load a persistent private key and derive the matching public key."""
         path = Path(key_file)
-        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        try:
+            key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        except (ValueError, TypeError) as exc:
+            raise ConfigurationError(
+                "Web Push key file is not a valid unencrypted private key"
+            ) from exc
         if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(
             key.curve, ec.SECP256R1
         ):
-            raise ValueError("Web Push requires a P-256 private key")
+            raise ConfigurationError("Web Push requires a P-256 private key")
         point = key.public_key().public_bytes(
             serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
         )
@@ -87,4 +94,9 @@ class WebPush:
             return Delivery.FAILED
         except requests.RequestException:
             log.warning("Web Push transport unavailable")
+            return Delivery.FAILED
+        except Exception as exc:
+            # ECE/crypto/adapter faults outside the two classified families
+            # are a failed delivery, never a dead notification service.
+            log.warning("Web Push send failed error=%s", type(exc).__name__)
             return Delivery.FAILED

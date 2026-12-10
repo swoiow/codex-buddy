@@ -7,7 +7,7 @@ from uuid import UUID, uuid5
 
 from codex_buddy.domain.composition import MAX_ASSIGNMENTS, MAX_PROMPT, SuperTeam, dependency_order
 from codex_buddy.domain.errors import WorkflowError
-from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
+from codex_buddy.domain.roles import known_role
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -25,8 +25,7 @@ class WorkflowStep:
         if (
             not isinstance(self.id, str)
             or not 0 < len(self.id) <= 80
-            or not isinstance(self.role, str)
-            or self.role not in DEFAULT_ROLE_PROMPTS
+            or not known_role(self.role)
             or not isinstance(self.prompt, str)
             or not 0 < len(self.prompt.strip()) <= MAX_PROMPT
         ):

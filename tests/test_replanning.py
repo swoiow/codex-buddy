@@ -25,7 +25,13 @@ def context(path, root):
     evidence = TurnEvidence(store)
     catalog = {"learning": WorkspaceSpec(id="learning", path=root, label="Learning")}
     provision = ThreadProvisioning(store, jobs, catalog=catalog)
-    return store, jobs, evidence, provision, Replanning(provision)
+    return (
+        store,
+        jobs,
+        evidence,
+        provision,
+        Replanning(jobs, store.revisions, store.transaction, provision),
+    )
 
 
 def assignment(key, agent, dependencies):
@@ -187,8 +193,8 @@ def test_hold_revision_restart_and_resume_preserve_evidence(tmp_path):
             }
             accept(jobs, jobs.get(str(next_job.id)), "turn-followup")
             assert jobs.claim(first["session"], "app-server") is None
-            cfg = Config(path, "h" * 32, "r" * 32, ())
-            report = WorkflowReports(jobs, evidence, provision, cfg).read(key)
+            cfg = Config(database=path, hook_token="h" * 32, read_token="r" * 32, origins=())
+            report = WorkflowReports(jobs, evidence, provision, provision.sessions, cfg).read(key)
             assert report["source_total"] == 3
             assert report["source_state"] == "accepted"
             assert removed["id"] not in {item["job"]["id"] for item in report["sources"]}

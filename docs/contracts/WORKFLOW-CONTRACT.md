@@ -52,8 +52,17 @@ process (the server setting may also use that environment variable). The server
 uses the lesser of the request's declared wait and its configured maximum;
 legacy callers without a wait declaration retain the immediate behavior.
 The 130-second native timeout exceeds the 120-second maximum wait plus
-HTTP allowance. Existing authorized prequeued work wins. Otherwise a live
-request may receive one authenticated operator decision through
+HTTP allowance. Existing authorized prequeued work wins. Opening a live
+window otherwise requires a prior non-Stop hook observation for the session,
+a matching timezone-aware Stop timestamp no more than 300 seconds old or
+60 seconds in the future, and an unused session/turn. At most one live
+window per session and 32 overall are admitted. The window binds the exact
+committed observation ID and SHA-256 digest of its captured assistant text
+(or the empty string); conflicting event identity cannot open a window.
+The browser verifies the observed identity and digest before displaying text;
+a mismatch blocks Continue but not Allow stop. Missing captured context is
+not itself a mismatch. An admitted request may receive one authenticated
+operator decision through
 GET `/api/v1/stop/interactions` and POST `/api/v1/stop/decide` with
 `{id, action: "stop"}` or `{id, action: "continue", prompt}`.
 Interactive waits use Bee-ASGI's disconnect-aware streaming response.

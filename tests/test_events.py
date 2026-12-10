@@ -1,6 +1,8 @@
+from uuid import uuid4
+
 import pytest
 
-from codex_buddy.domain.events import project_hook, validate_hook
+from codex_buddy.domain.events import EventSource, project_hook, validate_hook
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
 
@@ -80,3 +82,53 @@ def test_validate_hook_preserves_original_timestamp():
     envelope["at"] = "2001-02-03T04:05:06+00:00"
     validated = validate_hook(envelope)
     assert validated.at == "2001-02-03T04:05:06+00:00"
+
+
+def test_append_conflict_returns_stored_original():
+    store = Database(":memory:")
+    try:
+        original = Event(
+            id=uuid4(),
+            source=EventSource.HOOK,
+            kind="SessionStart",
+            session_id="original",
+            at="2026-01-01T00:00:00+00:00",
+        )
+        impostor = Event(
+            id=original.id,
+            source=EventSource.HOOK,
+            kind="Stop",
+            session_id="impostor",
+            at="2026-01-01T00:00:01+00:00",
+        )
+        committed = store.events.append(original)
+        # Idempotent by ID, not by payload: the stored row wins verbatim.
+        assert store.events.append(impostor) == committed
+        (record,) = store.events.read_records()
+        assert record.event == original
+    finally:
+        store.close()
+
+
+def test_append_many_preserves_order_and_idempotence():
+    def observation(session_id):
+        return Event(
+            id=uuid4(),
+            source=EventSource.APP_SERVER,
+            kind="item/agentMessage/delta",
+            session_id=session_id,
+            at="2026-01-01T00:00:00+00:00",
+            delta=session_id,
+        )
+
+    first, second, third = (observation(name) for name in ("a", "b", "c"))
+    store = Database(":memory:")
+    try:
+        assert store.events.append_many([]) == 0
+        assert store.events.append_many([first, second, first]) == 2
+        assert store.events.append_many([first, third]) == 1
+        records = store.events.read_records()
+        assert [record.event.id for record in records] == [first.id, second.id, third.id]
+        assert [record.seq for record in records] == sorted(record.seq for record in records)
+    finally:
+        store.close()

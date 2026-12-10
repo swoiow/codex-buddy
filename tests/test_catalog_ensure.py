@@ -8,9 +8,9 @@ from beeapi import HTTPError
 
 from codex_buddy.app import BuddyController
 from codex_buddy.config import Config
-from codex_buddy.domain.errors import RuntimeAuthorityError, RuntimeTransportError
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.runtime.errors import CatalogPreconditionError, RuntimeTransportError
 from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
 
 
@@ -43,7 +43,7 @@ def test_ensure_discovers_once_on_a_cold_cache():
 
         models = catalog(discover)
         # The synchronous path is still fail-closed before any discovery.
-        with pytest.raises(RuntimeAuthorityError):
+        with pytest.raises(CatalogPreconditionError):
             models.authorize(SELECTION)
         await models.ensure_authorized(SELECTION)
         assert calls == ["provider-a"]
@@ -60,7 +60,7 @@ def test_ensure_still_fails_closed_when_the_model_is_not_published():
             return (ModelEntry(model="other", label="Other"),)
 
         models = catalog(discover)
-        with pytest.raises(RuntimeAuthorityError) as caught:
+        with pytest.raises(CatalogPreconditionError) as caught:
             await models.ensure_authorized(SELECTION)
         assert str(caught.value) == "Discover the selected provider/model before submitting"
 
@@ -81,10 +81,10 @@ def test_ensure_propagates_discovery_failure():
 
 def controller(tmp_path, discover) -> BuddyController:
     cfg = Config(
-        ":memory:",
-        "h" * 32,
-        "r" * 32,
-        (),
+        database=":memory:",
+        hook_token="h" * 32,
+        read_token="r" * 32,
+        origins=(),
         enable_write=True,
         operator_token=OPERATOR,
         workspaces=(WorkspaceSpec(id="project", path=str(tmp_path.resolve()), label="Project"),),

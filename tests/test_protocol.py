@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from cells import json
 
-from codex_buddy.domain.errors import RuntimeProtocolError
+from codex_buddy.runtime.errors import RuntimeProtocolError
 from codex_buddy.runtime.protocol import ThreadSnapshot, require_request, verify_readonly_thread
 from codex_buddy.runtime.rpc import Rpc
 from codex_buddy.wire import encode
@@ -36,7 +36,7 @@ def test_rejected_request_never_sends():
             pytest.fail("unauthorized RPC reached socket")
 
     async def run():
-        rpc = Rpc(Socket(), None, None, False)
+        rpc = Rpc(Socket(), None, False)
         with pytest.raises(ValueError):
             await rpc.request("turn/start", {})
         assert not rpc.pending
@@ -89,7 +89,7 @@ def test_malformed_correlated_reply_never_satisfies_request(invalid):
 
     async def scenario():
         ws = Socket()
-        rpc = Rpc(ws, None, None, False)
+        rpc = Rpc(ws, None, False)
         reader = asyncio.create_task(rpc.read())
         request = asyncio.create_task(rpc.request("initialize", {}))
         try:

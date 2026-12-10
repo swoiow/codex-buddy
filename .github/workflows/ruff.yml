@@ -139,8 +139,8 @@ jobs:
         shell: bash
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
-          # The token reaches only this step (checkout persisted none), and
-          # only for the push at the end of it.
+          # Checkout persisted no credentials. Authenticate both remote
+          # branch validation and push without writing a token to Git config.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           original="$(git rev-parse HEAD)"
@@ -157,6 +157,21 @@ jobs:
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Private repositories require authentication even for ls-remote.
+          # Scope the credential to Git subprocesses in this step; never put
+          # it in the remote URL, persistent config or a credential helper.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          export GIT_TERMINAL_PROMPT=0
+          export GIT_CONFIG_COUNT=3
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0=
+          export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_KEY_2=credential.helper
+          export GIT_CONFIG_VALUE_2=
+          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+
           # Do not publish stale formatting if the branch moved while Ruff ran.
           remote="$(git ls-remote --exit-code origin "refs/heads/$TARGET_BRANCH" | cut -f1)"
           if [[ "$remote" != "$original" ]]; then
@@ -164,8 +179,6 @@ jobs:
             exit 1
           fi
           git commit -m "style: apply Ruff formatting and safe lint fixes"
-          git remote set-url origin \
-            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push origin "HEAD:refs/heads/${TARGET_BRANCH}"
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
@@ -179,15 +192,31 @@ jobs:
             --config ruff.toml \
             src/codex_buddy tests
 
-      - name: Run public CI on the formatted branch
+      - name: Run CI only when no open PR owns verification
         if: steps.push.outputs.changed == 'true'
         uses: actions/github-script@v8
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
         with:
           script: |
+            const {owner, repo} = context.repo;
+            const branch = process.env.TARGET_BRANCH;
+            // Bot pushes can create PR synchronize runs (possibly requiring
+            // approval). Do not race them with a second manual CI run.
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: "open", head: owner + ":" + branch, per_page: 100
+            });
+            const open = prs.filter(pr =>
+              pr.head.repo?.full_name === owner + "/" + repo &&
+              pr.head.ref === branch
+            );
+            if (open.length) {
+              core.info("PR CI owns verification: " + open.map(pr => "#" + pr.number).join(", "));
+              return;
+            }
+            // GITHUB_TOKEN does not trigger ordinary push CI, including main.
             await github.rest.actions.createWorkflowDispatch({
-              ...context.repo, workflow_id: "ci.yml", ref: process.env.TARGET_BRANCH
+              owner, repo, workflow_id: "ci.yml", ref: branch
             });
 
       - name: Clear the consumed PR label

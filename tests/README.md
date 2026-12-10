@@ -1,5 +1,13 @@
 # Verification procedures
 
+## Unit and HTTP contract tests
+
+The conversation history suite covers stable pagination beyond the recent jobs
+window, exact-turn evidence, capture redaction, cursor isolation and HTTP
+authorization. Hook tests cover conflicting observation identities; outbox
+recovery distinguishes deterministic constraints from retryable or unknown
+storage failures. Push restoration isolates malformed stored endpoints.
+
 ## Browser behavior tests
 
 With Node.js >=24.19.0 <25, from web/, run `npm install`, `npm run build`,
@@ -15,8 +23,8 @@ controls, reusable session lifecycle, conversation pagination and scroll retenti
 review of older jobs, same-thread message queueing, capture revocation, and
 phone-sized conversation, task, approval, composition and revision controls.
 Interactive Stop fixtures also cover authenticated live-window refresh, exact
-operator decisions, replay rejection, ledger reconciliation and notification
-navigation. The root page defaults to Tasks; Conversations is explicitly selected.
+operator decisions, replay rejection, verified context and mismatch gating,
+ledger reconciliation and notification navigation. The root page defaults to Tasks; Conversations is explicitly selected.
 These tests do not prove compatibility with a real Bee-ASGI or Codex runtime.
 
 ## Browser contract integration
