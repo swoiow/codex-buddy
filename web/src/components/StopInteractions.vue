@@ -4,6 +4,7 @@ import { useOperatorStore } from "../stores/operator";
 import { useObserverStore } from "../stores/observer";
 import type { StopInteraction } from "../types/operator";
 
+const emit = defineEmits<{ review: [id: string] }>();
 const operator = useOperatorStore();
 const observer = useObserverStore();
 const now = ref(Date.now());
@@ -13,6 +14,9 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const active = computed(() =>
   operator.interactions.filter((item) => Date.parse(item.expires_at) > now.value),
 );
+const unresolved = computed(() => operator.jobs.filter(
+  (job) => job.transport === "hook" && job.state === "uncertain",
+));
 const target = computed(() => active.value.find((item) => item.id === selected.value));
 const remaining = computed(() =>
   target.value ? Math.max(0, Math.ceil((Date.parse(target.value.expires_at) - now.value) / 1000)) : 0,
@@ -65,6 +69,14 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
     data-testid="stop-interactions">
     <h2 class="title">CLI interaction</h2>
     <p class="help">A live Stop hook can accept one instruction. An expired hook cannot wake an idle CLI.</p>
+    <div v-if="unresolved.length" class="grid gap-2" data-testid="stop-reconciliation">
+      <p class="help">Verify previous CLI delivery before another continuation. Never retry an
+        uncertain instruction automatically.</p>
+      <button v-for="job in unresolved" :key="job.id" class="btn min-w-0"
+        :data-testid="'stop-review-' + job.id" @click="emit('review', job.id)">
+        Review {{ job.session.slice(0, 12) }} / {{ job.id.slice(0, 8) }}
+      </button>
+    </div>
     <p v-if="!active.length" class="empty" data-testid="stop-empty">No live Stop requests.</p>
     <template v-if="target">
       <label class="field">

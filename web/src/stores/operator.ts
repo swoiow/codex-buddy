@@ -118,17 +118,16 @@ export const useOperatorStore = defineStore("operator", () => {
       if (!valid() || !connection.writeEnabled) return false;
       const threads = await get<ThreadSnapshot>("threads");
       if (!valid() || !connection.writeEnabled) return false;
-      const [queue, facts, inbox, teams, managed] = await Promise.all([
+      const [queue, facts, inbox, teams, managed, live] = await Promise.all([
         get<{ jobs: Job[] }>("jobs"),
         get<{ providers: Provider[] }>("facts"),
         get<{ pending: ApprovalRequest[]; history: ApprovalRecord[] }>("approvals"),
         get<{ enabled: boolean; workflows: TeamWorkflow[] }>("teams/dynamic"),
         get<{ sessions: ManagedSession[] }>("sessions"),
+        catalog.features.interactive_stop
+          ? get<{ interactions: StopInteraction[] }>("stop/interactions")
+          : Promise.resolve({ interactions: [] }),
       ]);
-      if (!valid() || !connection.writeEnabled) return false;
-      const live = catalog.features.interactive_stop
-        ? await get<{ interactions: StopInteraction[] }>("stop/interactions")
-        : { interactions: [] };
       if (!valid() || !connection.writeEnabled) return false;
       interactions.value = live.interactions;
       capabilities.value = catalog;

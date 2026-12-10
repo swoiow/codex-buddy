@@ -88,6 +88,23 @@ watch(
     }
   },
 );
+// The stream is a change hint, never authority to submit a command.
+// Reconnect/replay and the periodic snapshot fallback share the same refresh.
+watch(
+  [() => observer.cursor, () => observer.status],
+  ([cursor, status], [previous, previousStatus]) => {
+    if (!operator.hasSession || !connection.writeEnabled ||
+        !operator.capabilities?.features.interactive_stop) return;
+    if (status === "connected" && (previousStatus !== status ||
+        observer.events.some((event) =>
+          event.seq > previous && event.seq <= cursor &&
+          event.source === "buddy" &&
+          (event.kind === "interaction.opened" || event.kind === "interaction.closed")
+        ))) {
+      void operator.refresh();
+    }
+  },
+);
 onMounted(() => {
   void connection.refresh();
   healthTimer = setInterval(() => void connection.refresh(), 4000);
@@ -288,7 +305,7 @@ onUnmounted(() => {
             class="grid gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]"
           >
             <aside class="self-start grid gap-3 xl:sticky xl:top-4">
-              <StopInteractions />
+              <StopInteractions @review="select" />
               <TaskComposer :preferred-thread="preferredThread" @queued="select" /><button
                 class="btn"
                 :disabled="!operator.canMutate"

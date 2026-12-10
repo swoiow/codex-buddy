@@ -14,6 +14,7 @@ import type {
   RevisionState,
   RevisionRequest,
   RevisionSnapshot,
+  StopInteraction,
 } from "../../src/types/operator";
 
 const credential = "fixture-operator";
@@ -56,6 +57,9 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
     decisions: [] as object[],
     failNextSubmission: false,
     hookEnabled: true,
+    interactiveEnabled: false,
+    stopInteractions: [] as StopInteraction[],
+    stopDecisions: [] as { id: string; action: string; prompt?: string }[],
     activeTurn: null as string | null,
     controls: [] as object[],
     rejectControl: false,
@@ -119,6 +123,7 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
           features: {
             static_jobs: model.staticThreads,
             hook_continuation: model.hookEnabled,
+            interactive_stop: model.interactiveEnabled,
             static_teams: model.staticThreads,
             dynamic_teams: true,
             manual_composition: model.compositionEnabled,
@@ -242,6 +247,29 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
           approvals_enabled: true,
         },
       });
+    if (path === "stop/interactions")
+      return route.fulfill({ json: { interactions: model.stopInteractions } });
+    if (path === "stop/decide") {
+      const target = model.stopInteractions.find((item) => item.id === body.id);
+      if (!target || Date.parse(target.expires_at) <= Date.now())
+        return route.fulfill({ status: 409, json: {} });
+      model.stopDecisions.push(body);
+      model.stopInteractions = model.stopInteractions.filter((item) => item.id !== body.id);
+      if (body.action === "continue") {
+        model.jobs.unshift({
+          ...jobFrom({
+            id: "fixture-hook-claim",
+            session: target.session_id,
+            transport: "hook",
+            role: "operator",
+            after_turn: target.turn_id,
+            prompt: body.prompt,
+          }),
+          state: "uncertain",
+        });
+      }
+      return route.fulfill({ json: { status: "decision_recorded" } });
+    }
     if (path === "jobs" && body) {
       model.submissions.push(body);
       const job = jobFrom(body);
@@ -2202,4 +2230,54 @@ test("stale profile edits never overwrite a newer saved asset", async ({ page })
   expect(model.profileHistory.get(original.id + ":2")).toEqual(concurrent);
   expect(model.plans).toHaveLength(0);
   expect(model.creations).toHaveLength(0);
+});
+
+
+test("mobile Stop events refresh authority and lead to explicit ledger reconciliation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const model = await fixture(page);
+  model.interactiveEnabled = true;
+  let sendEvent: ((kind: string, seq: number) => void) | undefined;
+  await page.routeWebSocket("**/ws/v1/events", (socket) => {
+    socket.onMessage(() => {
+      socket.send(JSON.stringify({ events: [] }));
+      sendEvent = (kind, seq) => socket.send(JSON.stringify({ events: [{
+        seq, source: "buddy", kind, session_id: "native-cli", turn_id: "native-turn", at: now,
+      }] }));
+    });
+  });
+  await page.goto("/");
+  await unlock(page);
+  await expect(page.getByTestId("stop-empty")).toBeVisible();
+  await page.getByTestId("connections").click();
+  await page.getByTestId("observer-token").fill("fixture-read");
+  await page.getByTestId("connect-observer").click();
+  await expect.poll(() => Boolean(sendEvent)).toBe(true);
+  await page.getByTestId("nav-tasks").click();
+  const target = {
+    id: "live-stop",
+    session_id: "native-cli",
+    turn_id: "native-turn",
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+  };
+  model.stopInteractions = [target];
+  sendEvent?.("interaction.opened", 1);
+  await expect(page.getByTestId("stop-target")).toHaveValue(target.id);
+  await expect(page.getByTestId("stop-continue")).toBeDisabled();
+  await page.getByTestId("stop-prompt").fill("Run the integration checks");
+  await page.getByTestId("stop-continue").click();
+  await expect(page.getByTestId("stop-empty")).toBeVisible();
+  expect(model.stopDecisions).toEqual([
+    { id: target.id, action: "continue", prompt: "Run the integration checks" },
+  ]);
+  await page.getByTestId("stop-review-fixture-hook-claim").click();
+  await page.getByTestId("open-review").click();
+  await expect(page.getByTestId("review-accept")).toBeDisabled();
+  await page.getByTestId("review-evidence").fill("Verified the CLI result locally");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByTestId("review-accept").click();
+  await expect(page.getByTestId("stop-reconciliation")).toHaveCount(0);
+  expect(model.reviews).toEqual([{
+    id: "fixture-hook-claim", decision: "accepted", evidence: "Verified the CLI result locally",
+  }]);
 });

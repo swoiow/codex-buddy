@@ -129,4 +129,7 @@ retry, and provider-expired subscriptions are removed. Interactive Stop opening/
 A native Stop observation is suppressed only when that particular request
 opened a window, claimed a continuation, or duplicated an existing window.
 Ordinary terminal Stop still produces a notice when no window is opened.
-Foreground WS observation is independent.
+Foreground WS observation is independent. Interactive window changes trigger
+an authenticated snapshot refresh; periodic refresh remains the fallback.
+An unresolved Hook claim links to the existing task review, requiring
+operator evidence before it can authorize a subsequent continuation.
