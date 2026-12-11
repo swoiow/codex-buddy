@@ -8,6 +8,7 @@
 # TOML file. Other BUDDY_<SETTING> variables override [server] values.
 
 [server]
+# BUDDY_CONFIG selects this file; BUDDY_<SETTING> overrides server values.
 # IDs already configured in Codex, not provider URLs or credentials.
 # model_providers = ["openai", "custom_provider"]
 # BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
