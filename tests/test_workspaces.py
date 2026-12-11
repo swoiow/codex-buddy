@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.config import Config
+from codex_buddy.config import Config, ConfigurationError
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workspaces import WorkspaceSpec, select_workspace
 from codex_buddy.services.capabilities import capabilities
@@ -20,10 +20,10 @@ def config(tmp_path):
     a.mkdir()
     b.mkdir()
     return Config(
-        ":memory:",
-        "h" * 32,
-        "r" * 32,
-        (),
+        database=":memory:",
+        hook_token="h" * 32,
+        read_token="r" * 32,
+        origins=(),
         enable_write=True,
         operator_token="o" * 32,
         app_server_url="ws://127.0.0.1:32008",
@@ -53,7 +53,7 @@ def test_catalog_authority_and_projection(tmp_path):
     unavailable = capabilities(cfg, {}, {})
     assert not unavailable["features"]["dynamic_teams"]
     assert not unavailable["features"]["reusable_threads"]
-    with pytest.raises(ValueError):
+    with pytest.raises(ConfigurationError):
         replace(cfg, enable_write=False).validated()
     with pytest.raises(ValueError):
         replace(

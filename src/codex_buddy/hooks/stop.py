@@ -4,20 +4,18 @@ Known failures allow native stop with a diagnostic; the last-resort guard
 mirrors the reporter: it logs only the fault class and still allows stop.
 """
 
-import os
 import sys
 from collections.abc import Callable
 from functools import partial
 from urllib.error import URLError
 
 from cells import json
-from cells.cli import get_env
 
-from codex_buddy.domain.errors import HookDeliveryError
 from codex_buddy.domain.events import Event, project_hook
 from codex_buddy.domain.stop import StopReply, StopSignal
+from codex_buddy.environment import HookEnvironment, stop_wait_seconds, stop_write_enabled
+from codex_buddy.hooks.errors import HookDeliveryError
 from codex_buddy.hooks.reporter import report, request
-from codex_buddy.network import STOP_WAIT
 from codex_buddy.storage.outbox import persist_event, release_observation
 from codex_buddy.wire import encode
 
@@ -27,7 +25,7 @@ def continue_once(
     *,
     enabled: bool,
     capture_text: bool = False,
-    send: Callable[[Event, str], object] = request,
+    send: Callable[[Event, str], object],
 ) -> StopReply:
     """Send an explicitly enabled first Stop signal, and decode the single response."""
     if not enabled:
@@ -38,12 +36,16 @@ def continue_once(
     return StopReply.from_response(send(project_hook(raw, capture_text), "/api/v1/stop"))
 
 
-def send_stop(event: Event, endpoint: str, *, wait: int) -> object:
+def send_stop(event: Event, endpoint: str, *, wait: int, environment: HookEnvironment) -> object:
     """Retain a failed Stop observation, but never replay a control request."""
-    pending = persist_event(event, inflight=True)
+    pending = persist_event(event, environment.outbox, inflight=True)
     try:
         response = request(
-            event, endpoint, timeout=wait + 5 if wait else 0.5, stop_wait_seconds=wait
+            event,
+            endpoint,
+            token=environment.hook_token,
+            timeout=wait + 5 if wait else 0.5,
+            stop_wait_seconds=wait,
         )
         StopReply.from_response(response)
     except (HookDeliveryError, ValueError):
@@ -65,16 +67,15 @@ def main() -> None:
         if len(raw) > 2_000_000:
             raise ValueError("Stop input exceeds budget")
         data = json.loads(raw)
-        enabled = os.getenv("BUDDY_STOP_WRITE") == "1"
-        if not enabled or StopSignal.from_native(data).already_continued:
-            report(data)
+        environment = HookEnvironment.load()
+        if not stop_write_enabled() or StopSignal.from_native(data).already_continued:
+            report(data, environment)
         else:
-            wait = STOP_WAIT.convert(get_env("BUDDY_STOP_WAIT_SECONDS", default=0))
             reply = continue_once(
                 data,
                 enabled=True,
-                capture_text=os.getenv("BUDDY_CAPTURE_TEXT") == "1",
-                send=partial(send_stop, wait=wait),
+                capture_text=environment.capture_text,
+                send=partial(send_stop, wait=stop_wait_seconds(), environment=environment),
             )
     except (ValueError, TypeError, KeyError, OSError, URLError, HookDeliveryError):
         print("buddy-stop: continuation unavailable; native stop allowed", file=sys.stderr)

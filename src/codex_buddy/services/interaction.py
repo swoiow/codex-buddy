@@ -3,31 +3,39 @@
 import asyncio
 import hashlib
 import logging
-import sqlite3
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import UUID, uuid7
 
-from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import (
     InteractionAction,
+    InteractionConflict,
     InteractionDecision,
     InteractionEvent,
     InteractionStatus,
 )
 from codex_buddy.domain.jobs import JobRequest, JobTransport
 from codex_buddy.domain.stop import StopDisposition, StopReply, StopSignal
+from codex_buddy.services.events import EventLedger
 from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.services.stop import decide_continuation
+from codex_buddy.storage.errors import StorageError
 from codex_buddy.storage.events import EventRepository
 
 
 log = logging.getLogger(__name__)
 
 MAX_ACTIVE_WINDOWS = 32
+# Enqueue wakes the exact window immediately; this fallback only bounds
+# ledger changes that arrive without an enqueue on this Jobs instance
+# (due time reached, dependency accepted, session freed, another writer).
+# It replaces the former 0.25s claim poll: at the 32-window cap that was
+# ~128 BEGIN IMMEDIATE write transactions per second on the event loop.
+FALLBACK_POLL_SECONDS = 5.0
 # Caller timestamps outside this band are forged, replayed or clock-broken;
 # the window fails closed and native Stop is simply allowed.
 MAX_OBSERVATION_AGE_SECONDS = 300
@@ -59,6 +67,9 @@ class LiveStop:
     signal: StopSignal
     deadline: float
     result: asyncio.Future[StopReply]
+    # Fresh per wait iteration; set by the enqueue listener so the waiter
+    # re-claims at once instead of polling the ledger.
+    wake: asyncio.Future[None] | None = None
 
 
 class StopInteractions:
@@ -69,13 +80,30 @@ class StopInteractions:
         jobs: Jobs,
         events: EventRepository,
         role_prompts: Mapping[str, str],
+        *,
+        fallback_poll_seconds: float = FALLBACK_POLL_SECONDS,
     ) -> None:
         """Bind the shared ledger, event repository and role prompts."""
         self.jobs = jobs
         self.events = events
         self.role_prompts = role_prompts
+        self.fallback_poll_seconds = fallback_poll_seconds
         # Keyed by exact (session, turn); at most one window per session.
         self.active: dict[tuple[str, str], LiveStop] = {}
+        jobs.on_enqueue(self._wake_for_enqueue)
+
+    def _wake_for_enqueue(self, request: JobRequest) -> None:
+        """Signal the exact waiting window; the waiter re-claims from the ledger.
+
+        Signal only: this may run inside the enqueuer's transaction, and
+        the claim itself stays the single decide-once authority. A job for
+        any other session/turn or transport wakes nobody.
+        """
+        if request.transport is not JobTransport.HOOK or request.after_turn is None:
+            return
+        item = self.active.get((request.session, request.after_turn))
+        if item is not None and item.wake is not None and not item.wake.done():
+            item.wake.set_result(None)
 
     def pending(self) -> tuple[InteractionView, ...]:
         """Project only currently actionable windows."""
@@ -88,7 +116,7 @@ class StopInteractions:
 
     def claim(self, signal: StopSignal) -> StopReply:
         """Reuse the native exact-predecessor durable claim."""
-        return decide_continuation(signal, self.jobs, managed=False, role_prompts=self.role_prompts)
+        return decide_continuation(signal, self.jobs, role_prompts=self.role_prompts)
 
     def publish(self, item: LiveStop, kind: InteractionEvent, status: InteractionStatus) -> None:
         """Persist metadata-only interaction events on the existing WS cursor."""
@@ -219,7 +247,8 @@ class StopInteractions:
         try:
             self.publish(item, InteractionEvent.OPENED, InteractionStatus.WAITING)
             while (remaining := item.deadline - monotonic()) > 0:
-                # Existing prequeue clients can still submit through the Jobs API.
+                # Existing prequeue clients can still submit through the Jobs API;
+                # their enqueue wakes this window via _wake_for_enqueue.
                 if item.result.done():
                     reply = item.result.result()
                     status = (
@@ -232,7 +261,17 @@ class StopInteractions:
                 if reply.disposition is StopDisposition.CONTINUE:
                     status = InteractionStatus.CLAIMED
                     return reply
-                await asyncio.wait((item.result,), timeout=min(0.25, remaining))
+                # No await between the claim and arming the wake, so an
+                # enqueue cannot slip between them: it either committed
+                # before the claim (and was seen) or signals this future.
+                item.wake = asyncio.get_running_loop().create_future()
+                # FIRST_COMPLETED: either a decision or an enqueue wake
+                # ends the wait; ALL_COMPLETED would sleep through the wake.
+                await asyncio.wait(
+                    (item.result, item.wake),
+                    timeout=min(self.fallback_poll_seconds, remaining),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
             if item.result.done():
                 reply = item.result.result()
                 status = (
@@ -254,7 +293,7 @@ class StopInteractions:
                 self.active.pop(key, None)
             try:
                 self.publish(item, InteractionEvent.CLOSED, status)
-            except sqlite3.Error as exc:
+            except StorageError as exc:
                 # The live authority is revoked regardless of audit persistence.
                 # Never mask cancellation or suppress an already durably claimed reply.
                 log.error(
@@ -268,7 +307,7 @@ class StopInteractions:
         """Resolve the exact live window, never a replayed or expired one."""
         item = next((live for live in self.active.values() if live.view.id == command.id), None)
         if item is None or item.result.done() or item.deadline <= monotonic():
-            raise JobConflict("Interaction is no longer active")
+            raise InteractionConflict("Interaction is no longer active")
         if command.action is InteractionAction.STOP:
             item.result.set_result(StopReply())
             return
@@ -276,7 +315,7 @@ class StopInteractions:
         existing = self.claim(item.signal)
         if existing.disposition is StopDisposition.CONTINUE:
             item.result.set_result(existing)
-            raise JobConflict("A queued continuation already won this interaction")
+            raise InteractionConflict("A queued continuation already won this interaction")
         job = JobRequest(
             id=uuid7(),
             session=item.signal.session_id,
@@ -289,5 +328,58 @@ class StopInteractions:
             reply = self.claim(item.signal)
             if reply.disposition is StopDisposition.ALLOW:
                 # Roll back the submission as well as its failed claim.
-                raise JobConflict("Continuation is blocked by the job ledger")
+                raise InteractionConflict("Continuation is blocked by the job ledger")
         item.result.set_result(reply)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StopOutcome:
+    """How the transport must answer one Stop signal.
+
+    Exactly one shape holds: ``reply`` set (answer now), ``stream_seconds``
+    positive (hold the response open for a bounded interaction window), or
+    neither (observation recorded, native allow with an empty body).
+    """
+
+    reply: StopReply | None
+    stream_seconds: int
+
+
+async def resolve_stop(
+    interactions: StopInteractions,
+    provisioning: ThreadProvisioning,
+    ledger: EventLedger,
+    signal: StopSignal,
+    event: Event,
+    *,
+    write_enabled: bool,
+    managed_threads: Collection[str],
+    requested_wait: int,
+    max_wait: int,
+    has_caller_timestamp: bool,
+) -> StopOutcome:
+    """Split one authenticated Stop signal into observe, claim or wait.
+
+    Read-only deployments and managed/provisioned threads are observe-only:
+    the observation is recorded and the native Stop is allowed. Other
+    sessions claim prequeued work immediately, or hold a bounded window
+    when the caller asked to wait and supplied a timestamp to judge
+    freshness on; zero wait still claims and records.
+    """
+    if (
+        not write_enabled
+        or signal.session_id in managed_threads
+        or provisioning.owns(signal.session_id)
+    ):
+        # @AI: A successful native allow response must not discard its observation.
+        ledger.append(event)
+        return StopOutcome(reply=None, stream_seconds=0)
+    seconds = min(requested_wait, max_wait)
+    if not has_caller_timestamp:
+        # Freshness is judged on the caller timestamp; a missing one cannot
+        # open a window.
+        seconds = 0
+    if not seconds or signal.already_continued:
+        reply = await interactions.wait(signal, 0, observation=event)
+        return StopOutcome(reply=reply, stream_seconds=0)
+    return StopOutcome(reply=None, stream_seconds=seconds)

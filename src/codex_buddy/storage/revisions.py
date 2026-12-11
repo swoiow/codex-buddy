@@ -1,6 +1,6 @@
 """SQLite immutable workflow revision persistence."""
 
-from sqlite3 import Row
+from sqlite3 import Connection, Row
 from uuid import UUID
 
 from cells import json
@@ -8,16 +8,15 @@ from cells import json
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.revision import RevisionEvidence, RevisionRecord, RevisionRequest
-from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
 
 class RevisionRepository:
     """Own the revision table, immutable snapshot serialization and row decoding."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(self, db: Connection) -> None:
         """Bind the shared connection; schema is owned by Database.initialize()."""
-        self.db = store.db
+        self.db = db
 
     @staticmethod
     def restore(row: Row) -> RevisionRecord:

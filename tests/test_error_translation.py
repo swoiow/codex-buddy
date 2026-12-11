@@ -7,17 +7,20 @@ import pytest
 from beeapi import HTTPError
 
 import codex_buddy.app as app_module
-from codex_buddy.app import BuddyController
+from codex_buddy.app import BuddyController, decode_input
 from codex_buddy.config import Config
 from codex_buddy.domain.errors import (
-    FactRejected,
     InputError,
     JobConflict,
-    RuntimeAuthorityError,
-    RuntimeTransportError,
+    PolicyAuthorityError,
     SessionConflict,
 )
 from codex_buddy.domain.workspaces import WorkspaceSpec
+from codex_buddy.runtime.errors import (
+    CatalogPreconditionError,
+    FactRejected,
+    RuntimeTransportError,
+)
 
 
 OPERATOR = "o" * 32
@@ -37,10 +40,10 @@ class StubRequest:
 
 def controller(tmp_path) -> BuddyController:
     cfg = Config(
-        ":memory:",
-        "h" * 32,
-        "r" * 32,
-        (),
+        database=":memory:",
+        hook_token="h" * 32,
+        read_token="r" * 32,
+        origins=(),
         enable_write=True,
         operator_token=OPERATOR,
         workspaces=(WorkspaceSpec(id="project", path=str(tmp_path.resolve()), label="Project"),),
@@ -70,7 +73,7 @@ SESSION_PAYLOAD = {
         # The catalog precondition is exposable: the operator sees the exact
         # next action instead of a generic 400 swallowing it (acceptance ①).
         (
-            RuntimeAuthorityError("Discover the selected provider/model before submitting"),
+            CatalogPreconditionError("Discover the selected provider/model before submitting"),
             409,
             "Discover the selected provider/model before submitting",
         ),
@@ -100,15 +103,12 @@ def test_enqueue_distinguishes_malformed_from_conflict(tmp_path, monkeypatch):
         assert caught.value.status_code == 400
         assert caught.value.detail == "Invalid job or target"
 
-        class JobsStub:
-            def enqueue(self, command):
+        class ProvisioningStub:
+            # The standalone route decision lives in provisioning now; the
+            # stub stands in for it raising the modeled conflict.
+            def enqueue_standalone(self, command, **kwargs):
                 raise JobConflict("Job identity conflict")
 
-        class ProvisioningStub:
-            def owns(self, thread):
-                return False
-
-        buddy.jobs = JobsStub()
         buddy.provisioning = ProvisioningStub()
         payload = {
             "id": str(uuid4()),
@@ -130,7 +130,7 @@ def test_enqueue_distinguishes_malformed_from_conflict(tmp_path, monkeypatch):
     [
         (RuntimeTransportError("Native connection failed"), 502, "Model discovery failed"),
         (
-            RuntimeAuthorityError("Provider is not authorized"),
+            PolicyAuthorityError("Provider is not authorized"),
             409,
             "Provider is not authorized",
         ),
@@ -178,3 +178,21 @@ def test_fact_surface_comes_from_the_model(tmp_path, monkeypatch, error, status,
         assert caught.value.detail == detail
 
     asyncio.run(scenario())
+
+
+def test_decode_input_preserves_modeled_error_identity():
+    # DomainError subclasses ValueError; a decoder raising a modeled
+    # conflict must surface as that conflict (409), not malformed (400).
+    error = JobConflict("Job identity conflict")
+    with pytest.raises(JobConflict) as caught:
+        decode_input(raising(error), {})
+    assert caught.value is error
+    assert caught.value.semantics.status == 409
+
+
+@pytest.mark.parametrize("error", [ValueError("bad"), TypeError("bad"), KeyError("bad")])
+def test_decode_input_normalizes_unmodeled_decoder_failures(error):
+    with pytest.raises(InputError) as caught:
+        decode_input(raising(error), {})
+    assert caught.value.semantics.status == 400
+    assert caught.value.__cause__ is error

@@ -1,5 +1,6 @@
 """SQLite profile revision persistence."""
 
+from sqlite3 import Connection
 from uuid import UUID
 
 from cells import json
@@ -10,16 +11,15 @@ from codex_buddy.domain.profiles import (
     ProfileRevision,
     decode_profile_content,
 )
-from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
 
 class ProfileRepository:
     """Own SQL, row restoration and the profile write transaction."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(self, db: Connection) -> None:
         """Bind the shared connection; schema is owned by Database.initialize()."""
-        self.db = store.db
+        self.db = db
 
     def list(self) -> tuple[ProfileHeader, ...]:
         """Read current headers without loading prompt bodies."""

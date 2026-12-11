@@ -3,11 +3,13 @@
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from sqlite3 import Connection
+from sqlite3 import Connection, IntegrityError
+from sqlite3 import Error as SqliteError
 
 from cells import json
 
 from codex_buddy.domain.events import Event
+from codex_buddy.storage.errors import StorageConstraintError, StorageError
 from codex_buddy.wire import encode, project
 
 
@@ -36,17 +38,58 @@ class EventRepository:
         self.transaction = transaction
 
     def append(self, event: Event) -> StoredEvent:
-        """Commit an event idempotently and return its assigned sequence."""
+        """Commit an event idempotently and return the stored observation.
+
+        @AI/HUMAN: the read-back on ID conflict is a security contract, not
+        waste: callers with caller-chosen IDs (interaction windows) compare
+        the returned stored event against what they expected, so a colliding
+        pre-existing row must be returned verbatim, never the submitted one.
+        The common fresh-ID path avoids the SELECT via RETURNING.
+        """
         body = encode(event)
+        try:
+            return self._append(event, body)
+        except IntegrityError as exc:
+            raise StorageConstraintError("Event append rejected by a storage constraint") from exc
+        except SqliteError as exc:
+            raise StorageError("Event append failed at the storage boundary") from exc
+
+    def _append(self, event: Event, body: str) -> StoredEvent:
         with self.transaction():
-            self.db.execute(
-                "INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?)",
+            row = self.db.execute(
+                "INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?) RETURNING seq",
                 (str(event.id), event.session_id, body),
-            )
+            ).fetchone()
+            if row is not None:
+                return StoredEvent(seq=row["seq"], event=event)
             row = self.db.execute(
                 "SELECT seq,body FROM events WHERE id=?", (str(event.id),)
             ).fetchone()
         return StoredEvent(seq=row["seq"], event=Event.from_record(json.loads(row["body"])))
+
+    def append_many(self, events: list[Event]) -> int:
+        """Commit a batch in one transaction, preserving arrival order.
+
+        For producer-minted IDs only (the RPC reader's delta frames): rows
+        are inserted in list order so seq order equals arrival order, and
+        no stored identity is returned, so this must not serve callers
+        whose IDs could collide with a pre-existing row. Idempotent by ID
+        like append(); returns how many rows were newly inserted.
+        """
+        rows = [(str(event.id), event.session_id, encode(event)) for event in events]
+        try:
+            return self._append_many(rows)
+        except IntegrityError as exc:
+            raise StorageConstraintError("Event append rejected by a storage constraint") from exc
+        except SqliteError as exc:
+            raise StorageError("Event append failed at the storage boundary") from exc
+
+    def _append_many(self, rows: list[tuple[str, str, str]]) -> int:
+        with self.transaction():
+            cursor = self.db.executemany(
+                "INSERT OR IGNORE INTO events(id,session,body) VALUES(?,?,?)", rows
+            )
+        return cursor.rowcount
 
     def latest_sequence(self) -> int:
         """Return the current committed cursor without replaying historical events."""

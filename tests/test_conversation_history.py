@@ -14,10 +14,8 @@ from codex_buddy.domain.evidence import HistoryProjection
 from codex_buddy.domain.jobs import JobKind, JobRequest
 from codex_buddy.domain.sessions import SessionCreateRequest
 from codex_buddy.services.conversations import ConversationHistory
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.evidence import EvidenceRepository
-from codex_buddy.storage.jobs import JobRepository
-from codex_buddy.storage.sessions import SessionRepository
 from codex_buddy.wire import project
 
 
@@ -35,7 +33,7 @@ def store():
 
 def managed_session(store, thread=None):
     key = uuid4()
-    repository = SessionRepository(store)
+    repository = store.sessions
     with store.transaction():
         repository.insert(
             SessionCreateRequest(id=key, name="Conversation", workspace_id="test"),
@@ -49,7 +47,7 @@ def managed_session(store, thread=None):
 
 def ledger_job(store, thread, index, *, created="2026-12-10T00:00:00+00:00", turn=None):
     with store.transaction():
-        job = JobRepository(store).insert(
+        job = store.jobs.insert(
             JobRequest(id=UUID(int=index), session=thread, prompt=str(uuid4())), created
         )
         store.db.execute(
@@ -68,7 +66,7 @@ def test_pagination_is_stable_beyond_recent_queue_and_equal_timestamps(store):
         store.db.execute(
             "UPDATE jobs SET role='auditor',kind='summary' WHERE id=?", (str(expected[-1]),)
         )
-    history = ConversationHistory(store)
+    history = ConversationHistory(store, TurnEvidence(store))
     request = ConversationHistoryRequest.from_params(str(key), "17")
     observed = []
     while True:
@@ -89,7 +87,7 @@ def test_newer_insert_does_not_shift_older_page_boundary(store):
     key = managed_session(store, "owned")
     old = ledger_job(store, "owned", 1, created="2026-12-09T00:00:00+00:00")
     ledger_job(store, "owned", 2)
-    history = ConversationHistory(store)
+    history = ConversationHistory(store, TurnEvidence(store))
     page = history.read(ConversationHistoryRequest.from_params(str(key), "1"), capture_text=True)
     ledger_job(store, "owned", 3, created="2026-12-11T00:00:00+00:00")
     older = history.read(
@@ -105,7 +103,7 @@ def test_exact_turn_evidence_and_capture_redaction_preserve_ledger_state(store, 
     job = ledger_job(store, "owned", 1, turn="turn")
     ledger_job(store, "owned", 2, turn="missing")
     ledger_job(store, "owned", 3)
-    evidence = EvidenceRepository(store)
+    evidence = store.evidence
     for thread, text in (("owned", str(uuid4())), ("other", str(uuid4()))):
         evidence.register(thread, "turn", "completed", True)
         evidence.complete(
@@ -122,7 +120,7 @@ def test_exact_turn_evidence_and_capture_redaction_preserve_ledger_state(store, 
         )
     with store.transaction():
         store.db.execute("UPDATE managed_sessions SET state=? WHERE id=?", (state, str(key)))
-    history = ConversationHistory(store)
+    history = ConversationHistory(store, TurnEvidence(store))
     request = ConversationHistoryRequest.from_params(str(key))
     captured = history.read(request, capture_text=True)
     redacted = history.read(request, capture_text=False)
@@ -137,7 +135,7 @@ def test_exact_turn_evidence_and_capture_redaction_preserve_ledger_state(store, 
 
 def test_unallocated_unknown_and_cross_binding_cursors(store):
     key = managed_session(store)
-    history = ConversationHistory(store)
+    history = ConversationHistory(store, TurnEvidence(store))
     empty = history.read(ConversationHistoryRequest.from_params(str(key)), capture_text=False)
     assert empty.thread_id is None and not empty.entries and empty.next_cursor is None
     assert (
@@ -181,10 +179,10 @@ def test_history_http_authority_queries_and_projection(tmp_path):
     async def scenario(enable_write):
         app = create_app(
             Config(
-                database,
-                "a" * 32,
-                "b" * 32,
-                (),
+                database=database,
+                hook_token="a" * 32,
+                read_token="b" * 32,
+                origins=(),
                 enable_write=enable_write,
                 operator_token="c" * 32,
             )

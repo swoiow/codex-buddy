@@ -4,6 +4,7 @@ import base64
 import binascii
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Self
 from uuid import UUID
 
 from cells import json
@@ -29,7 +30,7 @@ class ConversationCursor:
         return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
 
     @classmethod
-    def decode(cls, token: str) -> "ConversationCursor":
+    def decode(cls, token: str) -> Self:
         """Reject malformed or unsupported external cursor payloads."""
         if not token or len(token) > 2048:
             raise InputError("Invalid history cursor")
@@ -66,7 +67,7 @@ class ConversationHistoryRequest:
         session_id: str,
         limit: str = "30",
         cursor: str | None = None,
-    ) -> "ConversationHistoryRequest":
+    ) -> Self:
         """Decode the HTTP path and singleton query values without silent coercion."""
         try:
             key = UUID(session_id)

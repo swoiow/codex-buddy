@@ -11,6 +11,7 @@ from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.services.sessions import ManagedSessions
 from codex_buddy.wire import encode, project
 
 
@@ -68,12 +69,14 @@ class WorkflowReports:
         jobs: Jobs,
         evidence: TurnEvidence,
         provisioning: ThreadProvisioning,
+        sessions: ManagedSessions,
         cfg: Config,
     ) -> None:
         """Bind the existing ledger, evidence projection and execution authority."""
         self.jobs = jobs
         self.evidence = evidence
         self.provisioning = provisioning
+        self.sessions = sessions
         self.cfg = cfg
 
     def _entry(self, job: JobRecord, by_id: dict[UUID, JobRecord]) -> ReportEntry:
@@ -109,7 +112,7 @@ class WorkflowReports:
                     result.append(
                         SummaryTarget(session=thread, label="Configured thread " + thread[:12])
                     )
-        for session in self.provisioning.sessions.views():
+        for session in self.sessions.views():
             thread = session.thread_id
             if not session.available or thread in excluded:
                 continue

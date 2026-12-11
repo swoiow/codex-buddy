@@ -5,8 +5,9 @@ from enum import StrEnum
 from typing import Self
 from uuid import UUID
 
-from codex_buddy.domain.composition import ModelChoice, RoleContent, TeamComposition, bounded_text
+from codex_buddy.domain.composition import ModelChoice, RoleContent, TeamComposition
 from codex_buddy.domain.errors import ErrorSemantics, FailureKind, ProfileError, RecoveryPolicy
+from codex_buddy.domain.validation import bounded_text
 from codex_buddy.wire import construct_record, encode
 
 

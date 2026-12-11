@@ -24,13 +24,14 @@ class Planning:
         evidence: TurnEvidence,
         sessions: ManagedSessions,
         profiles: Profiles,
+        repository: PlanningRepository,
     ) -> None:
-        """Bind the existing ledger, repositories and business authorities."""
+        """Bind the existing ledger, repository and business authorities."""
         self.jobs = jobs
         self.evidence = evidence
         self.sessions = sessions
         self.profiles = profiles
-        self.repository = PlanningRepository(jobs.store)
+        self.repository = repository
 
     def enqueue(
         self,
@@ -113,7 +114,10 @@ class Planning:
                 runtime
                 and runtime.state == "complete"
                 and runtime.turn_status == "completed"
-                and runtime.selection == "final_answer"
+                # Some provider chains never mark phase=final_answer, so the
+                # last agent message of a completed turn is the proposal
+                # source there; parse_proposal stays the strict shape gate.
+                and runtime.selection in ("final_answer", "last_agent_message")
                 and not runtime.truncated
                 and runtime.digest
             ):

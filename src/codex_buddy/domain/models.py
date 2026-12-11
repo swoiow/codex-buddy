@@ -1,11 +1,11 @@
 """Pure model/provider identity, authority checks and protocol projection."""
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Self
 
-from codex_buddy.domain.errors import RuntimeAuthorityError, RuntimeProtocolError
+from codex_buddy.domain.errors import PolicyAuthorityError
 
 
 def validate_providers(providers):
@@ -63,7 +63,7 @@ class ModelSelection:
     def authorize(self, providers: Collection[str]) -> None:
         """Check the current deployment independently of snapshot parsing."""
         if self.provider is not None and self.provider not in providers:
-            raise RuntimeAuthorityError("Provider is not authorized")
+            raise PolicyAuthorityError("Provider is not authorized")
 
     def runtime_params(self) -> dict[str, str]:
         """Map explicit selection to Codex fields."""
@@ -76,11 +76,3 @@ class ModelSelection:
 def runtime_params(selection: ModelSelection | None) -> dict[str, str]:
     """Project the validated selection directly to the native protocol."""
     return selection.runtime_params() if selection is not None else {}
-
-
-def verify_selection(response: Mapping[str, object], selection: ModelSelection | None) -> None:
-    """Block explicit selection mismatch before attaching an execution connection."""
-    if not isinstance(response, Mapping) or any(
-        response.get(key) != value for key, value in runtime_params(selection).items()
-    ):
-        raise RuntimeProtocolError("App Server did not confirm model/provider selection")

@@ -3,7 +3,6 @@
 from uuid import UUID
 
 from codex_buddy.clock import utcnow
-from codex_buddy.domain.errors import ProfileError
 from codex_buddy.domain.profiles import (
     MAX_PROFILES,
     MAX_REVISIONS,
@@ -13,7 +12,6 @@ from codex_buddy.domain.profiles import (
     ProfileSaveRequest,
 )
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.profiles import ProfileRepository
 
 
 class Profiles:
@@ -21,7 +19,7 @@ class Profiles:
 
     def __init__(self, store: Database) -> None:
         """Bind the profile persistence boundary."""
-        self.repository = ProfileRepository(store)
+        self.repository = store.profiles
         self.transaction = store.transaction
 
     def list(self) -> tuple[ProfileHeader, ...]:
@@ -48,9 +46,9 @@ class Profiles:
             elif expected:
                 raise ProfileConflict("Profile does not exist")
             elif self.repository.count() >= MAX_PROFILES:
-                raise ProfileError("Profile capacity exceeded")
+                raise ProfileConflict("Profile capacity exceeded")
             if expected >= MAX_REVISIONS:
-                raise ProfileError("Profile revision capacity exceeded")
+                raise ProfileConflict("Profile revision capacity exceeded")
             revision = ProfileRevision(
                 id=request.id,
                 revision=expected + 1,

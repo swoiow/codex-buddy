@@ -1,11 +1,13 @@
 """Versioned evidence-based revisions at an explicit durable dispatch boundary."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
 from codex_buddy.domain.composition import CompletionPolicy, SuperTeam
-from codex_buddy.domain.errors import RevisionConflict, RuntimeAuthorityError, WorkspaceError
+from codex_buddy.domain.errors import PolicyAuthorityError, RevisionConflict, WorkspaceError
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState
 from codex_buddy.domain.revision import (
     MAX_REVISIONS,
@@ -16,8 +18,9 @@ from codex_buddy.domain.revision import (
 )
 from codex_buddy.domain.team import compile_team, workflow_job_id
 from codex_buddy.domain.workflows import MAX_PENDING_THREADS, WorkflowRecord
-from codex_buddy.domain.workspaces import canonical_root
+from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.storage.revisions import RevisionRepository
 from codex_buddy.wire import encode, project
 
 
@@ -37,15 +40,26 @@ class RevisionContext:
 class Replanning:
     """Revise untouched stages through explicit repository and ledger contracts."""
 
-    def __init__(self, provisioning: ThreadProvisioning) -> None:
-        """Bind the existing workflow, revision, and job authorities."""
+    def __init__(
+        self,
+        jobs: Jobs,
+        revisions: RevisionRepository,
+        transaction: Callable[..., AbstractContextManager[None]],
+        provisioning: ThreadProvisioning,
+    ) -> None:
+        """Bind the ledger, revision store, transaction scope and provisioning.
+
+        Every collaborator is named here; provisioning is used only through
+        its public facade (workflow record, allocations, authority, holds),
+        never by extracting its internals.
+        """
+        self.jobs = jobs
+        self.repository = revisions
+        self.transaction = transaction
         self.provisioning = provisioning
-        self.jobs = provisioning.jobs
-        self.repository = provisioning.revisions
-        self.transaction = provisioning.transaction
 
     def _context(self, workflow: UUID) -> RevisionContext:
-        row = self.provisioning.repository.get(str(workflow))
+        row = self.provisioning.workflow_record(str(workflow))
         if row is None or row.state != "submitted" or row.plan is None:
             raise RevisionConflict("A submitted execution plan is required")
         team, revision = self.provisioning.load_effective_team(str(workflow), row.plan)
@@ -62,16 +76,6 @@ class Replanning:
         if set(stages) != {item.id for item in team.composition.assignments}:
             raise RevisionConflict("Plan ledger mismatch")
         return RevisionContext(workflow=row, plan=team, revision=revision, stages=stages)
-
-    def _authority(self, row: WorkflowRecord, team: SuperTeam) -> None:
-        root = row.workspace
-        if (
-            row.runtime_url != self.provisioning.runtime_url
-            or self.provisioning.workspace_ids.get(root) != team.workspace_id
-            or canonical_root(root) != root
-        ):
-            raise RevisionConflict("Workspace authority changed")
-        team.composition.allocation_selections(row.selection, providers=self.provisioning.providers)
 
     def _boundary(self, stages: dict[str, JobRecord]) -> str:
         return sha256(encode(tuple(stages.values())).encode()).hexdigest()
@@ -98,8 +102,8 @@ class Replanning:
         held = self.provisioning.held(str(row.id))
         authorized = True
         try:
-            self._authority(row, plan)
-        except (RevisionConflict, RuntimeAuthorityError, WorkspaceError):
+            self.provisioning.authorize_revision(row, plan)
+        except (RevisionConflict, PolicyAuthorityError, WorkspaceError):
             authorized = False
         return {
             "plan": project(plan),
@@ -157,7 +161,7 @@ class Replanning:
             if command.action is RevisionAction.HOLD:
                 self.jobs.set_workflow_hold(str(workflow), True)
             else:
-                self._authority(context.workflow, context.plan)
+                self.provisioning.authorize_revision(context.workflow, context.plan)
                 self.jobs.set_workflow_hold(str(workflow), False)
         return self.read(workflow)
 
@@ -185,7 +189,7 @@ class Replanning:
                 or command.boundary != self._boundary(stages)
             ):
                 raise RevisionConflict("Revision requires current held, accepted boundary")
-            self._authority(row, plan)
+            self.provisioning.authorize_revision(row, plan)
             accepted = {
                 name: item for name, item in stages.items() if item.state is JobState.ACCEPTED
             }
@@ -195,7 +199,7 @@ class Replanning:
             new = {item.id: item for item in revised.composition.assignments}
             allocated = {
                 item.step: item.thread_id
-                for item in self.provisioning.repository.allocations(key)
+                for item in self.provisioning.allocations(key)
                 if item.state == "ready" and item.thread_id is not None
             }
             if set(allocated) != {item.id for item in plan.composition.agents}:

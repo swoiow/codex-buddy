@@ -14,10 +14,10 @@ from codex_buddy.storage.database import Database
 def test_same_minute_is_idempotent(monkeypatch):
     monkeypatch.setattr(scheduler, "ZoneInfo", missing_zone)
     cfg = Config(
-        ":memory:",
-        "a" * 32,
-        "b" * 32,
-        (),
+        database=":memory:",
+        hook_token="a" * 32,
+        read_token="b" * 32,
+        origins=(),
         enable_write=True,
         operator_token="c" * 32,
         app_server_url="ws://127.0.0.1:32008",
@@ -53,10 +53,10 @@ def missing_zone(key):
 def test_named_zone_requires_available_iana_data(monkeypatch):
     monkeypatch.setattr(scheduler, "ZoneInfo", missing_zone)
     cfg = Config(
-        ":memory:",
-        "a" * 32,
-        "b" * 32,
-        (),
+        database=":memory:",
+        hook_token="a" * 32,
+        read_token="b" * 32,
+        origins=(),
         enable_write=True,
         operator_token="c" * 32,
         app_server_url="ws://127.0.0.1:32008",

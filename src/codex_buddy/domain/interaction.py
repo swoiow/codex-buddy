@@ -6,7 +6,18 @@ from typing import Self
 from uuid import UUID
 
 from codex_buddy.domain.composition import MAX_PROMPT
-from codex_buddy.domain.errors import InteractionError
+from codex_buddy.domain.errors import (
+    ErrorSemantics,
+    FailureKind,
+    InteractionError,
+    RecoveryPolicy,
+)
+
+
+class InteractionConflict(InteractionError):
+    """A valid decision conflicts with the live window's current state."""
+
+    semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
 class InteractionAction(StrEnum):

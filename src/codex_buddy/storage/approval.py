@@ -1,5 +1,9 @@
 """SQLite metadata-only approval audit."""
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from sqlite3 import Connection
+
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.approval import (
     ApprovalAuditRecord,
@@ -8,20 +12,23 @@ from codex_buddy.domain.approval import (
     ApprovalMethod,
     ApprovalRequest,
 )
-from codex_buddy.storage.database import Database
 
 
 class ApprovalAuditRepository:
     """Own metadata storage, SQL transitions and restart recovery."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(
+        self,
+        db: Connection,
+        transaction: Callable[[], AbstractContextManager[None]],
+    ) -> None:
         """Bind the shared connection only.
 
         Schema and restart recovery are owned by Database.initialize() at
         startup, never by this constructor.
         """
-        self.db = store.db
-        self.transaction = store.transaction
+        self.db = db
+        self.transaction = transaction
 
     def append(self, approval_id: str, request: ApprovalRequest) -> None:
         """Persist only metadata, never raw permission parameters."""

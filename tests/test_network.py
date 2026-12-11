@@ -2,7 +2,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from codex_buddy.config import Config
+from codex_buddy.config import Config, ConfigurationError
 from codex_buddy.network import LocalPorts, hook_base_url, origin_allowed
 
 
@@ -57,7 +57,7 @@ def test_port_conflicts_and_invalid_values(monkeypatch):
     monkeypatch.setenv("BUDDY_WEB_PORT", "32103")
     monkeypatch.setenv("BUDDY_APP_SERVER_URL", "ws://127.0.0.1:32102")
     monkeypatch.setenv("BUDDY_THREAD_ID", "dedicated")
-    with pytest.raises(ValueError):
+    with pytest.raises(ConfigurationError):
         Config.load()
 
 

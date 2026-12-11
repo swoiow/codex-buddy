@@ -1,7 +1,5 @@
 """Read managed conversation history from the existing ledger and turn evidence."""
 
-from dataclasses import replace
-
 from codex_buddy.domain.conversations import (
     ConversationCursor,
     ConversationEntry,
@@ -9,21 +7,23 @@ from codex_buddy.domain.conversations import (
     ConversationHistoryRequest,
 )
 from codex_buddy.domain.errors import InputError
+from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.evidence import EvidenceRepository
-from codex_buddy.storage.jobs import JobRepository
-from codex_buddy.storage.sessions import SessionRepository
 
 
 class ConversationHistory:
-    """Apply ownership, pagination and capture policy within one read snapshot."""
+    """Apply ownership and pagination within one read snapshot.
 
-    def __init__(self, store: Database) -> None:
-        """Bind repositories to the existing application's transaction owner."""
+    Capture/redaction policy stays with TurnEvidence, the single owner of
+    that rule; this service only reads evidence through it.
+    """
+
+    def __init__(self, store: Database, evidence: TurnEvidence) -> None:
+        """Bind repositories to the transaction owner and evidence to its service."""
         self.transaction = store.transaction
-        self.sessions = SessionRepository(store)
-        self.jobs = JobRepository(store)
-        self.evidence = EvidenceRepository(store)
+        self.sessions = store.sessions
+        self.jobs = store.jobs
+        self.evidence = evidence
 
     def read(
         self,
@@ -49,9 +49,11 @@ class ConversationHistory:
             selected = records[: request.limit]
             entries = []
             for job in reversed(selected):
-                runtime = self.evidence.get(job.session, job.turn) if job.turn is not None else None
-                if runtime is not None and not capture_text:
-                    runtime = replace(runtime, text=None)
+                runtime = (
+                    self.evidence.read(job.session, job.turn, capture_text=capture_text)
+                    if job.turn is not None
+                    else None
+                )
                 entries.append(ConversationEntry(job=job, runtime=runtime))
             oldest = selected[-1] if selected else None
             next_cursor = (

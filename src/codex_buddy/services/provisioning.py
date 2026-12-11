@@ -1,31 +1,40 @@
 """Dynamic workflow preparation and allocation policy."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from functools import partial
 
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
 from codex_buddy.domain.composition import SuperTeam
 from codex_buddy.domain.errors import (
     DomainError,
+    InputError,
+    PolicyAuthorityError,
     ProvisioningConflict,
-    RuntimeAuthorityError,
-    RuntimeProtocolError,
-    RuntimeRejected,
-    RuntimeTransportError,
+    RevisionConflict,
     SessionConflict,
     WorkspaceError,
 )
+from codex_buddy.domain.jobs import JobRequest, JobTransport
 from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.sessions import SessionCreateRequest
 from codex_buddy.domain.team import WorkflowManifest, compile_team
-from codex_buddy.domain.workflows import MAX_DYNAMIC_STEPS, MAX_PENDING_THREADS, ThreadAllocator
+from codex_buddy.domain.workflows import (
+    MAX_DYNAMIC_STEPS,
+    MAX_PENDING_THREADS,
+    ProvisionRecord,
+    ThreadAllocator,
+    WorkflowRecord,
+)
 from codex_buddy.domain.workspaces import WorkspaceCatalog, canonical_root
+from codex_buddy.runtime.errors import (
+    RuntimeProtocolError,
+    RuntimeRejected,
+    RuntimeTransportError,
+)
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.sessions import ManagedSessions
 from codex_buddy.services.team import submit_team
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.revisions import RevisionRepository
-from codex_buddy.storage.workflows import WorkflowRepository
 from codex_buddy.wire import project
 
 
@@ -40,17 +49,24 @@ class ThreadProvisioning:
         catalog: WorkspaceCatalog | None = None,
         runtime_url: str = "",
         providers: Collection[str] = (),
+        sessions: ManagedSessions | None = None,
     ) -> None:
-        """Bind shared persistence and explicit deployment authority."""
-        self.repository = WorkflowRepository(store)
-        self.revisions = RevisionRepository(store)
+        """Bind shared persistence and explicit deployment authority.
+
+        The composition root constructs ManagedSessions once and injects the
+        shared instance; standalone construction (tests) lets provisioning
+        own its sessions service instead. Either way callers go through the
+        facade methods below, never through ``provisioning.sessions``.
+        """
+        self.repository = store.workflows
+        self.revisions = store.revisions
         self.transaction = store.transaction
         self.jobs = jobs
         self.providers = providers
         self.runtime_url = runtime_url
         self.reserved_threads = frozenset(reserved_threads)
         self.workspace_ids = {item.path: key for key, item in (catalog or {}).items()}
-        self.sessions = ManagedSessions(store, catalog or {}, runtime_url, providers)
+        self.sessions = sessions or ManagedSessions(store, catalog or {}, runtime_url, providers)
         if any(self.owns(thread_id) for thread_id in self.reserved_threads):
             raise ProvisioningConflict("Static and provisioned thread ownership overlap")
 
@@ -65,6 +81,70 @@ class ThreadProvisioning:
     def held(self, workflow: str) -> bool:
         """Report the durable claim gate for a workflow."""
         return self.jobs.workflow_held(workflow)
+
+    def workflow_record(self, workflow: str) -> WorkflowRecord | None:
+        """Return the durable workflow row for revision checks."""
+        return self.repository.get(workflow)
+
+    def allocations(self, workflow: str) -> tuple[ProvisionRecord, ...]:
+        """Return the durable thread allocations for one workflow."""
+        return self.repository.allocations(workflow)
+
+    def workspace_roots(self) -> tuple[str, ...]:
+        """Return the authorized workspace roots supervision may allocate in."""
+        return tuple(self.workspace_ids)
+
+    def is_reserved(self, thread_id: str) -> bool:
+        """Report whether a thread is statically configured, not provisioned."""
+        return thread_id in self.reserved_threads
+
+    def active_sessions(self, allowed_roots: Collection[str]) -> dict[str, str]:
+        """Return ready reusable sessions under the allowed roots."""
+        return self.sessions.active(allowed_roots)
+
+    def authorize_revision(self, row: WorkflowRecord, team: SuperTeam) -> None:
+        """Require the persisted plan's workspace and runtime authority to hold."""
+        root = row.workspace
+        if (
+            row.runtime_url != self.runtime_url
+            or self.workspace_ids.get(root) != team.workspace_id
+            or canonical_root(root) != root
+        ):
+            raise RevisionConflict("Workspace authority changed")
+        team.composition.allocation_selections(row.selection, providers=self.providers)
+
+    def require_turn_control_eligible(self, thread_id: str) -> None:
+        """Reject steering a managed session that is not currently eligible."""
+        if self.sessions.owns(thread_id) and not self.sessions.eligible(thread_id):
+            raise InputError("Session is not available")
+
+    def enqueue_standalone(
+        self,
+        command: JobRequest,
+        *,
+        workflow_declared: bool,
+        managed_threads: Collection[str],
+        role_threads: Mapping[str, str],
+    ) -> dict[str, object]:
+        """Route one standalone job to its authorized target or reject it.
+
+        App-server jobs may target a configured thread (subject to its role
+        binding) or an eligible managed session; hook jobs may target neither
+        a configured nor a provisioned thread. Workflow jobs belong to the
+        team endpoint, never to this route.
+        """
+        if command.workflow is not None or workflow_declared:
+            raise InputError("Use the team endpoint")
+        if command.transport is JobTransport.APP_SERVER:
+            if command.session in managed_threads:
+                role_thread = role_threads.get(command.role)
+                if role_thread and command.session != role_thread:
+                    raise InputError("Role binding changed")
+            elif not self.sessions.eligible(command.session):
+                raise InputError("Session not available")
+        elif command.session in managed_threads or self.owns(command.session):
+            raise InputError("Hook cannot target a managed thread")
+        return self.jobs.enqueue(command)
 
     def get(self, workflow: str) -> dict[str, object] | None:
         """Project preparation state without leaking prompts or runtime paths."""
@@ -253,7 +333,7 @@ class ThreadProvisioning:
                 and workspace in allowed_roots
                 and canonical_root(workspace) == workspace
             )
-        except (ProvisioningConflict, RuntimeAuthorityError, WorkspaceError):
+        except (ProvisioningConflict, PolicyAuthorityError, WorkspaceError):
             allowed = False
         if not allowed:
             with self.transaction():

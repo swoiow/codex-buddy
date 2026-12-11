@@ -1,11 +1,13 @@
 """Business rules and durable dispatch orchestration."""
 
+import logging
+from collections.abc import Callable
 from contextlib import nullcontext
 from uuid import UUID
 
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import AssignmentMetadata, FailurePolicy
-from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.errors import InputError, JobConflict
 from codex_buddy.domain.jobs import (
     EvidenceReader,
     HandoffRecord,
@@ -17,8 +19,10 @@ from codex_buddy.domain.jobs import (
     JobTransport,
 )
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.jobs import JobRepository
 from codex_buddy.wire import project
+
+
+log = logging.getLogger(__name__)
 
 
 class Jobs:
@@ -26,10 +30,30 @@ class Jobs:
 
     def __init__(self, store: Database) -> None:
         """Bind the ledger repository and recover ambiguous dispatches."""
-        self.store = store
         self.transaction = store.transaction
-        self.job_repository = JobRepository(store)
+        self.job_repository = store.jobs
+        self._enqueue_listeners: list[Callable[[JobRequest], None]] = []
         self.recover()
+
+    def on_enqueue(self, listener: Callable[[JobRequest], None]) -> None:
+        """Register a synchronous observer signalled after each enqueue.
+
+        Observers run on the caller's thread once the job is durable; for
+        ``commit=False`` that is still inside the caller's transaction, so
+        an observer must only signal (e.g. set a Future), never read the
+        ledger. A failing observer never fails the enqueue: the job is
+        already durable and observers keep their own fallback.
+        """
+        self._enqueue_listeners.append(listener)
+
+    def _notify_enqueue(self, request: JobRequest) -> None:
+        """Signal enqueue observers without letting one break the ledger."""
+        for listener in self._enqueue_listeners:
+            try:
+                listener(request)
+            except Exception as exc:
+                # Counts/types only: session ids are operator data.
+                log.error("jobs.enqueue_listener_failed error=%s", type(exc).__name__)
 
     def recover(self, transport: JobTransport | None = None, session: str | None = None) -> None:
         """Mark interrupted dispatches uncertain instead of repeating them."""
@@ -78,18 +102,23 @@ class Jobs:
                     request.assignment,
                 ) or (request.due is not None and old.due != request.due.isoformat()):
                     raise JobConflict("Idempotency conflict")
-                return project(old)
-            for dependency in request.depends_on:
-                previous = self.job_repository.get(dependency)
-                if (
-                    previous is None
-                    or previous.kind in (JobKind.PLANNER, JobKind.SUPERSEDED)
-                    or (previous.session != request.session and request.workflow is None)
-                    or (request.workflow is not None and previous.workflow != request.workflow)
-                ):
-                    raise JobConflict("Dependency must belong to the same workflow or session")
-            due = request.due.isoformat() if request.due is not None else utcnow()
-            return project(self.job_repository.insert(request, due))
+                result = project(old)
+            else:
+                for dependency in request.depends_on:
+                    previous = self.job_repository.get(dependency)
+                    if (
+                        previous is None
+                        or previous.kind in (JobKind.PLANNER, JobKind.SUPERSEDED)
+                        or (previous.session != request.session and request.workflow is None)
+                        or (request.workflow is not None and previous.workflow != request.workflow)
+                    ):
+                        raise JobConflict("Dependency must belong to the same workflow or session")
+                due = request.due.isoformat() if request.due is not None else utcnow()
+                result = project(self.job_repository.insert(request, due))
+        # Signal only after the write scope closes; an idempotent replay
+        # signals too, since the job it names is claimable either way.
+        self._notify_enqueue(request)
+        return result
 
     def enqueue_workflow(
         self,
@@ -170,7 +199,7 @@ class Jobs:
         for key in job.dependencies:
             predecessor = self.job_repository.get(key)
             if predecessor is None:
-                raise ValueError("Missing predecessor")
+                raise JobConflict("Missing predecessor")
             runtime = None
             thread = None
             turn = None
@@ -331,18 +360,16 @@ class Jobs:
             try:
                 state = JobState(decision)
             except ValueError as exc:
-                raise JobConflict("Invalid review decision") from exc
+                raise InputError("Invalid review decision") from exc
             if row is None:
                 raise JobConflict("Unknown job")
+            if not isinstance(evidence, str) or not 0 < len(evidence.strip()) <= 4000:
+                raise InputError("Invalid review evidence")
             permitted = (
                 row.state in (JobState.VERIFYING, JobState.UNCERTAIN)
                 and state in (JobState.ACCEPTED, JobState.FAILED)
             ) or (row.state is JobState.QUEUED and state is JobState.CANCELLED)
-            if (
-                not permitted
-                or not isinstance(evidence, str)
-                or not 0 < len(evidence.strip()) <= 4000
-            ):
+            if not permitted:
                 raise JobConflict("Review requires valid state and evidence")
             updated = self.job_repository.review(key, state, evidence)
             if row.kind is JobKind.TASK and state in (JobState.FAILED, JobState.CANCELLED):

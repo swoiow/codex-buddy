@@ -9,12 +9,18 @@ from enum import StrEnum
 from typing import Self
 from urllib.parse import urlsplit
 
-from codex_buddy.domain.errors import PushError
+from codex_buddy.domain.errors import ErrorSemantics, FailureKind, PushError, RecoveryPolicy
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import InteractionEvent, InteractionStatus
 
 
 MAX_PUSH_SUBSCRIPTIONS = 8
+
+
+class PushConflict(PushError):
+    """A valid subscription conflicts with current subscription state or capacity."""
+
+    semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
 class Delivery(StrEnum):

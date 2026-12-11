@@ -1,4 +1,12 @@
-"""Own one SQLite connection and shared transaction scope."""
+"""Own one SQLite connection and shared transaction scope.
+
+Assembly rule (single point): Database constructs every repository exactly
+once, here, and services bind the instance they own from the Database they
+are handed -- no service constructs a repository, so replacing or decorating
+one has exactly one site. Repositories are stateless connection binders:
+those that open their own write scope also bind the transaction callable,
+the rest bind only the connection and write inside their caller's scope.
+"""
 
 import sqlite3
 from collections.abc import Iterator
@@ -6,15 +14,23 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from codex_buddy.clock import utcnow
+from codex_buddy.storage.approval import ApprovalAuditRepository
 from codex_buddy.storage.events import EventRepository
+from codex_buddy.storage.evidence import EvidenceRepository
+from codex_buddy.storage.jobs import JobRepository
+from codex_buddy.storage.planning import PlanningRepository
+from codex_buddy.storage.profiles import ProfileRepository
 from codex_buddy.storage.push import PushRepository
+from codex_buddy.storage.revisions import RevisionRepository
+from codex_buddy.storage.sessions import SessionRepository
+from codex_buddy.storage.workflows import WorkflowRepository
 
 
 class Database:
-    """Own the shared SQLite connection and transaction boundary."""
+    """Own the shared SQLite connection, transaction boundary and repositories."""
 
     def __init__(self, path: str) -> None:
-        """Open the shared connection, bind its event repository and initialize storage."""
+        """Open the shared connection, bind every repository and initialize storage."""
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
@@ -23,6 +39,14 @@ class Database:
         self.db.execute("PRAGMA busy_timeout=1000")
         self.events = EventRepository(self.db, self.transaction)
         self.push = PushRepository(self.db, self.transaction)
+        self.approvals = ApprovalAuditRepository(self.db, self.transaction)
+        self.evidence = EvidenceRepository(self.db, self.transaction)
+        self.jobs = JobRepository(self.db)
+        self.sessions = SessionRepository(self.db)
+        self.workflows = WorkflowRepository(self.db)
+        self.revisions = RevisionRepository(self.db)
+        self.profiles = ProfileRepository(self.db)
+        self.planning = PlanningRepository(self.db)
         self._initialized = False
         self.initialize()
 
@@ -45,6 +69,9 @@ class Database:
         db.execute("""CREATE TABLE IF NOT EXISTS events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
             session TEXT NOT NULL, body TEXT NOT NULL)""")
+        # Session-scoped checks (opened interaction, prior hook evidence)
+        # must not full-scan the replay log as it grows.
+        db.execute("CREATE INDEX IF NOT EXISTS events_session_seq_idx ON events(session,seq)")
         db.execute("""CREATE TABLE IF NOT EXISTS push_subscriptions (
             endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL)""")
         # Jobs ledger (formerly JobRepository.__init__).

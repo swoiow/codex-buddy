@@ -8,9 +8,9 @@ from typing import Protocol, Self
 from uuid import UUID
 
 from codex_buddy.domain.composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy
-from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.errors import InputError, JobConflict
 from codex_buddy.domain.evidence import EvidenceRecord
-from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
+from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS, known_role
 from codex_buddy.wire import encode
 
 
@@ -71,8 +71,7 @@ class JobRecord:
             or not isinstance(self.session, str)
             or not self.session
             or not isinstance(self.transport, JobTransport)
-            or not isinstance(self.role, str)
-            or self.role not in DEFAULT_ROLE_PROMPTS
+            or not known_role(self.role)
             or not isinstance(self.prompt, str)
             or not isinstance(self.due, str)
             or not isinstance(self.dependencies, tuple)
@@ -194,18 +193,17 @@ class JobRequest:
             or type(self.depends_on) is not tuple
             or any(type(dep) is not UUID for dep in self.depends_on)
         ):
-            raise JobConflict("Job identities must be UUID objects")
+            raise InputError("Job identities must be UUID objects")
         if not isinstance(self.session, str) or not 0 < len(self.session) <= 256:
-            raise JobConflict("Invalid job target")
+            raise InputError("Invalid job target")
         if (
-            not isinstance(self.role, str)
-            or self.role not in DEFAULT_ROLE_PROMPTS
+            not known_role(self.role)
             or not isinstance(self.prompt, str)
             or not 0 < len(self.prompt.strip()) <= MAX_PROMPT
         ):
-            raise JobConflict("Invalid role or prompt")
+            raise InputError("Invalid role or prompt")
         if len(self.depends_on) > 32 or len(set(self.depends_on)) != len(self.depends_on):
-            raise JobConflict("Invalid dependencies")
+            raise InputError("Invalid dependencies")
         if (
             not isinstance(self.transport, JobTransport)
             or not isinstance(self.kind, JobKind)
@@ -215,22 +213,22 @@ class JobRequest:
             )
             or (self.assignment is not None and not isinstance(self.assignment, AssignmentMetadata))
         ):
-            raise JobConflict("Invalid job domain fields")
+            raise InputError("Invalid job domain fields")
         if self.transport is JobTransport.HOOK:
             if not isinstance(self.after_turn, str) or not 0 < len(self.after_turn) <= 256:
-                raise JobConflict("Hook job needs exact predecessor turn")
+                raise InputError("Hook job needs exact predecessor turn")
         elif self.transport is not JobTransport.APP_SERVER or self.after_turn is not None:
-            raise JobConflict("Use depends_on for App Server")
+            raise InputError("Use depends_on for App Server")
         if self.due is not None:
             if (
                 not isinstance(self.due, datetime)
                 or self.due.tzinfo is None
                 or self.due.utcoffset() is None
             ):
-                raise JobConflict("Timezone required")
+                raise InputError("Timezone required")
             object.__setattr__(self, "due", self.due.astimezone(UTC))
         if self.kind is JobKind.SUPERSEDED:
-            raise JobConflict("Superseded is a persisted historical kind, not a creation intent")
+            raise InputError("Superseded is a persisted historical kind, not a creation intent")
         native_operator = self.role == "operator" and self.transport is JobTransport.APP_SERVER
         if self.assignment is not None and (
             self.workflow is None
@@ -238,7 +236,7 @@ class JobRequest:
             or self.kind is not JobKind.TASK
             or self.completion_policy is not None
         ):
-            raise JobConflict("Assignment owns completion policy and requires a workflow task")
+            raise InputError("Assignment owns completion policy and requires a workflow task")
         policy = self.effective_completion_policy
         if self.kind is JobKind.SUMMARY and (
             self.workflow is None
@@ -246,18 +244,18 @@ class JobRequest:
             or policy is not CompletionPolicy.MANUAL
             or not self.depends_on
         ):
-            raise JobConflict("Invalid summary job")
+            raise InputError("Invalid summary job")
         if self.kind is JobKind.PLANNER and (
             self.workflow is not None
             or self.depends_on
             or not native_operator
             or policy is not CompletionPolicy.RUNTIME_COMPLETED
         ):
-            raise JobConflict("Invalid planner job")
+            raise InputError("Invalid planner job")
         if policy is CompletionPolicy.RUNTIME_COMPLETED and (
             not native_operator or (self.workflow is not None and self.assignment is None)
         ):
-            raise JobConflict("Runtime-only completion requires an authorized operator task")
+            raise InputError("Runtime-only completion requires an authorized operator task")
 
     @property
     def effective_completion_policy(self) -> CompletionPolicy:

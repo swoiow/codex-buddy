@@ -3,8 +3,6 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from codex_buddy.domain.errors import EvidenceUnavailable
-
 
 class HistoryClient(Protocol):
     """Read native history for one owned thread."""
@@ -55,4 +53,7 @@ class EvidenceRecord:
             or not self.state
             or not isinstance(self.updated, str)
         ):
-            raise EvidenceUnavailable("Invalid restored evidence record")
+            # Plain ValueError, like other domain record validation: the
+            # services evidence boundary translates restoration failure
+            # into the runtime EvidenceUnavailable classification.
+            raise ValueError("Invalid restored evidence record")

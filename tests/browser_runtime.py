@@ -88,10 +88,10 @@ async def main() -> None:
         async with serve(runtime.handle, "127.0.0.1", 0) as peer:
             port = peer.sockets[0].getsockname()[1]
             cfg = Config(
-                str(Path(root) / "ledger.sqlite3"),
-                "h" * 32,
-                "r" * 32,
-                ("http://127.0.0.1:32120",),
+                database=str(Path(root) / "ledger.sqlite3"),
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=("http://127.0.0.1:32120",),
                 enable_write=True,
                 operator_token="o" * 32,
                 app_server_url=f"ws://127.0.0.1:{port}",

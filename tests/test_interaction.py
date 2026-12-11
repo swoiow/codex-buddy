@@ -2,17 +2,18 @@
 
 import asyncio
 import hashlib
-import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from uuid import NAMESPACE_URL, uuid4, uuid5, uuid7
+from time import monotonic
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5, uuid7
 
 import pytest
 
-from codex_buddy.domain.errors import InteractionError, JobConflict
+from codex_buddy.domain.errors import InteractionError
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import (
     InteractionAction,
+    InteractionConflict,
     InteractionDecision,
     InteractionEvent,
     InteractionStatus,
@@ -24,6 +25,7 @@ from codex_buddy.domain.stop import StopDisposition, StopSignal
 from codex_buddy.services.interaction import MAX_ACTIVE_WINDOWS, LiveStop, StopInteractions
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.storage.database import Database
+from codex_buddy.storage.errors import StorageConstraintError, StorageError
 
 
 def seed_prior(store: Database, session_id: str = "cli") -> None:
@@ -82,7 +84,7 @@ async def run_remote_decision():
             id=window.id, action=InteractionAction.CONTINUE, prompt="Run the tests"
         )
         service.decide(command)
-        with pytest.raises(JobConflict):
+        with pytest.raises(InteractionConflict):
             service.decide(command)
         reply = await waiting
         assert reply.disposition is StopDisposition.CONTINUE
@@ -134,7 +136,7 @@ async def run_expired():
         await asyncio.sleep(0)
         (window,) = service.pending()
         assert (await waiting).disposition is StopDisposition.ALLOW
-        with pytest.raises(JobConflict):
+        with pytest.raises(InteractionConflict):
             service.decide(
                 InteractionDecision(
                     id=window.id, action=InteractionAction.CONTINUE, prompt="Late instruction"
@@ -214,7 +216,7 @@ async def run_cancelled_wait() -> None:
         with pytest.raises(asyncio.CancelledError):
             await waiting
         assert not service.pending()
-        with pytest.raises(JobConflict):
+        with pytest.raises(InteractionConflict):
             service.decide(
                 InteractionDecision(
                     id=window.id, action=InteractionAction.CONTINUE, prompt="Late input"
@@ -247,7 +249,7 @@ async def run_prequeued_race() -> None:
             prompt="Previously authorized input",
         )
         jobs.enqueue(queued)
-        with pytest.raises(JobConflict):
+        with pytest.raises(InteractionConflict):
             service.decide(
                 InteractionDecision(
                     id=window.id, action=InteractionAction.CONTINUE, prompt="Competing input"
@@ -269,7 +271,7 @@ class FaultyClose:
 
     def __call__(self, item: LiveStop, kind: InteractionEvent, status: InteractionStatus) -> None:
         if kind is InteractionEvent.CLOSED:
-            raise sqlite3.OperationalError("private fault detail")
+            raise StorageError("private fault detail")
         self.publish(item, kind, status)
 
 
@@ -325,7 +327,7 @@ async def run_open_failure() -> None:
             BEGIN SELECT RAISE(ABORT, 'opening audit unavailable'); END;
         """)
         signal = StopSignal(session_id="cli", turn_id="open-fault", already_continued=False)
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(StorageConstraintError):
             await service.wait(signal, 2, observation=stop_observation(signal))
         assert not service.pending()
         assert not jobs.list()
@@ -564,5 +566,106 @@ async def run_conflicting_observation_identity() -> None:
         assert not any(row.event.kind == InteractionEvent.OPENED for row in records)
         assert next(row.event for row in records if row.event.id == existing.id) == existing
         assert not Jobs(store).list()
+    finally:
+        store.close()
+
+
+def test_enqueue_wakes_window_without_fallback_poll() -> None:
+    asyncio.run(run_enqueue_wake())
+
+
+async def run_enqueue_wake() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        seed_prior(store)
+        # Fallback far beyond the window: only the enqueue wake can deliver
+        # the claim before expiry, so a pass cannot be polling in disguise.
+        service = StopInteractions(
+            jobs, store.events, DEFAULT_ROLE_PROMPTS, fallback_poll_seconds=60
+        )
+        signal = StopSignal(session_id="cli", turn_id="wake", already_continued=False)
+        waiting = asyncio.create_task(
+            service.wait(signal, 10, observation=stop_observation(signal))
+        )
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        # A job for another turn must not wake or resolve this window.
+        jobs.enqueue(
+            JobRequest(
+                id=uuid4(),
+                session=signal.session_id,
+                after_turn="other",
+                transport=JobTransport.HOOK,
+                prompt="Not for this turn",
+            )
+        )
+        await asyncio.sleep(0.05)
+        assert not waiting.done()
+        assert service.pending() == (window,)
+        started = monotonic()
+        jobs.enqueue(
+            JobRequest(
+                id=uuid4(),
+                session=signal.session_id,
+                after_turn=signal.turn_id,
+                transport=JobTransport.HOOK,
+                prompt="Prequeued while waiting",
+            )
+        )
+        reply = await waiting
+        assert monotonic() - started < 2
+        assert reply.disposition is StopDisposition.CONTINUE
+        assert "Prequeued while waiting" in reply.reason
+        assert not service.pending()
+        with pytest.raises(InteractionConflict):
+            service.decide(
+                InteractionDecision(
+                    id=window.id, action=InteractionAction.CONTINUE, prompt="Too late"
+                )
+            )
+        states = {row["after_turn"]: row["state"] for row in jobs.list()}
+        assert states == {"other": JobState.QUEUED, "wake": JobState.UNCERTAIN}
+    finally:
+        store.close()
+
+
+def test_expiry_is_bounded_by_deadline_not_fallback_poll() -> None:
+    asyncio.run(run_expiry_long_fallback())
+
+
+async def run_expiry_long_fallback() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        seed_prior(store)
+        service = StopInteractions(
+            jobs, store.events, DEFAULT_ROLE_PROMPTS, fallback_poll_seconds=60
+        )
+        signal = StopSignal(session_id="cli", turn_id="expire", already_continued=False)
+        started = monotonic()
+        reply = await service.wait(signal, 0.2, observation=stop_observation(signal))
+        assert monotonic() - started < 2
+        assert reply.disposition is StopDisposition.ALLOW
+        assert not service.pending()
+        assert not jobs.list()
+        assert store.events.read_records()[-1].event.status == InteractionStatus.EXPIRED
+    finally:
+        store.close()
+
+
+def test_failing_enqueue_listener_never_fails_the_enqueue() -> None:
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+
+        def broken(request: JobRequest) -> None:
+            raise RuntimeError("observer fault")
+
+        jobs.on_enqueue(broken)
+        queued = jobs.enqueue(
+            JobRequest(id=uuid4(), session="cli", prompt="Durable despite observer")
+        )
+        assert jobs.get_record(UUID(queued["id"])) is not None
     finally:
         store.close()

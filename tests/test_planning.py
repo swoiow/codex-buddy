@@ -98,7 +98,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             evidence = TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url)
             profiles = Profiles(store)
-            planning = Planning(jobs, evidence, provision.sessions, profiles)
+            planning = Planning(jobs, evidence, provision.sessions, profiles, store.planning)
             data = request()
             provision.enqueue_session(
                 SessionCreateRequest.from_payload(
@@ -187,7 +187,7 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
             jobs = Jobs(store)
             evidence = TurnEvidence(store)
             provision = ThreadProvisioning(store, jobs, (), catalog, url)
-            planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
+            planning = Planning(jobs, evidence, provision.sessions, Profiles(store), store.planning)
             assert planning.read(UUID(data["id"])) == result
             assert planning.list()[0]["id"] == data["id"]
             assert not provision.list()
@@ -197,15 +197,56 @@ def test_planner_turn_is_not_execution_authorization(tmp_path):
     asyncio.run(scenario())
 
 
+def test_instructions_shaped_proposal_parses_cleanly():
+    # Written exactly as INSTRUCTIONS prescribe: acceptance is a list of
+    # strings and depends_on references assignment ids, not stage labels.
+    output = {
+        "rationale": "Two specialists split build and review.",
+        "roles": [
+            {"id": "builder", "name": "Builder", "base_prompt": "Implement carefully."},
+            {"id": "reviewer", "name": "Reviewer", "base_prompt": "Review critically."},
+        ],
+        "agents": [
+            {"id": "agent-1", "role_id": "builder"},
+            {"id": "agent-2", "role_id": "reviewer"},
+        ],
+        "assignments": [
+            {
+                "id": "build",
+                "agent_id": "agent-1",
+                "stage": "Build",
+                "task": "Implement the change.",
+                "acceptance": ["Tests pass.", "No regressions."],
+                "depends_on": [],
+            },
+            {
+                "id": "review",
+                "agent_id": "agent-2",
+                "stage": "Review",
+                "task": "Review the change.",
+                "acceptance": ["Findings are recorded."],
+                "depends_on": ["build"],
+            },
+        ],
+    }
+    data = {**request(), "max_agents": 2, "max_stages": 2}
+    parsed = parse_proposal(encode(output), PlanningRequest.from_payload(data))
+    assert [item.id for item in parsed.composition.assignments] == ["build", "review"]
+    assert parsed.composition.assignments[1].depends_on == ("build",)
+
+
 @pytest.mark.parametrize(
     ("phase", "text", "expected"),
     [
-        ("commentary", encode(proposal()), "unavailable"),
+        # Provider chains without phase=final_answer: the completed turn's
+        # last agent message is the proposal source.
+        (None, encode(proposal()), "proposed"),
+        (None, "not JSON", "invalid"),
         ("final_answer", "not JSON", "invalid"),
         ("final_answer", "x" * 16001, "unavailable"),
     ],
 )
-def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, text, expected):
+def test_planner_output_selection_and_invalid_output(tmp_path, phase, text, expected):
     async def scenario():
         root = str(tmp_path.resolve())
         store = Database(":memory:")
@@ -230,7 +271,7 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
                 return data["session"]
 
             await provision.advance({root}, create)
-            planning = Planning(jobs, evidence, provision.sessions, Profiles(store))
+            planning = Planning(jobs, evidence, provision.sessions, Profiles(store), store.planning)
             planning.enqueue(PlanningRequest.from_payload(data))
             job = jobs.claim(data["session"], "app-server")
             jobs.bind(str(job.id), "turn")
@@ -241,17 +282,19 @@ def test_incomplete_or_invalid_output_never_becomes_proposal(tmp_path, phase, te
                 thread = job.session
 
                 async def request(self, method, params):
-                    return {
-                        "data": [
-                            {"id": "answer", "type": "agentMessage", "text": text, "phase": phase}
-                        ],
-                        "nextCursor": None,
-                    }
+                    item = {"id": "answer", "type": "agentMessage", "text": text}
+                    if phase is not None:
+                        item["phase"] = phase
+                    return {"data": [item], "nextCursor": None}
 
             await evidence.project(Runtime(), "turn")
             result = planning.read(job.id)
             assert result["state"] == expected
-            assert result["proposal"] is None
+            if expected == "proposed":
+                assert result["proposal"]["assignments"]
+                assert result["digest"]
+            else:
+                assert result["proposal"] is None
             assert not provision.list()
         finally:
             store.close()
@@ -268,16 +311,16 @@ def test_planning_request_round_trip_and_strict_budget():
         PlanningRequest.from_payload(data)
 
 
-from codex_buddy.domain.errors import PlanningConflict
+from codex_buddy.domain.errors import PlanningError
 
 
 def test_planning_request_errors_use_planning_domain():
     base = request()
-    with pytest.raises(PlanningConflict):
+    with pytest.raises(PlanningError):
         PlanningRequest.from_payload({**base, "objective": "  "})
-    with pytest.raises(PlanningConflict):
+    with pytest.raises(PlanningError):
         PlanningRequest.from_payload({**base, "workspace_id": "bad id!!"})
-    with pytest.raises(PlanningConflict):
+    with pytest.raises(PlanningError):
         PlanningRequest.from_payload({**base, "id": "not-a-uuid"})
     fields = {
         "id": uuid4(),
@@ -288,5 +331,5 @@ def test_planning_request_errors_use_planning_domain():
         "max_stages": 4,
         "profiles": (),
     }
-    with pytest.raises(PlanningConflict):
+    with pytest.raises(PlanningError):
         PlanningRequest(**{**fields, "session": 123})

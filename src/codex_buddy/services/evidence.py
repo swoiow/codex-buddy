@@ -3,16 +3,15 @@
 import asyncio
 from dataclasses import replace
 
-from codex_buddy.domain.errors import (
+from codex_buddy.domain.evidence import EvidenceRecord, HistoryClient
+from codex_buddy.runtime.errors import (
     EvidenceUnavailable,
     RuntimeProtocolError,
     RuntimeRejected,
     RuntimeTransportError,
 )
-from codex_buddy.domain.evidence import EvidenceRecord, HistoryClient
 from codex_buddy.runtime.history import read_history
 from codex_buddy.storage.database import Database
-from codex_buddy.storage.evidence import EvidenceRepository
 from codex_buddy.wire import project
 
 
@@ -21,7 +20,7 @@ class TurnEvidence:
 
     def __init__(self, store: Database) -> None:
         """Bind the persistence adapter."""
-        self.repository = EvidenceRepository(store)
+        self.repository = store.evidence
 
     def register(self, thread_id: str, turn_id: str, status: str, capture_text: bool) -> bool:
         """Register the observed terminal turn and its capture consent."""
@@ -35,7 +34,13 @@ class TurnEvidence:
         capture_text: bool = False,
     ) -> EvidenceRecord | None:
         """Read typed evidence with text redacted when capture is disabled."""
-        record = self.repository.get(thread_id, turn_id)
+        try:
+            record = self.repository.get(thread_id, turn_id)
+        except ValueError as exc:
+            # Domain record validation speaks plain ValueError; restoration
+            # failure is classified here, at the evidence boundary, with the
+            # same message and semantics it always carried.
+            raise EvidenceUnavailable(str(exc)) from exc
         if record is not None and not capture_text:
             return replace(record, text=None)
         return record

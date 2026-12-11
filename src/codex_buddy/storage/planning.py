@@ -1,21 +1,21 @@
 """SQLite planner requests."""
 
+from sqlite3 import Connection
 from uuid import UUID
 
 from cells import json
 
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.planning import PlanningRequest
-from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode, project
 
 
 class PlanningRepository:
     """Own planning request SQL and typed request restoration."""
 
-    def __init__(self, store: Database) -> None:
+    def __init__(self, db: Connection) -> None:
         """Bind the shared connection; schema is owned by Database.initialize()."""
-        self.db = store.db
+        self.db = db
 
     def get(self, key: UUID) -> PlanningRequest | None:
         """Restore the exact previously authorized command."""

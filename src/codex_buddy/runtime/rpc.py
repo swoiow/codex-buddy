@@ -1,9 +1,18 @@
-"""App Server WS transport; one reader, correlated requests, no approval bypass."""
+"""App Server WS transport; one reader, correlated requests, no approval bypass.
+
+This module is transport only: frame correlation, server-request (approval)
+routing, and thread-notification routing. It owns no business side effects:
+notifications leave through the injected sink, approvals through the
+injected broker port, so runtime never imports services. Dispatch and
+supervision orchestration lives in services.supervision.
+"""
 
 import asyncio
+import logging
 import sys
-from collections.abc import Callable, Coroutine
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Coroutine
+from dataclasses import dataclass
+from typing import Any, Protocol
 from uuid import uuid7
 
 from cells import json
@@ -11,47 +20,112 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 from codex_buddy.clock import utcnow
+from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.domain.binding import ExecutionMode
-from codex_buddy.domain.errors import (
-    ErrorSemantics,
-    FailureKind,
-    RecoveryBlocked,
-    RecoveryPolicy,
-    RuntimeAuthorityError,
-    RuntimeProtocolError,
-    RuntimeRejected,
-    RuntimeTransportError,
-)
+from codex_buddy.domain.errors import PolicyAuthorityError
 from codex_buddy.domain.events import Event, EventSource
-from codex_buddy.domain.jobs import JobState, JobTransport, render_prompt
-from codex_buddy.domain.models import ModelSelection, runtime_params, verify_selection
+from codex_buddy.domain.models import ModelSelection, runtime_params
+from codex_buddy.runtime.errors import (
+    RpcError,
+    RuntimeProtocolError,
+    RuntimeTransportError,
+    verify_selection,
+)
 from codex_buddy.runtime.model_catalog import ModelEntry, read_models
 from codex_buddy.runtime.protocol import (
     RpcResponse,
     RpcServerRequest,
-    ThreadSnapshot,
     decode_envelope,
     require_request,
     verify_native_thread,
     verify_readonly_thread,
 )
-from codex_buddy.services.evidence import project_completed_turns
 from codex_buddy.wire import encode, project
 
 
-class RpcError(RuntimeRejected):
-    """A structured server rejection; callers must not log its raw payload."""
+log = logging.getLogger(__name__)
 
-    semantics = ErrorSemantics(FailureKind.REJECTED, 502, False, RecoveryPolicy.TERMINAL)
 
-    def __init__(self, error: object) -> None:
-        """Normalize error fields once without exposing raw server payloads."""
-        fields = error if isinstance(error, dict) else {}
-        code, message = fields.get("code"), fields.get("message")
-        self.code = code if type(code) is int else None
-        self.message = message if isinstance(message, str) else ""
-        super().__init__("App Server rejected request")
+class RpcSocket(Protocol):
+    """The WebSocket surface the transport consumes; nothing wider."""
+
+    def __aiter__(self) -> AsyncIterator[str | bytes]:
+        """Yield raw frames until the peer closes."""
+        ...
+
+    async def send(self, frame: str) -> None:
+        """Send one encoded frame."""
+        ...
+
+    async def close(self) -> None:
+        """Close the socket, failing any in-flight reads."""
+        ...
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ThreadNotification:
+    """One routed thread notification handed to the orchestration layer.
+
+    ``event`` is the persistence-shaped observation; ``method``, ``turn_id``
+    and ``status`` carry the untruncated routing facts the sink needs for
+    completion side effects, and ``capture_text`` is the consent flag the
+    reader applied when shaping the event.
+    """
+
+    method: str
+    event: Event
+    turn_id: str | None
+    status: str | None
+    capture_text: bool
+
+
+class NotificationSink(Protocol):
+    """Synchronous consumer of routed thread notifications.
+
+    Called inline in the single reader, so implementations must not block
+    on anything but the bounded synchronous work they own (event appends,
+    completion bookkeeping). ``close`` is the reader-shutdown flush hook:
+    it runs exactly once when the reader ends, including on cancellation,
+    and may raise to surface rows it could not persist.
+    """
+
+    def __call__(self, notification: ThreadNotification) -> None:
+        """Consume one notification in arrival order."""
+        ...
+
+    def close(self) -> None:
+        """Flush any buffered notifications at reader shutdown."""
+        ...
+
+
+class PendingApproval(Protocol):
+    """Opaque broker handle for one registered approval request."""
+
+    @property
+    def turn_id(self) -> str:
+        """The turn the approval belongs to, for completion cleanup."""
+        ...
+
+
+class ApprovalBrokerPort(Protocol):
+    """Approval authority the transport routes server requests through."""
+
+    def register(self, request: ApprovalRequest) -> PendingApproval | None:
+        """Register a request, or return None to auto-decline it."""
+        ...
+
+    async def respond(
+        self,
+        item: PendingApproval,
+        send: Callable[[dict[str, object]], Coroutine[Any, Any, None]],
+    ) -> None:
+        """Await the operator decision and send the reply through ``send``."""
+        ...
+
+    def abandon(self, item: PendingApproval) -> None:
+        """Drop a pending item whose turn or connection ended."""
+        ...
 
 
 class Rpc:
@@ -59,37 +133,39 @@ class Rpc:
 
     def __init__(
         self,
-        ws,
-        store,
-        jobs,
-        capture_text,
+        ws: RpcSocket,
+        notifications: NotificationSink | None,
+        capture_text: bool,
         *,
-        write_enabled=False,
-        approval_broker=None,
-        request_timeout=15,
-        evidence=None,
-    ):
-        """Initialize the transport state and request correlation ledger."""
-        self.ws, self.store, self.jobs = ws, store, jobs
+        write_enabled: bool = False,
+        approval_broker: ApprovalBrokerPort | None = None,
+        request_timeout: float = 15,
+    ) -> None:
+        """Initialize the transport state and request correlation ledger.
+
+        A connection without a sink (model discovery, transient thread
+        creation) owns no thread notifications and drops them; supervised
+        connections always carry one.
+        """
+        self.ws = ws
+        self.notifications = notifications
         self.capture_text = capture_text
         self.write_enabled = write_enabled
         self.pending: dict[int, asyncio.Future[object]] = {}
         self.next_id = 0
         self.busy = True
-        self.thread = None
-        self.active_turn = None
+        self.thread: str | None = None
+        self.active_turn: str | None = None
         self.approval_broker = approval_broker
         self.request_timeout = request_timeout
-        self.approval_tasks = {}
+        self.approval_tasks: dict[str | int, tuple[asyncio.Task[None], PendingApproval]] = {}
         self.approval_failure: Exception | None = None
-        self.evidence = evidence
-        self.evidence_queue = asyncio.Queue(maxsize=32)
 
     async def request(self, method: str, params: dict[str, object]) -> object:
         """Send an allowed request and await its correlated response."""
         require_request(method, write_enabled=self.write_enabled)
         if method == "thread/items/list" and params.get("threadId") != self.thread:
-            raise RuntimeAuthorityError("History request must target the owned thread")
+            raise PolicyAuthorityError("History request must target the owned thread")
         self.next_id += 1
         key = self.next_id
         future = asyncio.get_running_loop().create_future()
@@ -234,34 +310,51 @@ class Rpc:
                     and isinstance(p.get("delta"), str)
                 ):
                     event["delta"] = p["delta"][:16000]
+                # Busy/active-turn are transport routing state. They update
+                # synchronously around the sink call (no await between), so
+                # the dispatch loop can never observe a half-applied
+                # transition: turn/started marks busy before the sink
+                # persists, turn/completed reopens dispatch only after the
+                # sink's completion side effects have run.
                 if method == "turn/started":
                     self.busy = True
                     self.active_turn = turn_id if isinstance(turn_id, str) else None
                 if method == "turn/completed" and isinstance(turn_id, str):
-                    for task, item in tuple(self.approval_tasks.values()):
-                        if item.turn_id == turn_id:
+                    for task, pending in tuple(self.approval_tasks.values()):
+                        if pending.turn_id == turn_id:
                             task.cancel()
-                    status = turn.get("status")
-                    if not isinstance(status, str):
-                        status = "unknown"
-                    self.jobs.completed(thread, turn_id, status)
-                    if self.evidence and self.evidence.register(
-                        thread, turn_id, status, self.capture_text
-                    ):
-                        if self.evidence_queue.full():
-                            self.evidence.unavailable(thread, turn_id)
-                        else:
-                            self.evidence_queue.put_nowait(turn_id)
+                if self.notifications is not None:
+                    self.notifications(
+                        ThreadNotification(
+                            method=method,
+                            event=Event(**event),
+                            turn_id=turn_id if isinstance(turn_id, str) else None,
+                            status=turn["status"] if isinstance(turn.get("status"), str) else None,
+                            capture_text=self.capture_text,
+                        )
+                    )
+                if method == "turn/completed" and isinstance(turn_id, str):
                     if self.active_turn in (None, turn_id):
                         self.busy = False
                         self.active_turn = None
-                self.store.events.append(Event(**event))
         except WebSocketException as exc:
             if self.approval_failure is not None:
                 raise self.approval_failure from exc
             raise RuntimeTransportError("Native receive failed") from exc
         finally:
             failure = self.approval_failure or sys.exception()
+            # Disconnect/shutdown semantics: the sink gets one final flush
+            # attempt, including on cancellation. A flush failure never
+            # masks the failure that ended the reader; on a clean
+            # disconnect it is raised after cleanup instead of silently
+            # dropping buffered rows.
+            flush_failure: Exception | None = None
+            if self.notifications is not None:
+                try:
+                    self.notifications.close()
+                except Exception as exc:
+                    flush_failure = exc
+                    log.warning("rpc.notification_flush_failed error=%s", type(exc).__name__)
             tasks = tuple(task for task, _ in self.approval_tasks.values())
             for task in tasks:
                 task.cancel()
@@ -275,6 +368,8 @@ class Rpc:
                         if isinstance(failure, Exception)
                         else RuntimeTransportError("App Server disconnected")
                     )
+            if flush_failure is not None and failure is None:
+                raise flush_failure
 
 
 async def initialize_connection(rpc: Rpc) -> None:
@@ -285,7 +380,7 @@ async def initialize_connection(rpc: Rpc) -> None:
             "clientInfo": {
                 "name": "codex_buddy",
                 "title": "Codex Buddy",
-                "version": "0.7.0",
+                "version": "0.7.2",
             }
         },
     )
@@ -297,22 +392,20 @@ class RpcConnection:
 
     def __init__(
         self,
-        cfg,
-        store=None,
-        jobs=None,
-        approvals=None,
-        evidence=None,
+        cfg: Config,
+        notifications: NotificationSink | None = None,
+        approvals: ApprovalBrokerPort | None = None,
         *,
-        write_enabled=None,
-    ):
+        write_enabled: bool | None = None,
+    ) -> None:
         """Retain deployment dependencies, not a live connection until open."""
         self.cfg = cfg
-        self.store, self.jobs = store, jobs
-        self.approvals, self.evidence = approvals, evidence
+        self.notifications = notifications
+        self.approvals = approvals
         self.write_enabled = cfg.enable_write if write_enabled is None else write_enabled
         self.context = None
-        self.rpc = None
-        self.reader = None
+        self.rpc: Rpc | None = None
+        self.reader: asyncio.Task[None] | None = None
 
     @property
     def is_open(self) -> bool:
@@ -332,13 +425,11 @@ class RpcConnection:
         try:
             self.rpc = Rpc(
                 ws,
-                self.store,
-                self.jobs,
-                self.cfg.capture_text if self.store is not None else False,
+                self.notifications,
+                self.cfg.capture_text if self.notifications is not None else False,
                 write_enabled=self.write_enabled,
                 approval_broker=self.approvals,
                 request_timeout=self.cfg.request_timeout,
-                evidence=self.evidence,
             )
             self.reader = asyncio.create_task(self.rpc.read())
             await initialize_connection(self.rpc)
@@ -387,7 +478,7 @@ class ThreadRuntime:
                 await self.connection.close()
 
 
-async def discover_models(cfg, provider: str | None) -> tuple[ModelEntry, ...]:
+async def discover_models(cfg: Config, provider: str | None) -> tuple[ModelEntry, ...]:
     """Discover without creating or attaching a thread."""
     connection = RpcConnection(cfg, write_enabled=False)
     try:
@@ -398,12 +489,12 @@ async def discover_models(cfg, provider: str | None) -> tuple[ModelEntry, ...]:
 
 
 async def create_workspace_thread(
-    cfg,
+    cfg: Config,
     selection: ModelSelection | None = None,
     *,
     mode: ExecutionMode = ExecutionMode.READ_ONLY,
-    connection=None,
-):
+    connection: RpcConnection | None = None,
+) -> str:
     """Create a thread; retain its creator connection when supplied by its owner."""
     if mode is not ExecutionMode.READ_ONLY and mode is not ExecutionMode.NATIVE:
         raise ValueError("Invalid managed thread execution mode")
@@ -434,263 +525,3 @@ async def create_workspace_thread(
     finally:
         if not retained or not ready:
             await connection.close()
-
-
-async def run_connection(
-    ctx,
-    cfg,
-    store,
-    jobs,
-    connections=None,
-    approvals=None,
-    evidence=None,
-    *,
-    mode: ExecutionMode | None = None,
-    selection: ModelSelection | None = None,
-    initial_connection=None,
-):
-    """Operate an owned thread, reusing the creator connection before the first turn."""
-    if (
-        mode is not None
-        and mode is not ExecutionMode.READ_ONLY
-        and mode is not ExecutionMode.NATIVE
-    ):
-        raise ValueError("Invalid thread execution mode")
-    connection = initial_connection or RpcConnection(cfg, store, jobs, approvals, evidence)
-    rpc = None
-    projector = None
-    try:
-        if initial_connection is None:
-            await connection.open()
-        if not connection.is_open:
-            if connection.reader is not None and connection.reader.done():
-                # A dead prepared reader may have failed on protocol or programming errors.
-                await connection.reader
-                if connection.rpc is not None and connection.rpc.approval_failure is not None:
-                    raise connection.rpc.approval_failure
-            raise RuntimeTransportError("Prepared connection is no longer available")
-        rpc, reader = connection.rpc, connection.reader
-        if initial_connection is not None and rpc.thread != cfg.thread_id:
-            raise RuntimeProtocolError("Prepared connection targets another thread")
-        rpc.thread = cfg.thread_id
-        if evidence is not None and cfg.capture_text:
-            projector = asyncio.create_task(
-                project_completed_turns(rpc, evidence, rpc.evidence_queue)
-            )
-        if initial_connection is None:
-            # Opt-in dedicated thread only; never resume an independently active TUI.
-            params = {"threadId": cfg.thread_id}
-            if mode is ExecutionMode.READ_ONLY:
-                params.update(
-                    {
-                        "cwd": cfg.runtime_root,
-                        "sandbox": "read-only",
-                        "approvalPolicy": "never",
-                        **runtime_params(selection),
-                    }
-                )
-            elif mode is ExecutionMode.NATIVE:
-                params.update(runtime_params(selection))
-            try:
-                resumed = await rpc.request("thread/resume", params)
-            except RpcError as exc:
-                if exc.code == -32600 and "no rollout found" in exc.message.lower():
-                    raise RecoveryBlocked("Native thread history unavailable") from exc
-                raise
-            verify_selection(resumed, selection)
-            if mode is ExecutionMode.READ_ONLY:
-                thread = verify_readonly_thread(resumed)
-            elif mode is ExecutionMode.NATIVE:
-                thread = verify_native_thread(resumed, cfg.runtime_root)
-            else:
-                thread = ThreadSnapshot.from_response(resumed)
-            if thread.id != cfg.thread_id:
-                raise RuntimeProtocolError("Unexpected native thread")
-            rpc.busy = thread.busy
-        if connections is not None:
-            connections.attach(cfg.thread_id, rpc)
-        while not ctx.stopping:
-            if projector is not None and projector.done():
-                await projector
-            if reader.done():
-                await reader
-                if rpc.approval_failure is not None:
-                    raise rpc.approval_failure
-                raise RuntimeTransportError("Native connection closed")
-            if cfg.enable_write and not rpc.busy:
-                job = jobs.claim(
-                    cfg.thread_id,
-                    JobTransport.APP_SERVER,
-                    evidence=evidence if cfg.capture_text else None,
-                )
-                if job:
-                    rpc.busy = True
-                    try:
-                        params = {
-                            "threadId": cfg.thread_id,
-                            "input": [
-                                {
-                                    "type": "text",
-                                    "text": render_prompt(
-                                        job,
-                                        jobs.handoff(job, evidence, capture_text=cfg.capture_text),
-                                        role_prompts=cfg.role_prompts,
-                                    ),
-                                }
-                            ],
-                        }
-                        if mode is ExecutionMode.READ_ONLY:
-                            params.update(
-                                {
-                                    "cwd": cfg.runtime_root,
-                                    "approvalPolicy": "never",
-                                    "sandboxPolicy": {
-                                        "type": "readOnly",
-                                        "networkAccess": False,
-                                    },
-                                }
-                            )
-                        if selection is not None:
-                            params["model"] = selection.model
-                        result = await rpc.request("turn/start", params)
-                        match result:
-                            case {"turn": {"id": str(turn_id)}} if turn_id:
-                                pass
-                            case _:
-                                raise RuntimeProtocolError("Invalid turn start response")
-                        jobs.bind(str(job.id), turn_id)
-                        bound = jobs.get_record(job.id)
-                        if bound is not None and bound.state is JobState.RUNNING and rpc.busy:
-                            rpc.active_turn = turn_id
-                    except Exception:
-                        jobs.uncertain(str(job.id))
-                        raise
-            await ctx.wait_or_stop(0.5)
-    finally:
-        if rpc is not None and connections is not None:
-            connections.detach(cfg.thread_id, rpc)
-        try:
-            if projector is not None:
-                projector.cancel()
-                await asyncio.gather(projector, return_exceptions=True)
-        finally:
-            try:
-                await connection.close()
-            finally:
-                if rpc is not None:
-                    if evidence is not None:
-                        evidence.disconnect(cfg.thread_id)
-                    jobs.recover("app-server", cfg.thread_id)
-
-
-class SupervisionState:
-    """Operator-visible blocked outcome for statically bound threads.
-
-    A dedicated thread whose native history is unavailable is a terminal
-    supervision state, not a service failure: the state is recorded here
-    so health and thread projections can show it while the rest of the
-    API keeps serving.
-    """
-
-    def __init__(self) -> None:
-        """Start with no blocked threads."""
-        self.blocked: dict[str, str] = {}
-
-    def mark_blocked(self, thread_id: str, reason: str) -> None:
-        """Record one thread's blocked reason for operator projections."""
-        self.blocked[thread_id] = reason
-
-    def blocked_threads(self) -> dict[str, str]:
-        """Snapshot the blocked thread ids and their reason codes."""
-        return dict(self.blocked)
-
-
-async def supervise(
-    ctx,
-    status,
-    cfg,
-    store,
-    jobs,
-    connections=None,
-    approvals=None,
-    evidence=None,
-    state=None,
-):
-    """Start the Bee-ASGI managed service for one configured thread."""
-    status.started(None)
-    await supervise_connection(
-        ctx,
-        cfg,
-        store,
-        jobs,
-        connections,
-        approvals,
-        evidence,
-        on_blocked=state.mark_blocked if state is not None else None,
-        park_on_blocked=True,
-    )
-
-
-async def supervise_connection(
-    ctx,
-    cfg,
-    store,
-    jobs,
-    connections=None,
-    approvals=None,
-    evidence=None,
-    *,
-    mode: ExecutionMode | None = None,
-    selection: ModelSelection | None = None,
-    initial_connection=None,
-    on_blocked=None,
-    park_on_blocked: bool = False,
-):
-    """Reconnect an owned thread; provisioning and static teams use the same loop."""
-    while not ctx.stopping:
-        connection, initial_connection = initial_connection, None
-        try:
-            await run_connection(
-                ctx,
-                cfg,
-                store,
-                jobs,
-                connections,
-                approvals,
-                evidence,
-                mode=mode,
-                selection=selection,
-                initial_connection=connection,
-            )
-        except RecoveryBlocked as exc:
-            if on_blocked is not None:
-                on_blocked(cfg.thread_id, "history_unavailable")
-            store.events.append(
-                Event(
-                    id=uuid7(),
-                    source=EventSource.APP_SERVER,
-                    kind="connection/recovery-blocked",
-                    session_id=cfg.thread_id,
-                    at=utcnow(),
-                )
-            )
-            if park_on_blocked and exc.semantics.recovery is RecoveryPolicy.PARK:
-                # A blocked dedicated thread never becomes resumable by
-                # retrying (it has no rollout), and it must not end the
-                # service: park in the blocked state until stop. The
-                # binding is the operator's, so it is never auto-dropped.
-                while not ctx.stopping:
-                    await ctx.wait_or_stop(3)
-            return
-        except RuntimeTransportError:
-            store.events.append(
-                Event(
-                    id=uuid7(),
-                    source=EventSource.APP_SERVER,
-                    kind="connection/retry",
-                    session_id=cfg.thread_id,
-                    at=utcnow(),
-                )
-            )
-        # A disconnect is never a dispatch retry; the durable ledger blocks uncertain work.
-        await ctx.wait_or_stop(3)

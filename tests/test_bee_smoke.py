@@ -14,8 +14,7 @@ pytest.importorskip("beeapi")
 httpx = pytest.importorskip("httpx")
 from codex_buddy import app as app_module
 from codex_buddy.app import create_app
-from codex_buddy.config import Config
-from codex_buddy.domain.errors import ConfigurationError
+from codex_buddy.config import Config, ConfigurationError
 from codex_buddy.domain.workspaces import WorkspaceSpec
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.wire import encode
@@ -23,7 +22,12 @@ from codex_buddy.wire import encode
 
 def test_read_only_http():
     async def scenario():
-        cfg = Config(":memory:", "a" * 32, "b" * 32, ("http://127.0.0.1:5173",))
+        cfg = Config(
+            database=":memory:",
+            hook_token="a" * 32,
+            read_token="b" * 32,
+            origins=("http://127.0.0.1:5173",),
+        )
         app = create_app(cfg)
         await app.start()
         try:
@@ -70,10 +74,10 @@ def test_read_only_http():
 def test_operator_capability_projection():
     async def scenario():
         cfg = Config(
-            ":memory:",
-            "a" * 32,
-            "b" * 32,
-            ("http://127.0.0.1:32010",),
+            database=":memory:",
+            hook_token="a" * 32,
+            read_token="b" * 32,
+            origins=("http://127.0.0.1:32010",),
             enable_write=True,
             operator_token="c" * 32,
         )
@@ -248,10 +252,10 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
         async with serve(runtime, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             cfg = Config(
-                str(tmp_path / "audit.db"),
-                "h" * 32,
-                "r" * 32,
-                (),
+                database=str(tmp_path / "audit.db"),
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=(),
                 enable_write=True,
                 operator_token="o" * 32,
                 app_server_url=f"ws://127.0.0.1:{port}",
@@ -495,8 +499,12 @@ def test_parallel_project_audit_business_flow(tmp_path, failed_branch):
 
 def test_independent_application_lifespans_keep_credentials_and_events_isolated():
     async def scenario():
-        first = create_app(Config(":memory:", "a" * 32, "b" * 32, ()))
-        second = create_app(Config(":memory:", "c" * 32, "d" * 32, ()))
+        first = create_app(
+            Config(database=":memory:", hook_token="a" * 32, read_token="b" * 32, origins=())
+        )
+        second = create_app(
+            Config(database=":memory:", hook_token="c" * 32, read_token="d" * 32, origins=())
+        )
         await first.start()
         try:
             await second.start()
@@ -555,10 +563,10 @@ def test_independent_application_lifespans_keep_credentials_and_events_isolated(
 def test_http_error_boundary_preserves_internal_failures(monkeypatch):
     async def scenario():
         cfg = Config(
-            ":memory:",
-            "a" * 32,
-            "b" * 32,
-            ("http://127.0.0.1:5173",),
+            database=":memory:",
+            hook_token="a" * 32,
+            read_token="b" * 32,
+            origins=("http://127.0.0.1:5173",),
             enable_write=True,
             operator_token="c" * 32,
         )
@@ -619,10 +627,10 @@ def test_blocked_dedicated_thread_parks_and_api_keeps_serving(tmp_path):
         async with serve(runtime, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             cfg = Config(
-                str(tmp_path / "blocked.db"),
-                "h" * 32,
-                "r" * 32,
-                (),
+                database=str(tmp_path / "blocked.db"),
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=(),
                 enable_write=True,
                 operator_token="op" * 16,
                 app_server_url=f"ws://127.0.0.1:{port}",
@@ -675,10 +683,10 @@ async def read_live_stop(client, headers):
 
 async def run_stop_operator_authority() -> None:
     cfg = Config(
-        ":memory:",
-        "a" * 32,
-        "b" * 32,
-        (),
+        database=":memory:",
+        hook_token="a" * 32,
+        read_token="b" * 32,
+        origins=(),
         enable_write=True,
         operator_token="c" * 32,
         stop_wait_seconds=5,
@@ -759,10 +767,10 @@ def test_stop_http_peer_disconnect_revokes_live_window() -> None:
 
 async def run_stop_http_peer_disconnect() -> None:
     cfg = Config(
-        ":memory:",
-        "a" * 32,
-        "b" * 32,
-        (),
+        database=":memory:",
+        hook_token="a" * 32,
+        read_token="b" * 32,
+        origins=(),
         enable_write=True,
         operator_token="c" * 32,
         stop_wait_seconds=5,
@@ -849,10 +857,10 @@ def test_push_unsubscribe_single_shape() -> None:
 
 async def run_push_unsubscribe() -> None:
     cfg = Config(
-        ":memory:",
-        "a" * 32,
-        "b" * 32,
-        (),
+        database=":memory:",
+        hook_token="a" * 32,
+        read_token="b" * 32,
+        origins=(),
         enable_write=True,
         operator_token="c" * 32,
     )
@@ -888,10 +896,10 @@ async def run_push_unsubscribe() -> None:
 def test_configured_push_without_notifications_extra_fails_classified(monkeypatch) -> None:
     monkeypatch.setattr(app_module, "WebPush", None)
     cfg = Config(
-        ":memory:",
-        "a" * 32,
-        "b" * 32,
-        (),
+        database=":memory:",
+        hook_token="a" * 32,
+        read_token="b" * 32,
+        origins=(),
         enable_write=True,
         operator_token="c" * 32,
         push_key_file="vapid.pem",

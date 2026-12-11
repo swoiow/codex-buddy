@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from codex_buddy.domain.errors import EvidenceUnavailable
 from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.runtime.errors import EvidenceUnavailable
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.storage.database import Database
@@ -121,7 +121,7 @@ def test_handoff_waits_for_pending_projection_and_obeys_capture(available):
 
 
 from codex_buddy.domain.composition import CompletionPolicy
-from codex_buddy.domain.errors import JobConflict
+from codex_buddy.domain.errors import InputError, JobConflict
 from codex_buddy.domain.jobs import (
     HandoffRecord,
     JobKind,
@@ -162,6 +162,15 @@ def test_restored_job_record_rejects_wrong_typed_fields():
         _record(state="queued")
     with pytest.raises(JobConflict):
         _record(id="not-a-uuid")
+
+
+def test_job_request_field_validation_is_malformed_not_conflict():
+    # Pure creation-field validation is InputError (400); JobConflict is
+    # reserved for ledger state/identity conflicts.
+    with pytest.raises(InputError):
+        JobRequest(id=uuid4(), session="s", prompt="  ")
+    with pytest.raises(InputError):
+        JobRequest(id=uuid4(), session="s", prompt="do work", role="unknown")
 
 
 def test_render_prompt_unknown_role_is_explicit_job_conflict():

@@ -5,12 +5,13 @@ from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from time import monotonic
 
-from codex_buddy.domain.errors import (
-    RuntimeAuthorityError,
+from codex_buddy.domain.errors import PolicyAuthorityError
+from codex_buddy.domain.models import ModelSelection, validate_providers
+from codex_buddy.runtime.errors import (
+    CatalogPreconditionError,
     RuntimeProtocolError,
     RuntimeTransportError,
 )
-from codex_buddy.domain.models import ModelSelection, validate_providers
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -113,7 +114,7 @@ class ModelCatalog:
     async def list(self, provider: str | None) -> ProviderCatalog:
         """Share discovery calls and never publish incomplete results."""
         if provider is not None and provider not in self.providers:
-            raise RuntimeAuthorityError("Provider is not authorized")
+            raise PolicyAuthorityError("Provider is not authorized")
         # Double-checked freshness: a cache-fresh read must not queue behind
         # another provider's (up to 15s) discovery on the shared lock, while
         # concurrent misses for the same provider still share one discovery
@@ -140,7 +141,7 @@ class ModelCatalog:
         selection.authorize(self.providers)
         models = self._fresh(selection.provider)
         if models is None or not any(m.model == selection.model for m in models):
-            raise RuntimeAuthorityError("Discover the selected provider/model before submitting")
+            raise CatalogPreconditionError("Discover the selected provider/model before submitting")
 
     async def ensure_authorized(self, selection: ModelSelection | None) -> None:
         """Authorize a creation-path selection, discovering once on a cold cache.

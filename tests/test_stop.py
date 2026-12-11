@@ -58,21 +58,10 @@ def test_stop_claim_is_durable_and_never_replayed():
             )
         )
         signal = StopSignal.from_native(native_stop())
-        assert (
-            project(
-                decide_continuation(signal, jobs, managed=True, role_prompts=DEFAULT_ROLE_PROMPTS)
-            )
-            == {}
-        )
-        reply = decide_continuation(signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS)
+        reply = decide_continuation(signal, jobs, role_prompts=DEFAULT_ROLE_PROMPTS)
         assert project(reply)["decision"] == "block"
         assert jobs.get(job["id"])["state"] == "uncertain"
-        assert (
-            project(
-                decide_continuation(signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS)
-            )
-            == {}
-        )
+        assert project(decide_continuation(signal, jobs, role_prompts=DEFAULT_ROLE_PROMPTS)) == {}
     finally:
         store.close()
 
@@ -98,9 +87,7 @@ def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
             for prompt in ("First authorized step", "Second queued step")
         )
         assert (
-            decide_continuation(
-                signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
-            ).disposition
+            decide_continuation(signal, jobs, role_prompts=DEFAULT_ROLE_PROMPTS).disposition
             is StopDisposition.CONTINUE
         )
         # The response is lost before the caller observes it.
@@ -113,9 +100,7 @@ def test_stop_claim_survives_lost_response_and_process_restart(tmp_path):
         jobs = Jobs(store)
         jobs.review(first["id"], "accepted", "Operator reconciled the native turn")
         assert (
-            decide_continuation(
-                signal, jobs, managed=False, role_prompts=DEFAULT_ROLE_PROMPTS
-            ).disposition
+            decide_continuation(signal, jobs, role_prompts=DEFAULT_ROLE_PROMPTS).disposition
             is StopDisposition.ALLOW
         )
         assert jobs.get(second["id"])["state"] == "queued"

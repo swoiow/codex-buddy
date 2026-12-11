@@ -4,6 +4,7 @@ import base64
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import requests
 from cryptography.hazmat.primitives import serialization
@@ -11,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid
 from pywebpush import WebPushException, webpush
 
-from codex_buddy.domain.errors import ConfigurationError
+from codex_buddy.config import ConfigurationError
 from codex_buddy.domain.push import Delivery, PushNotice, PushSubscription, decode_key
 from codex_buddy.wire import encode
 
@@ -37,7 +38,7 @@ class WebPush:
     subject: str
 
     @classmethod
-    def load(cls, key_file: str, subject: str) -> "WebPush":
+    def load(cls, key_file: str, subject: str) -> Self:
         """Load a persistent private key and derive the matching public key."""
         path = Path(key_file)
         try:

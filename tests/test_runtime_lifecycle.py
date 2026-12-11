@@ -7,23 +7,17 @@ from websockets.asyncio.server import serve
 
 from codex_buddy.config import Config
 from codex_buddy.domain.binding import ExecutionMode
-from codex_buddy.domain.errors import RuntimeProtocolError, RuntimeTransportError, SessionConflict
+from codex_buddy.domain.errors import SessionConflict
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workspaces import WorkspaceSpec
-from codex_buddy.runtime import provisioning as runtime_provisioning
-from codex_buddy.runtime import rpc
-from codex_buddy.runtime.provisioning import RuntimeOwners
-from codex_buddy.runtime.rpc import (
-    RpcConnection,
-    ThreadRuntime,
-    create_workspace_thread,
-    run_connection,
-    supervise_connection,
-)
+from codex_buddy.runtime.errors import RuntimeProtocolError, RuntimeTransportError
+from codex_buddy.runtime.rpc import RpcConnection, ThreadRuntime, create_workspace_thread
 from codex_buddy.runtime.turns import ThreadConnections
+from codex_buddy.services import supervision
 from codex_buddy.services.evidence import TurnEvidence
 from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.services.supervision import RuntimeOwners, run_connection, supervise_connection
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import encode
 
@@ -103,15 +97,21 @@ def test_duplicate_owner_conflict_records_orphaned_native_thread(monkeypatch):
             return "thread-duplicate"
 
         class Provisioning:
-            reserved_threads = frozenset()
+            def is_reserved(self, _thread_id):
+                return False
 
             def owns(self, _thread_id):
                 return True
 
-        monkeypatch.setattr(runtime_provisioning, "RpcConnection", lambda *a, **k: Connection())
-        monkeypatch.setattr(runtime_provisioning, "create_workspace_thread", allocate)
+        monkeypatch.setattr(supervision, "RpcConnection", lambda *a, **k: Connection())
+        monkeypatch.setattr(supervision, "create_workspace_thread", allocate)
         owners = RuntimeOwners(
-            Config(":memory:", "h" * 32, "r" * 32, ()), None, None, None, Provisioning(), None
+            Config(database=":memory:", hook_token="h" * 32, read_token="r" * 32, origins=()),
+            None,
+            None,
+            None,
+            Provisioning(),
+            None,
         )
         with pytest.raises(SessionConflict):
             await owners.create("/workspace")
@@ -177,7 +177,7 @@ def test_no_rollout_blocks_original_binding_without_replay(tmp_path):
                     supervise_connection(
                         Context(),
                         cfg,
-                        store,
+                        store.events,
                         jobs,
                         ThreadConnections(),
                         evidence=evidence,
@@ -276,17 +276,17 @@ def test_supervisor_does_not_retry_programming_errors(monkeypatch, failure):
     async def scenario():
         ctx = Context()
         store = Database(":memory:")
-        cfg = Config(":memory:", "h" * 32, "r" * 32, ())
+        cfg = Config(database=":memory:", hook_token="h" * 32, read_token="r" * 32, origins=())
         calls = []
 
         async def fail(*args, **kwargs):
             calls.append(1)
             raise failure("fault")
 
-        monkeypatch.setattr(rpc, "run_connection", fail)
+        monkeypatch.setattr(supervision, "run_connection", fail)
         try:
             with pytest.raises(failure):
-                await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
+                await asyncio.wait_for(supervise_connection(ctx, cfg, store.events, Jobs(store)), 1)
             assert len(calls) == 1
             assert not store.events.read()
         finally:
@@ -299,7 +299,13 @@ def test_supervisor_retries_classified_transport_loss(monkeypatch):
     async def scenario():
         ctx = Context()
         store = Database(":memory:")
-        cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned-thread")
+        cfg = Config(
+            database=":memory:",
+            hook_token="h" * 32,
+            read_token="r" * 32,
+            origins=(),
+            thread_id="owned-thread",
+        )
         calls = []
 
         async def reconnect(*args, **kwargs):
@@ -308,9 +314,9 @@ def test_supervisor_retries_classified_transport_loss(monkeypatch):
                 raise RuntimeTransportError("disconnect")
             ctx.stopping = True
 
-        monkeypatch.setattr(rpc, "run_connection", reconnect)
+        monkeypatch.setattr(supervision, "run_connection", reconnect)
         try:
-            await asyncio.wait_for(supervise_connection(ctx, cfg, store, Jobs(store)), 1)
+            await asyncio.wait_for(supervise_connection(ctx, cfg, store.events, Jobs(store)), 1)
             assert len(calls) == 2
             assert len(store.events.read()) == 1
             assert store.events.read()[0]["kind"] == "connection/retry"
@@ -323,7 +329,13 @@ def test_supervisor_retries_classified_transport_loss(monkeypatch):
 def test_dead_prepared_reader_does_not_become_transport_retry():
     async def scenario():
         store = Database(":memory:")
-        cfg = Config(":memory:", "h" * 32, "r" * 32, (), thread_id="owned")
+        cfg = Config(
+            database=":memory:",
+            hook_token="h" * 32,
+            read_token="r" * 32,
+            origins=(),
+            thread_id="owned",
+        )
         connection = RpcConnection(cfg)
 
         async def failed_reader():
@@ -334,7 +346,7 @@ def test_dead_prepared_reader_does_not_become_transport_retry():
         try:
             with pytest.raises(RuntimeProtocolError):
                 await run_connection(
-                    Context(), cfg, store, Jobs(store), initial_connection=connection
+                    Context(), cfg, store.events, Jobs(store), initial_connection=connection
                 )
             assert not store.events.read()
         finally:
@@ -361,17 +373,19 @@ def test_clean_native_close_is_classified_as_transport_loss():
         async with serve(runtime, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
             cfg = Config(
-                ":memory:",
-                "h" * 32,
-                "r" * 32,
-                (),
+                database=":memory:",
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=(),
                 thread_id="owned",
                 app_server_url=f"ws://127.0.0.1:{port}",
             )
             store = Database(":memory:")
             try:
                 with pytest.raises(RuntimeTransportError):
-                    await asyncio.wait_for(run_connection(Context(), cfg, store, Jobs(store)), 2)
+                    await asyncio.wait_for(
+                        run_connection(Context(), cfg, store.events, Jobs(store)), 2
+                    )
             finally:
                 store.close()
 
