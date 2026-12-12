@@ -58,6 +58,9 @@ class Config:
     model_providers: tuple[str, ...] = ()
     role_prompts: Mapping[str, str] = field(default_factory=load_role_prompts)
     workspace_catalog: WorkspaceCatalog = field(init=False, repr=False)
+    # @AI/HUMAN: internal execution binding, not a loadable setting.
+    # Supervision injects the authorized workspace per thread with
+    # replace(); Config.load never reads this from TOML or the environment.
     execution_root: str = ""
     stop_wait_seconds: int = 0
     drain_outbox: bool = False

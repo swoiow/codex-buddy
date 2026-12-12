@@ -1,5 +1,13 @@
+# REQUIRED environment:
+# BUDDY_CONFIG selects this file.
+# BUDDY_HOOK_TOKEN and BUDDY_READ_TOKEN are always required; use distinct
+# values of at least 32 characters.
+# BUDDY_OPERATOR_TOKEN is also required when enable_write = true, and must
+# differ from the hook and read tokens.
+# Tokens come from the environment only; do not put token values in this
+# TOML file. Other BUDDY_<SETTING> variables override [server] values.
+
 [server]
-# BUDDY_CONFIG selects this file; BUDDY_<SETTING> overrides server values.
 # IDs already configured in Codex, not provider URLs or credentials.
 # model_providers = ["openai", "custom_provider"]
 # BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
@@ -31,7 +39,6 @@ request_timeout = 15
 # Dynamic teams are opt-in, using a local read-only workspace and no approval escalation.
 # dynamic_workspace = "/absolute/path/to/project"  # legacy single default
 # Alternatively use the named workspace catalog below; no thread ID is needed for fresh threads.
-# Set distinct BUDDY_HOOK_TOKEN, BUDDY_READ_TOKEN and (write mode) BUDDY_OPERATOR_TOKEN.
 # app_server_url = "ws://127.0.0.1:32101"
 # thread_id = "DEDICATED_THREAD_ID"
 
