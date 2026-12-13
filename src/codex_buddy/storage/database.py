@@ -99,6 +99,16 @@ class Database:
             db.execute("ALTER TABLE jobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'task'")
         if "assignment" not in {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}:
             db.execute("ALTER TABLE jobs ADD COLUMN assignment TEXT")
+        job_columns = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
+        if "error_message" not in job_columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
+        if "error_info" not in job_columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN error_info TEXT")
+        turn_columns = {r["name"] for r in db.execute("PRAGMA table_info(turn_results)")}
+        if "error_message" not in turn_columns:
+            db.execute("ALTER TABLE turn_results ADD COLUMN error_message TEXT")
+        if "error_info" not in turn_columns:
+            db.execute("ALTER TABLE turn_results ADD COLUMN error_info TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_workflow_idx ON jobs(workflow,kind,created,id)")
         db.execute(
             "CREATE INDEX IF NOT EXISTS jobs_session_state_idx ON jobs(session,state,due,created)"

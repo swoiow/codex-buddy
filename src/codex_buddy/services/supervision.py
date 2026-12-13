@@ -25,7 +25,7 @@ from codex_buddy.domain.errors import (
     SessionConflict,
     WorkspaceError,
 )
-from codex_buddy.domain.events import Event, EventSource
+from codex_buddy.domain.events import Event, EventSource, TurnError
 from codex_buddy.domain.jobs import JobState, JobTransport, render_prompt
 from codex_buddy.domain.models import ModelSelection, runtime_params
 from codex_buddy.domain.workspaces import canonical_root
@@ -91,6 +91,7 @@ class ThreadNotificationSink:
         self.evidence = evidence
         self.evidence_queue: asyncio.Queue[str] = asyncio.Queue(maxsize=32)
         self._delta_buffer: list[Event] = []
+        self._pending_errors: dict[str, TurnError] = {}
         self._delta_flush_handle: asyncio.TimerHandle | None = None
 
     def __call__(self, notification: ThreadNotification) -> None:
@@ -99,11 +100,32 @@ class ThreadNotificationSink:
             self._buffer_delta(notification.event)
             return
         self._flush_deltas()
+        event = notification.event
+        if notification.method == "error" and notification.turn_id is not None:
+            if notification.error is not None:
+                self._pending_errors[notification.turn_id] = notification.error
+                record_error = getattr(self.jobs, "record_error", None)
+                if record_error is not None:
+                    record_error(
+                        event.session_id,
+                        notification.turn_id,
+                        notification.error.message,
+                        notification.error.info,
+                    )
         if notification.method == "turn/completed" and notification.turn_id is not None:
-            thread_id = notification.event.session_id
+            thread_id = event.session_id
             turn_id = notification.turn_id
             status = notification.status if notification.status is not None else "unknown"
-            self.jobs.completed(thread_id, turn_id, status)
+            error = notification.error or self._pending_errors.pop(turn_id, None)
+            if error is not None and event.error_message is None:
+                event = replace(event, error_message=error.message, error_info=error.info)
+            self.jobs.completed(
+                thread_id,
+                turn_id,
+                status,
+                error.message if error else None,
+                error.info if error else None,
+            )
             if self.evidence and self.evidence.register(
                 thread_id, turn_id, status, notification.capture_text
             ):
@@ -111,7 +133,7 @@ class ThreadNotificationSink:
                     self.evidence.unavailable(thread_id, turn_id)
                 else:
                     self.evidence_queue.put_nowait(turn_id)
-        self.events.append(notification.event)
+        self.events.append(event)
 
     def close(self) -> None:
         """Flush buffered deltas at reader shutdown; failures propagate."""

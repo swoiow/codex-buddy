@@ -455,3 +455,8 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# --- Project: codex-buddy ---
+# Local config may hold dev-only tokens; never commit it.
+/config.toml
+/buddy.toml

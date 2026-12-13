@@ -1,5 +1,6 @@
 """Environment overrides explicit TOML overrides defaults."""
 
+import logging
 import os
 import tomllib
 from collections.abc import Mapping
@@ -12,6 +13,7 @@ from cells.cli import get_env, parse_bool
 from codex_buddy.domain.errors import BuddyError, ErrorSemantics, FailureKind, RecoveryPolicy
 from codex_buddy.domain.models import validate_providers
 from codex_buddy.domain.roles import load_role_prompts
+from codex_buddy.domain.slack import SlackConfig, SlackError, decode_slack_config
 from codex_buddy.domain.stop import validate_stop_wait
 from codex_buddy.domain.workspaces import (
     WorkspaceCatalog,
@@ -20,6 +22,9 @@ from codex_buddy.domain.workspaces import (
     decode_workspace_specs,
 )
 from codex_buddy.network import STOP_WAIT, LocalPorts, default_origins
+
+
+log = logging.getLogger(__name__)
 
 
 class ConfigurationError(BuddyError):
@@ -66,6 +71,7 @@ class Config:
     drain_outbox: bool = False
     push_key_file: str = ""
     push_subject: str = ""
+    slack: SlackConfig = field(default_factory=SlackConfig)
 
     @property
     def runtime_root(self) -> str:
@@ -100,6 +106,14 @@ class Config:
         declared = settings.get("model_providers", [])
         if not isinstance(declared, list):
             raise ConfigurationError("model_providers must be an array of provider IDs")
+        try:
+            slack = decode_slack_config(
+                doc.get("slack"),
+                bot_token_env=os.getenv("BUDDY_SLACK_BOT_TOKEN"),
+                app_token_env=os.getenv("BUDDY_SLACK_APP_TOKEN"),
+            )
+        except SlackError as exc:
+            raise ConfigurationError(str(exc)) from exc
         override = os.getenv("BUDDY_MODEL_PROVIDERS")
         providers = declared if override is None else (override.split(",") if override else [])
         cfg = cls(
@@ -129,10 +143,36 @@ class Config:
             drain_outbox=parse_bool(setting("drain_outbox", False)),
             push_key_file=str(setting("push_key_file", "")),
             push_subject=str(setting("push_subject", "")),
+            slack=slack,
         ).validated()
         if cfg.app_server_url and urlsplit(cfg.app_server_url).port in (ports.api, ports.web):
             raise ConfigurationError(
                 "App Server port conflicts with the Buddy API or frontend port"
+            )
+        # @AI/HUMAN: TOML-held secrets are a development convenience, not a
+        # deployment posture. Warn once at startup, naming keys only, so the
+        # convenience stays visible in logs without ever logging a value.
+        toml_secrets = [
+            key
+            for key in ("hook_token", "read_token", "operator_token")
+            if os.getenv("BUDDY_" + key.upper()) is None and settings.get(key)
+        ]
+        slack_raw = doc.get("slack")
+        if cfg.slack.enabled and isinstance(slack_raw, dict):
+            toml_secrets.extend(
+                f"slack.{key}"
+                for key, env in (
+                    ("bot_token", "BUDDY_SLACK_BOT_TOKEN"),
+                    ("app_token", "BUDDY_SLACK_APP_TOKEN"),
+                )
+                if os.getenv(env) is None and slack_raw.get(key)
+            )
+        if toml_secrets:
+            log.warning(
+                "config.secrets_from_toml keys=%s detail=%s",
+                ",".join(toml_secrets),
+                "secrets loaded from the config file; "
+                "environment variables are preferred for deployment",
             )
         return cfg
 
@@ -174,6 +214,14 @@ class Config:
             or "@" not in self.push_subject
         ):
             raise ConfigurationError("Web Push requires write mode and a mailto subject")
+        try:
+            self.slack.validate_enabled()
+        except SlackError as exc:
+            raise ConfigurationError(str(exc)) from exc
+        if self.slack.enabled and not self.enable_write:
+            # Button decisions are operator authority; a read-only
+            # deployment must not grow a second write surface via Slack.
+            raise ConfigurationError("Slack decisions require write mode")
         validate_providers(self.model_providers)
         catalog = self.workspace_catalog
         if catalog and (not self.enable_write or not self.app_server_url):

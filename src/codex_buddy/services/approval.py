@@ -1,6 +1,8 @@
 """Connection-bound manual approval lifecycle."""
 
 import asyncio
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid7
 
@@ -16,6 +18,9 @@ from codex_buddy.domain.approval import (
 from codex_buddy.domain.errors import ApprovalError
 from codex_buddy.storage.database import Database
 from codex_buddy.wire import project
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -49,6 +54,10 @@ class ApprovalBroker:
         self.audit = store.approvals
         self.timeout = timeout
         self.pending: dict[str, PendingApproval] = {}
+        # Optional notification seam (Slack): set by the composition root.
+        # Invoked after the request is pending; failures are isolated so a
+        # notification channel can never break approval registration.
+        self.on_register: Callable[[PendingApproval], None] | None = None
 
     def register(self, request: ApprovalRequest) -> PendingApproval | None:
         """Retain one validated request subject to the pending budget."""
@@ -63,6 +72,11 @@ class ApprovalBroker:
         )
         self.audit.append(item.id, request)
         self.pending[item.id] = item
+        if self.on_register is not None:
+            try:
+                self.on_register(item)
+            except Exception as exc:
+                log.warning("approval.notify_failed error=%s", type(exc).__name__)
         return item
 
     def list_pending(self) -> list[dict[str, object]]:

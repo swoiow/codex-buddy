@@ -53,6 +53,8 @@ class JobRepository:
             completion_policy=CompletionPolicy(row["completion_policy"]),
             kind=JobKind(row["kind"]),
             assignment=assignment,
+            error_message=row["error_message"],
+            error_info=row["error_info"],
         )
 
     def get(self, key: UUID) -> JobRecord | None:
@@ -299,18 +301,59 @@ class JobRepository:
 
     def turn_status(self, session: str, turn: str) -> str | None:
         """Read the first durable terminal notification."""
-        row = self.db.execute(
-            "SELECT status FROM turn_results WHERE session=? AND turn=?", (session, turn)
-        ).fetchone()
-        return row["status"] if row else None
+        result = self.turn_result(session, turn)
+        return result[0] if result else None
 
-    def record_turn(self, session: str, turn: str, status: str) -> str:
-        """Persist the first terminal notification, leaving replays idempotent."""
-        self.db.execute("INSERT OR IGNORE INTO turn_results VALUES(?,?,?)", (session, turn, status))
-        observed = self.turn_status(session, turn)
+    def turn_result(self, session: str, turn: str) -> tuple[str, str | None, str | None] | None:
+        """Read the first terminal status and its bounded failure reason."""
+        row = self.db.execute(
+            "SELECT status,error_message,error_info FROM turn_results WHERE session=? AND turn=?",
+            (session, turn),
+        ).fetchone()
+        return (row["status"], row["error_message"], row["error_info"]) if row else None
+
+    def record_turn(
+        self,
+        session: str,
+        turn: str,
+        status: str,
+        error_message: str | None = None,
+        error_info: str | None = None,
+    ) -> tuple[str, str | None, str | None]:
+        """Persist the first terminal notification, leaving replays idempotent.
+
+        A replay may enrich a previously detail-free terminal row, but it
+        never replaces the first status or an already recorded reason.
+        """
+        self.db.execute(
+            "INSERT OR IGNORE INTO turn_results(session,turn,status,error_message,error_info) "
+            "VALUES(?,?,?,?,?)",
+            (session, turn, status, error_message, error_info),
+        )
+        if error_message is not None or error_info is not None:
+            self.db.execute(
+                "UPDATE turn_results SET error_message=COALESCE(error_message,?), "
+                "error_info=COALESCE(error_info,?) WHERE session=? AND turn=?",
+                (error_message, error_info, session, turn),
+            )
+        observed = self.turn_result(session, turn)
         if observed is None:
             raise RuntimeError("Persisted turn result is missing")
         return observed
+
+    def record_error(
+        self,
+        session: str,
+        turn: str,
+        error_message: str | None,
+        error_info: str | None,
+    ) -> None:
+        """Attach a non-terminal native error to its still-running job."""
+        self.db.execute(
+            "UPDATE jobs SET error_message=?,error_info=? "
+            "WHERE session=? AND turn=? AND state='running'",
+            (error_message, error_info, session, turn),
+        )
 
     def accept_runtime(self, session: str, turn: str, evidence: str) -> None:
         """Apply acceptance only to running jobs with explicit runtime-only authority."""
@@ -321,11 +364,20 @@ class JobRepository:
             (evidence, session, turn),
         )
 
-    def finish(self, session: str, turn: str, state: JobState) -> None:
-        """Apply the selected terminal state only to still-running jobs."""
+    def finish(
+        self,
+        session: str,
+        turn: str,
+        state: JobState,
+        error_message: str | None = None,
+        error_info: str | None = None,
+    ) -> None:
+        """Apply terminal state/reason without reopening accepted jobs."""
         self.db.execute(
-            "UPDATE jobs SET state=? WHERE session=? AND turn=? AND state='running'",
-            (state.value, session, turn),
+            "UPDATE jobs SET state=CASE WHEN state='running' THEN ? ELSE state END, "
+            "error_message=?,error_info=? WHERE session=? AND turn=? "
+            "AND state IN ('running','accepted')",
+            (state.value, error_message, error_info, session, turn),
         )
 
     def affected_workflows(self, session: str, turn: str) -> tuple[str | None, ...]:

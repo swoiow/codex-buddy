@@ -4,6 +4,13 @@ The [root README](../README.md) is the user entry. These contracts describe
 current behavior, not a development plan. Accepted ADRs explain durable
 decisions without overriding the contracts.
 
+## Guides
+
+- [Quickstart](quickstart.md)
+- [Configuration reference](configuration.md)
+- [Native CLI hooks](hooks.md)
+- [Slack decision channel](slack.md)
+
 ## Current contracts
 
 - [Configuration and observation](contracts/OBSERVATION-CONTRACT.md)

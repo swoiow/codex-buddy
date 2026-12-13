@@ -63,6 +63,8 @@ class JobRecord:
     completion_policy: CompletionPolicy
     kind: JobKind
     assignment: AssignmentMetadata | None
+    error_message: str | None = None
+    error_info: str | None = None
 
     def __post_init__(self) -> None:
         """Reject restored rows whose identity or enum fields have wrong types."""
@@ -85,6 +87,8 @@ class JobRecord:
             or not isinstance(self.completion_policy, CompletionPolicy)
             or not isinstance(self.kind, JobKind)
             or not (self.assignment is None or isinstance(self.assignment, AssignmentMetadata))
+            or not (self.error_message is None or isinstance(self.error_message, str))
+            or not (self.error_info is None or isinstance(self.error_info, str))
         ):
             raise JobConflict("Invalid restored job record")
 
@@ -107,6 +111,8 @@ class JobRecord:
             "completion_policy": self.completion_policy,
             "kind": self.kind,
             "assignment": encode(self.assignment) if self.assignment is not None else None,
+            "error_message": self.error_message,
+            "error_info": self.error_info,
         }
 
 

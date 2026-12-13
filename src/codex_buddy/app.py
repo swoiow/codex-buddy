@@ -45,6 +45,7 @@ from codex_buddy.network import origin_allowed
 from codex_buddy.runtime.facts import prepare_providers, retrieve
 from codex_buddy.runtime.model_catalog import ModelCatalog, ModelEntry
 from codex_buddy.runtime.rpc import discover_models
+from codex_buddy.runtime.slack import SlackClient
 from codex_buddy.runtime.turns import ThreadConnections, control_turn
 from codex_buddy.services.approval import ApprovalBroker
 from codex_buddy.services.capabilities import ai_planning_enabled, capabilities
@@ -61,6 +62,7 @@ from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.services.replanning import Replanning
 from codex_buddy.services.scheduler import prepare, schedule_service
 from codex_buddy.services.sessions import ManagedSessions
+from codex_buddy.services.slack import SlackNotifications
 from codex_buddy.services.summary import WorkflowReports
 from codex_buddy.services.supervision import SupervisionState, provision_teams, supervise
 from codex_buddy.services.team import submit_team
@@ -234,6 +236,8 @@ class BuddyController:
         self.planning: Planning
         self.replanning: Replanning
         self.reports: WorkflowReports
+        self.slack: SlackNotifications | None = None
+        self.slack_client: SlackClient | None = None
 
     async def discover_provider_models(self, provider: str | None) -> tuple[ModelEntry, ...]:
         """Discover only models authorized by the configured runtime."""
@@ -282,8 +286,20 @@ class BuddyController:
             self.reports = WorkflowReports(
                 self.jobs, self.evidence, self.provisioning, self.sessions, self.cfg
             )
+            if self.cfg.slack.enabled:
+                self.slack_client = SlackClient(self.cfg.slack)
+                self.slack = SlackNotifications(
+                    self.cfg.slack,
+                    self.store.events,
+                    self.interactions,
+                    self.approvals,
+                    self.slack_client,
+                )
+                self.approvals.on_register = self.slack.approval_requested
             yield self.store
         finally:
+            if self.slack is not None:
+                await self.slack.close()
             self.store.close()
 
     async def health(self, request: Request) -> object:
@@ -869,6 +885,29 @@ class BuddyController:
                 log.warning("notification.tick_failed error=%s", type(exc).__name__)
             await ctx.wait_or_stop(0.5)
 
+    async def slack_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
+        """Run the Slack socket + trigger tick under the Bee-ASGI lifecycle.
+
+        The socket loop reconnects transport loss itself; the tick projects
+        interaction windows and retires stale posts. Either failing must not
+        take down the control plane, so tick failures are isolated like
+        Web Push and the socket task is only cancelled at shutdown.
+        """
+        if self.slack is None or self.slack_client is None:
+            raise RuntimeError("Slack service requires an enabled Slack channel")
+        status.started(None)
+        socket = asyncio.create_task(self.slack_client.run(self.slack.handle_payload))
+        try:
+            while not ctx.stopping:
+                try:
+                    await self.slack.tick()
+                except Exception as exc:
+                    log.warning("slack.tick_failed error=%s", type(exc).__name__)
+                await ctx.wait_or_stop(0.5)
+        finally:
+            socket.cancel()
+            await asyncio.gather(socket, return_exceptions=True)
+
     async def outbox_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
         """Drain the explicitly shared local observation directory."""
         status.started(None)
@@ -974,6 +1013,8 @@ def create_app(config: Config | None = None) -> AsyncApp:
         )
     if controller.push is not None:
         app.service("web-push", depends_on=("events",))(controller.notification_service)
+    if cfg.slack.enabled:
+        app.service("slack", depends_on=("events",))(controller.slack_service)
     if cfg.drain_outbox:
         app.service("hook-outbox", depends_on=("events",))(controller.outbox_service)
     if controller.schedules:

@@ -323,11 +323,18 @@ class Jobs:
             raise JobConflict("Missing turn identity")
         with self.transaction():
             record = self.job_repository.bind(key, turn)
-            status = self.job_repository.turn_status(record.session, turn)
-            if status is not None:
-                self._finish(record.session, turn, status)
+            result = self.job_repository.turn_result(record.session, turn)
+            if result is not None:
+                self._finish(record.session, turn, *result)
 
-    def _finish(self, session: str, turn: str, status: str) -> None:
+    def _finish(
+        self,
+        session: str,
+        turn: str,
+        status: str,
+        error_message: str | None = None,
+        error_info: str | None = None,
+    ) -> None:
         state = {
             "completed": JobState.VERIFYING,
             "failed": JobState.FAILED,
@@ -340,18 +347,40 @@ class Jobs:
                 "Runtime completed under explicit operator policy; "
                 "no business acceptance or artifact verification.",
             )
-        self.job_repository.finish(session, turn, state)
+        self.job_repository.finish(session, turn, state, error_message, error_info)
         if state is JobState.FAILED:
             for workflow in self.job_repository.affected_workflows(session, turn):
                 self._settle_failure(workflow)
 
-    def completed(self, session: str, turn: str, status: str) -> None:
+    def record_error(
+        self,
+        session: str,
+        turn: str,
+        error_message: str | None,
+        error_info: str | None,
+    ) -> None:
+        """Persist a native error without deciding the turn's terminal state."""
+        with self.transaction():
+            self.job_repository.record_error(session, turn, error_message, error_info)
+
+    def completed(
+        self,
+        session: str,
+        turn: str,
+        status: str,
+        error_message: str | None = None,
+        error_info: str | None = None,
+    ) -> None:
         """Apply the first durable terminal notification under its completion policy."""
         with self.transaction():
             observed = self.job_repository.record_turn(
-                session, turn, status if isinstance(status, str) else "unknown"
+                session,
+                turn,
+                status if isinstance(status, str) else "unknown",
+                error_message,
+                error_info,
             )
-            self._finish(session, turn, observed)
+            self._finish(session, turn, *observed)
 
     def review(self, key: str, decision: JobState | str, evidence: str) -> dict[str, object]:
         """Apply an explicit operator decision supported by evidence."""

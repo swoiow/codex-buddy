@@ -4,11 +4,18 @@
 # values of at least 32 characters.
 # BUDDY_OPERATOR_TOKEN is also required when enable_write = true, and must
 # differ from the hook and read tokens.
-# Tokens come from the environment only; do not put token values in this
-# TOML file. Other BUDDY_<SETTING> variables override [server] values.
+# Deployment: tokens come from the environment only; never put token
+# values in a file. Local development only: tokens may live in a
+# gitignored local copy of this file (commented keys below); environment
+# variables always override TOML. When a secret is loaded from TOML,
+# Buddy logs one startup warning naming the keys (never the values).
+# Other BUDDY_<SETTING> variables override [server] values.
 
 [server]
-# BUDDY_CONFIG selects this file; BUDDY_<SETTING> overrides server values.
+# Dev-only token keys (see header; deployment must use the environment):
+# hook_token = "..."
+# read_token = "..."
+# operator_token = "..."
 # IDs already configured in Codex, not provider URLs or credentials.
 # model_providers = ["openai", "custom_provider"]
 # BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
@@ -77,3 +84,18 @@ request_timeout = 15
 # Override packaged legacy routing prompts. Composed teams retain their own role instructions.
 # [roles]
 # auditor = "Review against the agreed contract; report evidence and limitations."
+
+# Optional Slack decision channel (single node): Stop-window and approval
+# buttons in one channel, decided only by allowed_users (operator-grade).
+# Tokens may live in this local file for development convenience; keep the
+# file gitignored. BUDDY_SLACK_BOT_TOKEN / BUDDY_SLACK_APP_TOKEN override
+# the TOML values, so moving tokens to the environment later is trivial.
+# TOML-loaded Slack tokens are named in the same startup warning.
+# Requires enable_write = true. See the Slack app setup in the 0.7.4 notes.
+# [slack]
+# enabled = true
+# node_name = "windows-main"
+# channel_id = "C0123456789"
+# allowed_users = ["U0123456789"]
+# bot_token = "xoxb-..."
+# app_token = "xapp-..."

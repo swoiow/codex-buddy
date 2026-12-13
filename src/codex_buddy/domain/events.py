@@ -1,5 +1,6 @@
 """Strict event projection; no tool arguments, environment or transcript paths."""
 
+import re
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -27,6 +28,81 @@ HOOKS = frozenset(
 )
 FIELDS = ("session_id", "turn_id", "agent_id", "agent_type", "tool_name", "model")
 TEXT_FIELDS = ("prompt", "last_assistant_message", "delta")
+
+_SECRET_PATTERNS = (
+    re.compile(
+        r"(?i)\b(bearer|api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\b(\s*[:=]\s*|\s+)[^\s,;]+"
+    ),
+    re.compile(r"\b(?:sk|xox[baprs]|gh[pousr])-[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@"),
+)
+_URL_QUERY = re.compile(r"(?i)(https?://[^\s?#]+)\?[^\s#]+")
+_CONTROL = re.compile(r"[^\S\n]+")
+
+
+def _safe_error_text(value: object, limit: int = 2000) -> str | None:
+    """Bound one native error string and strip credential-shaped fragments.
+
+    Error text is operator-facing evidence, not transcript capture. Paths and
+    provider wording remain useful, but credentials, URL userinfo/query data,
+    and control characters never belong in the ledger or a notification.
+    """
+    if not isinstance(value, str):
+        return None
+    text = "".join(ch if ch in "\n\t" or ord(ch) >= 32 else " " for ch in value)
+    text = _SECRET_PATTERNS[0].sub(lambda m: f"{m.group(1)}{m.group(2)}[redacted]", text)
+    text = _SECRET_PATTERNS[1].sub("[redacted]", text)
+    text = _SECRET_PATTERNS[2].sub(r"\1[redacted]@", text)
+    text = _URL_QUERY.sub(r"\1?[redacted]", text)
+    text = "\n".join(_CONTROL.sub(" ", line).strip() for line in text.splitlines())
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:limit] or None
+
+
+def _safe_error_info(value: object) -> str | None:
+    """Project CodexErrorInfo's string/object variants to one bounded label."""
+    if isinstance(value, str):
+        return _safe_error_text(value, 128)
+    if not isinstance(value, dict) or len(value) != 1:
+        return None
+    name, detail = next(iter(value.items()))
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,127}", name):
+        return None
+    if isinstance(detail, dict):
+        status = detail.get("httpStatusCode")
+        if type(status) is int and 100 <= status <= 599:
+            return f"{name} (HTTP {status})"
+        kind = detail.get("turnKind")
+        if isinstance(kind, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}", kind):
+            return f"{name} ({kind})"
+    return name
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TurnError:
+    """Bounded native turn failure reason safe for ledger and operator UI."""
+
+    message: str
+    info: str | None = None
+
+    @classmethod
+    def from_payload(cls, value: object) -> "TurnError | None":
+        """Decode TurnError defensively; malformed shapes degrade to no detail."""
+        if not isinstance(value, dict):
+            return None
+        parts = [_safe_error_text(value.get("message"))]
+        details = _safe_error_text(value.get("additionalDetails"))
+        if details and details not in parts:
+            parts.append(details)
+        misalignment = value.get("misalignment")
+        if isinstance(misalignment, dict):
+            explanation = _safe_error_text(misalignment.get("detailedExplanation"))
+            if explanation and explanation not in parts:
+                parts.append(explanation)
+        message = "\n".join(part for part in parts if part)[:2000].strip()
+        if not message:
+            return None
+        return cls(message=message, info=_safe_error_info(value.get("codexErrorInfo")))
 
 
 class EventSource(StrEnum):
@@ -56,6 +132,9 @@ class Event:
     delta: str | None = None
     stop_hook_active: bool | None = None
     status: str | None = None
+    error_message: str | None = None
+    error_info: str | None = None
+    error_will_retry: bool | None = None
     item_id: str | None = None
     item_type: str | None = None
     expires_at: str | None = None
@@ -73,6 +152,11 @@ class Event:
             raise ValueError("Invalid observation identity")
         if self.context_digest is not None and type(self.context_digest) is not str:
             raise ValueError("Invalid context digest")
+        if any(
+            value is not None and type(value) is not str
+            for value in (self.error_message, self.error_info)
+        ) or self.error_will_retry not in (None, True, False):
+            raise ValueError("Invalid event error detail")
         if (
             not isinstance(self.kind, str)
             or not self.kind

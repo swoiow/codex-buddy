@@ -24,7 +24,7 @@ from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.errors import PolicyAuthorityError
-from codex_buddy.domain.events import Event, EventSource
+from codex_buddy.domain.events import Event, EventSource, TurnError
 from codex_buddy.domain.models import ModelSelection, runtime_params
 from codex_buddy.runtime.errors import (
     RpcError,
@@ -78,6 +78,8 @@ class ThreadNotification:
     turn_id: str | None
     status: str | None
     capture_text: bool
+    error: TurnError | None = None
+    will_retry: bool | None = None
 
 
 class NotificationSink(Protocol):
@@ -299,6 +301,19 @@ class Rpc:
                     event["turn_id"] = turn_id[:256]
                 if isinstance(turn.get("status"), str):
                     event["status"] = turn["status"][:64]
+                raw_error = turn.get("error") if method == "turn/completed" else None
+                if method == "error":
+                    raw_error = p.get("error")
+                turn_error = TurnError.from_payload(raw_error)
+                will_retry = p.get("willRetry") if method == "error" else None
+                if will_retry not in (True, False):
+                    will_retry = None
+                if turn_error is not None:
+                    event["error_message"] = turn_error.message
+                    if turn_error.info is not None:
+                        event["error_info"] = turn_error.info
+                if will_retry is not None:
+                    event["error_will_retry"] = will_retry
                 item = p.get("item")
                 if isinstance(item, dict):
                     for k in ("id", "type"):
@@ -331,6 +346,8 @@ class Rpc:
                             turn_id=turn_id if isinstance(turn_id, str) else None,
                             status=turn["status"] if isinstance(turn.get("status"), str) else None,
                             capture_text=self.capture_text,
+                            error=turn_error,
+                            will_retry=will_retry,
                         )
                     )
                 if method == "turn/completed" and isinstance(turn_id, str):
@@ -380,7 +397,7 @@ async def initialize_connection(rpc: Rpc) -> None:
             "clientInfo": {
                 "name": "codex_buddy",
                 "title": "Codex Buddy",
-                "version": "0.7.2",
+                "version": "0.7.4",
             }
         },
     )

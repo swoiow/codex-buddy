@@ -174,7 +174,7 @@ class CompletionProbe:
             for record in self.store.events.read_records(limit=500)
         )
 
-    def completed(self, thread_id, turn_id, status):
+    def completed(self, thread_id, turn_id, status, error_message=None, error_info=None):
         self.at_completed = self.delta_count()
 
     def register(self, thread_id, turn_id, status, capture_text):

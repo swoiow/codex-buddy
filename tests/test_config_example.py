@@ -13,6 +13,7 @@ from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config.example.toml"
+CONFIG_DOC = ROOT / "docs" / "configuration.md"
 
 # Every Config field must be consciously classified below. A new field fails
 # the classification test until it is declared loadable, table-backed or
@@ -25,6 +26,7 @@ TABLE_FIELDS = {
     "fact_providers": "facts",
     "workspaces": "workspaces",
     "role_prompts": "roles",
+    "slack": "slack",
 }
 # Fixed nested schemas. role_threads/roles keys are role names instead and
 # are checked against the packaged role set.
@@ -32,6 +34,7 @@ NESTED_KEYS = {
     "workspaces": {"label", "path"},
     "schedules": {"id", "cron", "timezone", "role", "prompt"},
     "facts": {"url", "tool", "token_env"},
+    "slack": {"enabled", "node_name", "channel_id", "allowed_users", "bot_token", "app_token"},
 }
 ROLE_TABLES = {"role_threads", "roles"}
 
@@ -98,8 +101,9 @@ def example_contract() -> tuple[set[str], set[str], set[str], dict[str, set[str]
         if TABLE_HEADER.match(line):
             break
         header.append(line)
-    # Tokens are documented as required environment names in the header,
-    # never as TOML assignments; map them back to their setting names.
+    # Tokens are documented as required environment names in the header
+    # (and as commented dev-only TOML keys); map the header names back to
+    # their setting names.
     required_env = {
         name.lower() for line in header for name in ENV_NAME.findall(line) if name != "CONFIG"
     }
@@ -174,5 +178,35 @@ def test_required_token_environment_is_declared_at_the_top() -> None:
     header = text.split("[server]", 1)[0]
     for name in ("BUDDY_CONFIG", "BUDDY_HOOK_TOKEN", "BUDDY_READ_TOKEN", "BUDDY_OPERATOR_TOKEN"):
         assert name in header
-    assert "environment only" in header
-    assert "do not put token values" in header
+    # Two-tier stance: deployment tokens come from the environment only;
+    # a gitignored local TOML may hold them for development debugging.
+    assert "Deployment: tokens come from the environment only" in header
+    assert "gitignored local copy" in header
+    assert "environment" in header and "override TOML" in header
+    # Dev-only token keys are shown commented out, never active.
+    assert '# hook_token = "..."' in text
+    assert '# read_token = "..."' in text
+    assert '# operator_token = "..."' in text
+
+
+def test_configuration_doc_covers_every_loadable_setting() -> None:
+    """A new loadable setting without a reference entry fails here."""
+    settings, tables, _, _ = load_contract()
+    doc = CONFIG_DOC.read_text(encoding="utf-8")
+    for key in sorted(settings):
+        assert f"`{key}`" in doc, f"configuration.md is missing [server] key {key}"
+        assert f"BUDDY_{key.upper()}" in doc, f"configuration.md is missing env for {key}"
+    for table in sorted(tables - {"server"}):
+        assert f"[{table}" in doc, f"configuration.md is missing table {table}"
+    for root, keys in NESTED_KEYS.items():
+        for key in sorted(keys):
+            assert f"`{key}`" in doc, f"configuration.md is missing {root} key {key}"
+    for name in (
+        "BUDDY_CONFIG",
+        "BUDDY_API_PORT",
+        "BUDDY_WEB_PORT",
+        "BUDDY_WEB_ALLOWED_HOSTS",
+        "BUDDY_SLACK_BOT_TOKEN",
+        "BUDDY_SLACK_APP_TOKEN",
+    ):
+        assert name in doc, f"configuration.md is missing {name}"
