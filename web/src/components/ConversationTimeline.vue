@@ -72,26 +72,25 @@ onBeforeUnmount(() => {
 <template>
   <section
     class="min-w-0 grid gap-3"
-    aria-label="Conversation history"
+    :aria-label="$t('conversations.timeline.historyLabel')"
     data-testid="conversation-history"
   >
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <p class="help">Buddy-managed work · chronological · all roles</p>
+      <p class="help">{{ $t("conversations.timeline.subtitle") }}</p>
       <button
         class="btn"
         data-testid="history-refresh"
         :disabled="history.loading || operator.status !== 'ready'"
         @click="refresh()"
       >
-        Refresh history
+        {{ $t("conversations.timeline.refreshHistory") }}
       </button>
     </div>
     <p v-if="history.error" class="error" role="alert" data-testid="history-error">
-      {{ history.error }} Previously loaded messages remain available.
+      {{ $t("conversations.timeline.errorWithRetained", { error: history.error }) }}
     </p>
     <p v-if="!captured" class="alert" data-testid="history-capture-disabled">
-      Response text is unavailable while capture is disabled or the operator snapshot cannot be
-      verified.
+      {{ $t("conversations.timeline.captureUnavailable") }}
     </p>
     <div
       ref="viewport"
@@ -106,10 +105,14 @@ onBeforeUnmount(() => {
         :disabled="history.loading || operator.status !== 'ready'"
         @click="refresh(true)"
       >
-        Load earlier messages
+        {{ $t("conversations.timeline.loadEarlier") }}
       </button>
       <p v-if="!history.entries.length" class="empty" data-testid="history-empty">
-        {{ history.loading ? "Loading conversation…" : "No Buddy-managed messages yet." }}
+        {{
+          history.loading
+            ? $t("conversations.timeline.loadingConversation")
+            : $t("conversations.timeline.empty")
+        }}
       </p>
       <article
         v-for="entry in history.entries"
@@ -138,15 +141,28 @@ onBeforeUnmount(() => {
           <p v-else class="help" data-testid="message-response-unavailable">
             {{
               entry.job.state === "queued"
-                ? "Queued in the durable ledger."
+                ? $t("conversations.timeline.queuedLedger")
                 : entry.job.state === "running"
-                  ? "Turn is running. Refresh history for captured output."
-                  : "No captured response is available for this turn."
+                  ? $t("conversations.timeline.runningRefresh")
+                  : $t("conversations.timeline.noCapturedResponse")
             }}
           </p>
           <p v-if="captured && entry.runtime?.truncated" class="help mt-2">
-            Captured output is truncated.
+            {{ $t("conversations.timeline.truncated") }}
           </p>
+        </div>
+        <div v-if="entry.job.error_message" class="alert" data-testid="message-failure-reason">
+          <p class="font-medium">{{ $t("conversations.timeline.failureReason") }}</p>
+          <p v-if="entry.job.error_info" class="help">{{ entry.job.error_info }}</p>
+          <p class="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            {{ entry.job.error_message.slice(0, 500) }}
+          </p>
+          <details v-if="entry.job.error_message.length > 500">
+            <summary>{{ $t("conversations.timeline.showFullFailureReason") }}</summary>
+            <pre
+              class="whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-sans text-sm"
+              >{{ entry.job.error_message }}</pre>
+          </details>
         </div>
         <p
           v-if="
@@ -154,14 +170,14 @@ onBeforeUnmount(() => {
           "
           class="help"
         >
-          Runtime completed. This does not establish independent business acceptance.
+          {{ $t("conversations.timeline.runtimeCompletedNote") }}
         </p>
         <p v-if="entry.job.state === 'verifying'" class="alert">
-          Review this result before dependent work can continue.
+          {{ $t("conversations.timeline.reviewBeforeContinue") }}
         </p>
         <div class="flex flex-wrap gap-2">
           <button class="btn" data-testid="message-open-task" @click="emit('task', entry.job.id)">
-            View task
+            {{ $t("conversations.timeline.viewTask") }}
           </button>
           <button
             v-if="['verifying', 'uncertain'].includes(entry.job.state)"
@@ -170,7 +186,7 @@ onBeforeUnmount(() => {
             :aria-expanded="review === entry.job.id"
             @click="review = review === entry.job.id ? '' : entry.job.id"
           >
-            Review result
+            {{ $t("conversations.timeline.reviewResult") }}
           </button>
         </div>
         <TaskDetail
@@ -183,7 +199,7 @@ onBeforeUnmount(() => {
       </article>
     </div>
     <button v-if="unseen" class="btn justify-self-center" data-testid="history-new" @click="bottom">
-      Show new messages
+      {{ $t("conversations.timeline.showNew") }}
     </button>
   </section>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { describeError } from "../api/client";
 import type {
@@ -10,6 +11,7 @@ import type {
 } from "../types/operator";
 import StatusPill from "./StatusPill.vue";
 
+const { t } = useI18n();
 const props = defineProps<{ workflow: string }>();
 const operator = useOperatorStore();
 const open = ref(false);
@@ -162,11 +164,12 @@ const editable = computed(
 function agentLabel(id: string) {
   const plan = state.value?.plan;
   const agent = plan?.agents.find((item) => item.id === id);
-  return (
-    (plan?.roles.find((item) => item.id === agent?.role_id)?.name ?? "Agent") +
-    " · " +
-    ((plan?.agents.findIndex((item) => item.id === id) ?? -1) + 1)
-  );
+  return t("teams.revision.agentLabel", {
+    role:
+      plan?.roles.find((item) => item.id === agent?.role_id)?.name ??
+      t("teams.revision.agentFallback"),
+    index: (plan?.agents.findIndex((item) => item.id === id) ?? -1) + 1,
+  });
 }
 function start() {
   if (!state.value?.can_revise || !operator.canMutate || loading.value) return;
@@ -190,7 +193,7 @@ function start() {
 }
 function remove(id: string) {
   if (!editable.value || !draft.value || lockedIds.value.has(id)) return;
-  if (!window.confirm("Remove this unexecuted stage and its dependency edges?")) return;
+  if (!window.confirm(t("teams.revision.confirmRemoveStage"))) return;
   draft.value = draft.value
     .filter((item) => item.id !== id)
     .map((item) => ({
@@ -279,9 +282,7 @@ async function control(action: "hold" | "resume") {
   if (action === "resume" && !state.value.can_resume) return;
   if (
     !window.confirm(
-      action === "hold"
-        ? "Hold new dispatches? In-flight work will not be interrupted."
-        : "Resume the currently authorized revision? Any unsaved draft will be discarded.",
+      action === "hold" ? t("teams.revision.confirmHold") : t("teams.revision.confirmResume"),
     )
   )
     return;
@@ -290,8 +291,10 @@ async function control(action: "hold" | "resume") {
     const value = await operator.mutate<RevisionState>(
       path + "/control",
       { action, expected_revision: state.value.revision },
-      action === "hold" ? "Dispatch held." : "Dispatch resumed.",
-      "Workflow " + props.workflow,
+      action === "hold"
+        ? t("teams.revision.dispatchHeldNotice")
+        : t("teams.revision.dispatchResumedNotice"),
+      t("teams.revision.workflowRef", { id: props.workflow }),
     );
     if (value) {
       clearDraft();
@@ -305,19 +308,14 @@ async function control(action: "hold" | "resume") {
 async function apply() {
   if (!current.value || !preview.value || !operator.canMutate || loading.value || submitting.value)
     return;
-  if (
-    !window.confirm(
-      "Authorize this revision of unexecuted stages? Dispatch will remain held until you explicitly resume.",
-    )
-  )
-    return;
+  if (!window.confirm(t("teams.revision.confirmAuthorize"))) return;
   submitting.value = true;
   try {
     const value = await operator.mutate<RevisionState>(
       path,
       preview.value,
-      "Revision authorized; dispatch remains held.",
-      "Revision " + preview.value.id,
+      t("teams.revision.revisionAuthorized"),
+      t("teams.revision.revisionRef", { id: preview.value.id }),
     );
     if (value) {
       clearDraft();
@@ -337,10 +335,8 @@ async function apply() {
   >
     <div class="flex flex-wrap gap-2 justify-between items-center">
       <div>
-        <h3 class="section-title">Evidence-driven revision</h3>
-        <p class="help">
-          Hold dispatch, preserve reviewed stages, revise future work, resume explicitly.
-        </p>
+        <h3 class="section-title">{{ $t("teams.revision.title") }}</h3>
+        <p class="help">{{ $t("teams.revision.help") }}</p>
       </div>
       <button
         class="btn"
@@ -349,7 +345,7 @@ async function apply() {
         :aria-expanded="open"
         @click="open = !open"
       >
-        {{ open ? "Close" : "Open revision" }}
+        {{ open ? $t("common.close") : $t("teams.revision.openRevision") }}
       </button>
     </div>
     <template v-if="open">
@@ -360,7 +356,7 @@ async function apply() {
           :disabled="loading || submitting"
           @click="refresh"
         >
-          Refresh
+          {{ $t("common.refresh") }}
         </button>
       </div>
       <p v-if="error" data-testid="revision-error" class="error" role="alert">
@@ -368,9 +364,11 @@ async function apply() {
       </p>
       <template v-if="state">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <b>Revision {{ state.revision }}</b>
+          <b>{{ $t("teams.revision.revisionHeading", { revision: state.revision }) }}</b>
           <p class="help" data-testid="revision-hold-state">
-            {{ state.held ? "Dispatch held" : "Dispatch enabled" }}
+            {{
+              state.held ? $t("teams.revision.dispatchHeld") : $t("teams.revision.dispatchEnabled")
+            }}
           </p>
         </div>
         <button
@@ -381,7 +379,7 @@ async function apply() {
           :disabled="!operator.canMutate || loading || submitting"
           @click="control('hold')"
         >
-          Hold new dispatches
+          {{ $t("teams.revision.holdDispatches") }}
         </button>
         <button
           v-else
@@ -391,7 +389,7 @@ async function apply() {
           :disabled="!state.can_resume || !operator.canMutate || loading || submitting"
           @click="control('resume')"
         >
-          Resume authorized revision
+          {{ $t("teams.revision.resumeAuthorized") }}
         </button>
         <div class="grid gap-2">
           <article
@@ -420,15 +418,13 @@ async function apply() {
         </div>
         <details>
           <summary data-testid="revision-history-open" class="cursor-pointer font-medium">
-            Authorization history
+            {{ $t("teams.revision.authorizationHistory") }}
           </summary>
           <div class="grid gap-2 mt-2">
             <label class="field"
-              >Immutable version<select
-                data-testid="revision-history-select"
-                v-model="historyVersion"
-              >
-                <option :value="null">Select revision</option>
+              >{{ $t("teams.revision.immutableVersion")
+              }}<select data-testid="revision-history-select" v-model="historyVersion">
+                <option :value="null">{{ $t("teams.revision.selectRevision") }}</option>
                 <option
                   v-for="entry in state.history"
                   :key="entry.revision"
@@ -444,15 +440,21 @@ async function apply() {
               :disabled="historyVersion === null || historyLoading || operator.status !== 'ready'"
               @click="inspectHistory"
             >
-              Compare with effective plan
+              {{ $t("teams.revision.compareWithEffective") }}
             </button>
             <p v-if="historyError" class="error" role="alert">
               {{ historyError }}
             </p>
             <div v-if="historical" data-testid="revision-history-result" class="grid gap-2">
               <p class="help">
-                r{{ historical.revision }} → r{{ state.revision }} ·
-                {{ historical.request?.reason ?? "Original authorization" }}
+                {{
+                  $t("teams.revision.historyRange", {
+                    from: historical.revision,
+                    to: state.revision,
+                    reason:
+                      historical.request?.reason ?? $t("teams.revision.originalAuthorization"),
+                  })
+                }}
               </p>
               <article
                 v-for="item in historyDiff"
@@ -464,7 +466,7 @@ async function apply() {
                   <b>{{ item.after?.stage ?? item.before?.stage }}</b><span
                     class="help"
                     :data-testid="'revision-change-' + item.change"
-                    >{{ item.change }}</span
+                    >{{ $t("teams.revision.change." + item.change, item.change) }}</span
                   >
                 </div>
                 <div class="grid sm:grid-cols-2 gap-2 mt-1">
@@ -476,19 +478,20 @@ async function apply() {
                   </p>
                 </div>
                 <p v-if="item.before && item.after && item.change === 'modified'" class="help">
-                  {{ item.before.depends_on.length }} →
-                  {{ item.after.depends_on.length }} dependencies
+                  {{
+                    $t("teams.revision.dependenciesCount", {
+                      before: item.before.depends_on.length,
+                      after: item.after.depends_on.length,
+                    })
+                  }}
                 </p>
               </article>
-              <p class="help">
-                Inspection only. Historical authorization cannot replace the effective plan.
-              </p>
+              <p class="help">{{ $t("teams.revision.inspectionOnly") }}</p>
             </div>
           </div>
         </details>
         <p v-if="state.held && !state.can_revise" class="alert">
-          Revision requires an independently accepted stage, no in-flight, uncertain, failed or
-          cancelled stages, and valid configuration.
+          {{ $t("teams.revision.revisionRequires") }}
         </p>
         <button
           v-if="!draft"
@@ -497,11 +500,11 @@ async function apply() {
           :disabled="!state.can_revise || !operator.canMutate || loading || submitting"
           @click="start"
         >
-          Edit future stages
+          {{ $t("teams.revision.editFutureStages") }}
         </button>
         <template v-if="draft">
           <p v-if="!current" data-testid="revision-stale" class="alert">
-            The workflow boundary changed. Discard this draft and refresh before editing again.
+            {{ $t("teams.revision.staleDraft") }}
           </p>
           <div class="flex gap-2 flex-wrap">
             <button
@@ -511,15 +514,14 @@ async function apply() {
               :disabled="submitting"
               @click="clearDraft"
             >
-              Discard draft</button
-            ><button
+              {{ $t("teams.revision.discardDraft") }}</button><button
               class="btn"
               type="button"
               data-testid="revision-add"
               :disabled="!editable || draft.length >= 32"
               @click="add"
             >
-              Add stage
+              {{ $t("teams.revision.addStage") }}
             </button>
           </div>
           <fieldset :disabled="!editable" class="grid gap-3 min-w-0">
@@ -532,13 +534,19 @@ async function apply() {
               class="rounded-md border border-line p-3 grid gap-2 min-w-0"
             >
               <template v-if="lockedIds.has(item.id)"
-                ><b>{{ agentLabel(item.agent_id) }} · {{ item.stage }}</b>
-                <p class="help">Accepted stage is immutable.</p>
+                ><b>{{
+                  $t("teams.revision.agentStage", {
+                    agent: agentLabel(item.agent_id),
+                    stage: item.stage,
+                  })
+                }}</b>
+                <p class="help">{{ $t("teams.revision.acceptedImmutable") }}</p>
                 <p class="break-words">{{ item.task }}</p></template
               >
               <template v-else>
                 <label class="field"
-                  >Completion gate<select
+                  >{{ $t("teams.revision.completionGate")
+                  }}<select
                     :value="item.completion_policy ?? 'manual'"
                     @change="
                       item.completion_policy = ($event.target as HTMLSelectElement)
@@ -546,22 +554,29 @@ async function apply() {
                     "
                     data-testid="revision-completion-policy"
                   >
-                    <option value="runtime_completed">Runtime completion</option>
-                    <option value="manual">Independent operator review</option>
+                    <option value="runtime_completed">
+                      {{ $t("teams.revision.runtimeCompletion") }}
+                    </option>
+                    <option value="manual">
+                      {{ $t("teams.revision.independentOperatorReview") }}
+                    </option>
                   </select></label
                 >
                 <label class="field"
-                  >Agent<select v-model="item.agent_id" data-testid="revision-agent">
+                  >{{ $t("teams.revision.agent")
+                  }}<select v-model="item.agent_id" data-testid="revision-agent">
                     <option v-for="agent in state.plan.agents" :key="agent.id" :value="agent.id">
                       {{ agentLabel(agent.id) }}
                     </option>
                   </select></label
                 >
                 <label class="field"
-                  >Stage<input v-model="item.stage" maxlength="100" data-testid="revision-stage"
+                  >{{ $t("teams.revision.stage")
+                  }}<input v-model="item.stage" maxlength="100" data-testid="revision-stage"
                 /></label>
                 <label class="field"
-                  >Task<textarea
+                  >{{ $t("teams.revision.task")
+                  }}<textarea
                     v-model="item.task"
                     maxlength="8000"
                     rows="3"
@@ -569,7 +584,8 @@ async function apply() {
                   />
                 </label>
                 <label class="field"
-                  >Acceptance criteria<textarea
+                  >{{ $t("teams.revision.acceptanceCriteria")
+                  }}<textarea
                     v-model="criteria[item.id]"
                     maxlength="12000"
                     rows="3"
@@ -601,22 +617,20 @@ async function apply() {
                   data-testid="revision-remove"
                   @click="remove(item.id)"
                 >
-                  Remove future stage
+                  {{ $t("teams.revision.removeFutureStage") }}
                 </button>
               </template>
             </article>
             <label class="field"
-              >Reason based on reviewed evidence<textarea
+              >{{ $t("teams.revision.reason")
+              }}<textarea
                 v-model="reason"
                 rows="3"
                 maxlength="2000"
                 data-testid="revision-reason"
               />
             </label>
-            <p class="help">
-              Keep at least one stage per existing agent. New agent allocation is not enabled in
-              this editor.
-            </p>
+            <p class="help">{{ $t("teams.revision.keepStageHelp") }}</p>
             <button
               type="button"
               class="btn"
@@ -624,7 +638,7 @@ async function apply() {
               :disabled="!valid"
               @click="review"
             >
-              Review changes
+              {{ $t("teams.revision.reviewChanges") }}
             </button>
           </fieldset>
           <div
@@ -632,17 +646,29 @@ async function apply() {
             class="rounded-md border border-line p-3 grid gap-2"
             data-testid="revision-preview-panel"
           >
-            <b>Proposed revision {{ preview.expected_revision + 1 }}</b>
+            <b>{{
+              $t("teams.revision.proposedRevision", { revision: preview.expected_revision + 1 })
+            }}</b>
             <p class="whitespace-pre-wrap break-words">{{ preview.reason }}</p>
             <p class="help">
-              {{ preview.assignments.length }} total stages · {{ lockedIds.size }} immutable
+              {{
+                $t("teams.revision.totalStages", {
+                  total: preview.assignments.length,
+                  immutable: lockedIds.size,
+                })
+              }}
             </p>
             <article
               v-for="item in preview.assignments.filter((item) => !lockedIds.has(item.id))"
               :key="item.id"
               class="border border-line rounded p-2 min-w-0"
             >
-              <b>{{ agentLabel(item.agent_id) }} · {{ item.stage }}</b>
+              <b>{{
+                $t("teams.revision.agentStage", {
+                  agent: agentLabel(item.agent_id),
+                  stage: item.stage,
+                })
+              }}</b>
               <p class="whitespace-pre-wrap break-words">{{ item.task }}</p>
               <ul class="list-disc pl-5">
                 <li v-for="(criterion, i) in item.acceptance" :key="i">
@@ -650,21 +676,25 @@ async function apply() {
                 </li>
               </ul>
               <p class="help">
-                {{ item.depends_on.length }} predecessor gates required ·
                 {{
-                  item.completion_policy === "runtime_completed"
-                    ? "Runtime completion"
-                    : "Independent operator review"
+                  $t("teams.revision.predecessorGates", {
+                    count: item.depends_on.length,
+                    policy:
+                      item.completion_policy === "runtime_completed"
+                        ? $t("teams.revision.runtimeCompletion")
+                        : $t("teams.revision.independentOperatorReview"),
+                  })
                 }}
               </p>
             </article>
             <p class="help">
               {{
-                state.plan.assignments.filter(
-                  (item) => !preview?.assignments.some((next) => next.id === item.id),
-                ).length
+                $t("teams.revision.stagesRemoved", {
+                  count: state.plan.assignments.filter(
+                    (item) => !preview?.assignments.some((next) => next.id === item.id),
+                  ).length,
+                })
               }}
-              stages removed. Dispatch stays held after authorization.
             </p>
             <div class="flex gap-2 flex-wrap">
               <button
@@ -673,14 +703,13 @@ async function apply() {
                 :disabled="submitting"
                 @click="preview = null"
               >
-                Edit</button
-              ><button
+                {{ $t("common.edit") }}</button><button
                 class="btn btn-primary"
                 data-testid="revision-apply"
                 :disabled="!current || !operator.canMutate || loading || submitting"
                 @click="apply"
               >
-                Authorize revision
+                {{ $t("teams.revision.authorizeRevision") }}
               </button>
             </div>
           </div>

@@ -2666,3 +2666,142 @@ test("Stop context shows only the exact verified observation and blocks conflict
   await expect(page.getByTestId("stop-allow")).toBeEnabled();
   expect(model.stopDecisions).toHaveLength(0);
 });
+
+test("language defaults to English, switches to Chinese and persists across reload", async ({
+  page,
+}) => {
+  await fixture(page);
+  await page.goto("/");
+  await expect(page.getByTestId("nav-tasks")).toContainText("Tasks");
+  await expect(page.getByTestId("locale-en")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("locale-zh-CN").click();
+  await expect(page.getByTestId("nav-tasks")).toContainText("任务");
+  await expect(page.getByTestId("nav-settings")).toContainText("设置");
+  await expect(page.getByTestId("locale-zh-CN")).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(page.getByTestId("nav-tasks")).toContainText("任务");
+  await page.getByTestId("locale-en").click();
+  await expect(page.getByTestId("nav-tasks")).toContainText("Tasks");
+  await page.reload();
+  await expect(page.getByTestId("nav-tasks")).toContainText("Tasks");
+});
+
+test("settings connected threads lists a busy thread whose session is unavailable", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  // A connected, busy thread whose managed session is not available
+  // (recovery error) must still be listed and steerable in Settings;
+  // hiding it makes the panel claim nothing is connected.
+  model.sessions.push({ ...chatSession(), recovery_error: "binding lost", busy: true });
+  model.activeTurn = "fixture-turn";
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("connections").click();
+  const panel = page.getByTestId("connected-threads");
+  await expect(panel).toContainText("Connected threads");
+  await expect(panel).not.toContainText("No owned App Server thread is currently connected.");
+  await expect(panel.locator("select")).toHaveValue("primary-thread");
+  await expect(panel).toContainText("Active turn: fixture-turn");
+  await expect(page.getByTestId("active-turn-steering")).toBeVisible();
+  // Layout: the panel hugs its content in the Settings grid instead of
+  // stretching to the taller sibling panel's row height.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect(["start", "flow-start", "flex-start"]).toContain(
+    await panel.evaluate((el) => getComputedStyle(el).alignSelf),
+  );
+  const panelBox = await panel.boundingBox();
+  const siblingBox = await page.locator("main section.panel").first().boundingBox();
+  expect(panelBox!.height).toBeLessThan(siblingBox!.height);
+  await page.getByTestId("locale-zh-CN").click();
+  await expect(panel).toContainText("已连接的 thread");
+  await page.getByTestId("locale-en").click();
+  // Disconnect: the empty state appears and the stale selection is dropped,
+  // so reconnecting selects the thread again instead of a blank control.
+  model.staticThreads = false;
+  model.activeTurn = null;
+  await expect(panel).toContainText("No owned App Server thread is currently connected.", {
+    timeout: 10000,
+  });
+  model.staticThreads = true;
+  model.activeTurn = "fixture-turn";
+  await expect(panel.locator("select")).toHaveValue("primary-thread", { timeout: 10000 });
+  await expect(page.getByTestId("active-turn-steering")).toBeVisible();
+});
+
+test("background polling does not override explicit mode selection or jump the page", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  // Owner configuration: dynamic teams available, no configured role
+  // threads. The builder auto-defaults to Independent threads, but an
+  // explicit click on Configured roles must stick across poll ticks
+  // instead of bouncing back and reflowing the page every 2.5s.
+  model.staticThreads = false;
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("nav-teams").click();
+  await expect(page.getByTestId("team-mode-dynamic")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("team-mode-static").click();
+  await expect(page.getByTestId("team-mode-static")).toHaveAttribute("aria-pressed", "true");
+  const builder = page.getByTestId("team-builder");
+  const before = await builder.boundingBox();
+  await page.waitForTimeout(5600);
+  await expect(page.getByTestId("team-mode-static")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("team-workspace-select")).toHaveCount(0);
+  const after = await builder.boundingBox();
+  expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(after!.height - before!.height)).toBeLessThanOrEqual(1);
+  await page.getByTestId("locale-zh-CN").click();
+  await expect(page.getByTestId("team-mode-static")).toContainText("已配置角色");
+  await expect(page.getByTestId("team-mode-static")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("locale-en").click();
+  // Same poll ticks in another view: explicit transport choice and typed
+  // input survive background refreshes.
+  await page.getByTestId("nav-tasks").click();
+  await page.getByTestId("mode-hook").click();
+  await expect(page.getByTestId("mode-hook")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("task-instruction").fill("keep this draft");
+  await page.waitForTimeout(5600);
+  await expect(page.getByTestId("mode-hook")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("task-instruction")).toHaveValue("keep this draft");
+});
+
+test("failed turn shows bounded native error reason in conversation and task detail", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.sessions.push(chatSession());
+  model.captureText = false;
+  const reason = "Usage limit exceeded. " + "Quota detail ".repeat(60);
+  model.jobs.push({
+    ...jobFrom({
+      id: "quota-failed",
+      session: "primary-thread",
+      transport: "app-server",
+      role: "operator",
+      prompt: "Run until quota",
+    }),
+    state: "failed",
+    turn: "quota-turn",
+    error_message: reason,
+    error_info: "usageLimitExceeded",
+  });
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("open-conversation").click();
+  const messageReason = page.getByTestId("message-failure-reason");
+  await expect(messageReason).toBeVisible();
+  await expect(messageReason).toContainText("usageLimitExceeded");
+  await expect(messageReason).toContainText("Usage limit exceeded");
+  await messageReason.locator("summary").click();
+  await expect(messageReason.locator("pre")).toContainText(reason);
+  await page.getByTestId("locale-zh-CN").click();
+  await expect(messageReason).toContainText("失败原因");
+  await page.getByTestId("locale-en").click();
+  await page.getByTestId("message-open-task").click();
+  const taskReason = page.getByTestId("task-failure-reason");
+  await expect(taskReason).toBeVisible();
+  await expect(taskReason).toContainText("Usage limit exceeded");
+});

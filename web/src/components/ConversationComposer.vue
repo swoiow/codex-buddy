@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { useDraftStore } from "../stores/drafts";
 import { operatorBlockReason, requiredTextError, textLength } from "../domain/validation";
@@ -7,6 +8,7 @@ import type { Job, ManagedSession, NewJob } from "../types/operator";
 
 const props = defineProps<{ session: ManagedSession }>();
 const emit = defineEmits<{ queued: [job: Job] }>();
+const { t } = useI18n();
 const operator = useOperatorStore();
 const drafts = useDraftStore();
 const inputId = useId();
@@ -41,14 +43,14 @@ const sessionAvailable = computed(() =>
 const runtimeBusy = computed(() =>
   operator.snapshot?.threads.some((thread) => thread.thread_id === threadId.value && thread.busy),
 );
-const messageError = computed(() => requiredTextError(text.value, "Message", 16000));
+const messageError = computed(() =>
+  requiredTextError(text.value, t("conversations.composer.messageLabel"), 16000),
+);
 const blocked = computed(
   () =>
     operatorBlockReason(operator) ||
-    (!threadId.value || !sessionAvailable.value
-      ? "This conversation is unavailable. Resume or restore it before sending; the draft stays with this conversation."
-      : "") ||
-    (submitting.value ? "Submitting this message. You can keep editing the next draft." : "") ||
+    (!threadId.value || !sessionAvailable.value ? t("conversations.composer.unavailable") : "") ||
+    (submitting.value ? t("conversations.composer.submittingDraft") : "") ||
     messageError.value,
 );
 function resizeInput(): void {
@@ -88,8 +90,8 @@ async function submit(): Promise<void> {
     const result = await operator.mutate<Job>(
       "jobs",
       body,
-      "Message queued. Execution is tracked by the ledger.",
-      "Message " + body.id,
+      t("conversations.composer.queuedNotice"),
+      t("conversations.composer.messageReference", { id: body.id }),
     );
     if (result && drafts.epoch === epoch) {
       drafts.completeConversation(thread, revision, epoch);
@@ -103,7 +105,9 @@ async function submit(): Promise<void> {
 
 <template>
   <form class="panel grid gap-3" data-testid="conversation-composer" @submit.prevent="submit">
-    <label class="field" :for="inputId">Message to {{ session.name }}</label>
+    <label class="field" :for="inputId">{{
+      $t("conversations.composer.messageTo", { name: session.name })
+    }}</label>
     <textarea
       :id="inputId"
       ref="input"
@@ -111,7 +115,7 @@ async function submit(): Promise<void> {
       data-testid="conversation-instruction"
       rows="3"
       maxlength="16000"
-      placeholder="Continue this conversation…"
+      :placeholder="$t('conversations.composer.continuePlaceholder')"
       :aria-invalid="Boolean(text.trim() && messageError)"
       :aria-describedby="inputId + '-help ' + inputId + '-status'"
       :disabled="!threadId"
@@ -120,17 +124,19 @@ async function submit(): Promise<void> {
       @compositionend="composing = false"
     ></textarea>
     <div :id="inputId + '-help'" class="flex flex-wrap justify-between gap-2 help">
-      <span>Enter to send · Shift+Enter for a new line</span>
-      <span data-testid="conversation-counter">{{ textLength(text) }} / 16000</span>
+      <span>{{ $t("conversations.composer.enterHint") }}</span>
+      <span data-testid="conversation-counter">{{
+        $t("conversations.composer.counter", { count: textLength(text) })
+      }}</span>
     </div>
     <div class="flex flex-wrap items-end justify-between gap-3">
       <label class="field min-w-0 flex-1">
-        Completion policy
+        {{ $t("conversations.composer.completionPolicy") }}
         <select v-model="policy" data-testid="conversation-policy">
           <option value="runtime_completed">
-            Continuous chat · continue after runtime completion
+            {{ $t("conversations.composer.policyRuntime") }}
           </option>
-          <option value="manual">Independent review · wait for operator acceptance</option>
+          <option value="manual">{{ $t("conversations.composer.policyManual") }}</option>
         </select>
       </label>
       <button
@@ -139,17 +145,23 @@ async function submit(): Promise<void> {
         data-testid="conversation-send"
         :disabled="Boolean(blocked)"
       >
-        {{ submitting ? "Submitting…" : runtimeBusy ? "Queue next message" : "Send message" }}
+        {{
+          submitting
+            ? $t("conversations.composer.submitting")
+            : runtimeBusy
+              ? $t("conversations.composer.queueNext")
+              : $t("conversations.composer.sendMessage")
+        }}
       </button>
     </div>
     <p :id="inputId + '-status'" class="help" data-testid="conversation-blocked" role="status">
       {{
         blocked ||
         (runtimeBusy
-          ? "The next message waits for this conversation's current work to finish."
+          ? $t("conversations.composer.statusBusy")
           : policy === "manual"
-            ? "Each response requires your independent review before the next message can run."
-            : "Runtime completion lets the next message run; it is not independent artifact verification.")
+            ? $t("conversations.composer.statusManual")
+            : $t("conversations.composer.statusRuntime"))
       }}
     </p>
     <p
@@ -157,8 +169,7 @@ async function submit(): Promise<void> {
       class="alert"
       data-testid="conversation-capture-warning"
     >
-      Text capture is disabled. You can queue work, but assistant replies cannot be displayed here.
-      Enable capture in the backend configuration to read future replies.
+      {{ $t("conversations.composer.captureDisabled") }}
     </p>
   </form>
 </template>

@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { useObserverStore } from "../stores/observer";
 import type { StopInteraction } from "../types/operator";
 
 const emit = defineEmits<{ review: [id: string] }>();
+const { t } = useI18n();
 const operator = useOperatorStore();
 const observer = useObserverStore();
 const now = ref(Date.now());
@@ -93,8 +95,8 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
   const result = await operator.mutate(
     "stop/decide",
     { id: item.id, action, ...(action === "continue" ? { prompt: prompt.value.trim() } : {}) },
-    "Decision recorded; native delivery is not yet confirmed.",
-    "Stop interaction " + item.id,
+    t("tasks.stop.decisionRecorded"),
+    t("tasks.stop.interactionLabel", { id: item.id }),
   );
   if (result) prompt.value = "";
 }
@@ -106,15 +108,10 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
     class="panel grid gap-3"
     data-testid="stop-interactions"
   >
-    <h2 class="title">CLI interaction</h2>
-    <p class="help">
-      A live Stop hook can accept one instruction. An expired hook cannot wake an idle CLI.
-    </p>
+    <h2 class="title">{{ $t("tasks.stop.title") }}</h2>
+    <p class="help">{{ $t("tasks.stop.help") }}</p>
     <div v-if="unresolved.length" class="grid gap-2" data-testid="stop-reconciliation">
-      <p class="help">
-        Verify previous CLI delivery before another continuation. Never retry an uncertain
-        instruction automatically.
-      </p>
+      <p class="help">{{ $t("tasks.stop.reconciliationHelp") }}</p>
       <button
         v-for="job in unresolved"
         :key="job.id"
@@ -122,30 +119,34 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
         :data-testid="'stop-review-' + job.id"
         @click="emit('review', job.id)"
       >
-        Review {{ job.session.slice(0, 12) }} / {{ job.id.slice(0, 8) }}
+        {{
+          $t("tasks.stop.reviewJob", { session: job.session.slice(0, 12), id: job.id.slice(0, 8) })
+        }}
       </button>
     </div>
-    <p v-if="!active.length" class="empty" data-testid="stop-empty">No live Stop requests.</p>
+    <p v-if="!active.length" class="empty" data-testid="stop-empty">{{ $t("tasks.stop.empty") }}</p>
     <template v-if="target">
       <label class="field">
-        Session / turn
+        {{ $t("tasks.stop.sessionTurn") }}
         <select v-model="selected" data-testid="stop-target" :disabled="!operator.canMutate">
           <option v-for="item in active" :key="item.id" :value="item.id">
             {{ item.session_id.slice(0, 12) }} / {{ item.turn_id.slice(0, 12) }}
           </option>
         </select>
       </label>
-      <p class="font-semibold" data-testid="stop-remaining">{{ remaining }}s remaining</p>
+      <p class="font-semibold" data-testid="stop-remaining">
+        {{ $t("tasks.stop.remaining", { seconds: remaining }) }}
+      </p>
       <pre
         v-if="response"
         data-testid="stop-context"
         class="bg-canvas rounded-lg p-2 whitespace-pre-wrap break-words"
-      >{{ response }}</pre>
+        >{{ response }}</pre>
       <p v-if="contextState === 'mismatch'" class="alert" data-testid="stop-context-mismatch">
-        Context verification failed. Allow stop or inspect the local CLI.
+        {{ $t("tasks.stop.contextMismatch") }}
       </p>
       <label class="field">
-        Next instruction
+        {{ $t("tasks.stop.nextInstruction") }}
         <textarea
           v-model="prompt"
           data-testid="stop-prompt"
@@ -161,7 +162,7 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
           :disabled="!canContinue || !prompt.trim()"
           @click="decide(target, 'continue')"
         >
-          Continue
+          {{ $t("tasks.stop.continue") }}
         </button>
         <button
           class="btn"
@@ -169,10 +170,10 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
           :disabled="!allowed"
           @click="decide(target, 'stop')"
         >
-          Allow stop
+          {{ $t("tasks.stop.allowStop") }}
         </button>
       </div>
-      <p class="help">Control is authorized by the server, not the event stream or countdown.</p>
+      <p class="help">{{ $t("tasks.stop.controlHelp") }}</p>
     </template>
   </section>
 </template>

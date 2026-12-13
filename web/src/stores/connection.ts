@@ -21,7 +21,9 @@ export const useConnectionStore = defineStore("connection", () => {
       if (current !== controller) return;
       if (result.status !== "ok" || !["read-only", "write-enabled"].includes(result.mode))
         throw new Error("Invalid health");
-      health.value = result;
+      // Same identity stabilization as the operator poll: an unchanged
+      // health payload must not re-render the shell every tick.
+      if (JSON.stringify(health.value) !== JSON.stringify(result)) health.value = result;
       status.value = "online";
     } catch {
       if (current === controller) status.value = "offline";

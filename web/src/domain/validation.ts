@@ -1,4 +1,5 @@
 import type { RoleSpec, StageAssignment } from "../types/operator";
+import { t } from "../i18n";
 
 /** Count authored characters using the server's Unicode code-point budget. */
 export function textLength(value: string): number {
@@ -7,8 +8,8 @@ export function textLength(value: string): number {
 
 export function requiredTextError(value: string, label: string, limit: number): string {
   const length = textLength(value.trim());
-  if (!length) return label + " is required.";
-  return length > limit ? label + " must be at most " + limit + " characters." : "";
+  if (!length) return t("validation.required", { label });
+  return length > limit ? t("validation.maxLength", { label, limit }) : "";
 }
 
 export function acceptanceLines(value: string): string[] {
@@ -20,10 +21,10 @@ export function acceptanceLines(value: string): string[] {
 
 export function acceptanceError(value: string): string {
   const lines = acceptanceLines(value);
-  if (!lines.length) return "Add at least one acceptance criterion.";
-  if (lines.length > 12) return "Use at most 12 acceptance criteria, one per line.";
+  if (!lines.length) return t("validation.acceptanceRequired");
+  if (lines.length > 12) return t("validation.acceptanceTooMany");
   const longLine = lines.findIndex((line) => textLength(line) > 1000);
-  return longLine < 0 ? "" : "Criterion " + (longLine + 1) + " exceeds 1000 characters.";
+  return longLine < 0 ? "" : t("validation.acceptanceTooLong", { index: longLine + 1 });
 }
 
 /** Match AgentContext.render so individually valid fields cannot exceed its total budget. */
@@ -61,8 +62,8 @@ export function operatorBlockReason(operator: {
   uncertain: string;
 }): string {
   if (operator.canMutate) return "";
-  if (operator.uncertain) return "Inspect the unconfirmed delivery before sending another command.";
-  if (operator.busy) return "A command is being submitted. Your draft is retained.";
-  if (operator.status === "locked") return "Unlock the operator before sending commands.";
-  return "Reconnect to a write-enabled backend before sending commands. Your draft is retained.";
+  if (operator.uncertain) return t("validation.blockUncertain");
+  if (operator.busy) return t("validation.blockBusy");
+  if (operator.status === "locked") return t("validation.blockLocked");
+  return t("validation.blockReconnect");
 }

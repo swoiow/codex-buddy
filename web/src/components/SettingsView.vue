@@ -19,16 +19,19 @@ function connect() {
 <template>
   <div class="grid gap-4 lg:grid-cols-2">
     <section class="panel grid gap-3 self-start">
-      <h2 class="title">Connection & credentials</h2>
+      <h2 class="title">{{ $t("settings.title") }}</h2>
       <div class="flex justify-between items-center">
-        <span>Backend</span><StatusPill :state="connection.status" />
+        <span>{{ $t("settings.backend") }}</span><StatusPill :state="connection.status" />
       </div>
       <div class="flex justify-between items-center">
-        <span>Server mode</span
-        ><StatusPill
+        <span>{{ $t("settings.serverMode") }}</span><StatusPill
           :state="connection.writeEnabled ? 'ready' : 'idle'"
           :label="
-            connection.status === 'online' ? connection.health?.mode || 'Unknown' : 'Unavailable'
+            connection.status === 'online'
+              ? connection.health?.mode
+                ? $t('status.' + connection.health.mode)
+                : $t('app.unknown')
+              : $t('app.unavailable')
           "
         />
       </div>
@@ -37,23 +40,26 @@ function connect() {
         class="flex justify-between items-center"
         data-testid="health-blocked-threads"
       >
-        <span>Recovery-blocked threads</span
-        ><StatusPill state="blocked" :label="connection.health.blocked_threads + ' blocked'" />
+        <span>{{ $t("settings.blockedThreads") }}</span><StatusPill
+          state="blocked"
+          :label="$t('settings.blockedCount', { count: connection.health.blocked_threads })"
+        />
       </div>
       <p class="help">
-        Same-origin API and WebSocket. Tokens remain in browser memory, not local storage.
+        {{ $t("settings.tokensHelp") }}
       </p>
       <button class="btn" data-testid="check-backend" @click="connection.refresh()">
-        Check backend
+        {{ $t("settings.checkBackend") }}
       </button>
       <div class="border-t border-line pt-3">
         <div class="flex justify-between items-center gap-2 mb-3">
-          <h3 class="section-title">Observer</h3>
+          <h3 class="section-title">{{ $t("settings.observer") }}</h3>
           <StatusPill :state="observer.status" />
         </div>
         <form class="grid gap-2" @submit.prevent="connect">
           <label class="field"
-            >Observer token<input
+            >{{ $t("settings.observerToken")
+            }}<input
               data-testid="observer-token"
               v-model="observerToken"
               type="password"
@@ -67,21 +73,20 @@ function connect() {
               class="btn btn-primary"
               :disabled="!observerToken.trim() || connection.status !== 'online'"
             >
-              Connect observer</button
-            ><button
+              {{ $t("settings.connectObserver") }}</button><button
               data-testid="disconnect-observer"
               class="btn"
               type="button"
               @click="observer.disconnect()"
             >
-              Disconnect</button
+              {{ $t("settings.disconnect") }}</button
             ><button
               data-testid="clear-observer"
               class="btn"
               type="button"
               @click="observer.clear()"
             >
-              Clear buffer
+              {{ $t("settings.clearBuffer") }}
             </button>
           </div>
         </form>
@@ -89,37 +94,38 @@ function connect() {
           {{ observer.detail }}
         </p>
         <p class="help mt-2">
-          The operator token is separate; it cannot authenticate the event stream.
+          {{ $t("settings.operatorTokenSeparate") }}
         </p>
       </div>
       <div v-if="operator.hasSession" class="border-t border-line pt-3">
-        <h3 class="section-title mb-2">Operator</h3>
+        <h3 class="section-title mb-2">{{ $t("settings.operator") }}</h3>
         <button data-testid="lock-operator" class="btn" @click="operator.lock()">
-          Lock operator
+          {{ $t("settings.lockOperator") }}
         </button>
       </div>
     </section>
     <ThreadControls v-if="operator.hasSession" />
     <PushSettings v-if="operator.capabilities?.features.web_push" />
     <section v-if="operator.capabilities" class="panel grid gap-3 lg:col-span-2">
-      <h2 class="title">Authorized workspaces</h2>
+      <h2 class="title">{{ $t("settings.workspacesTitle") }}</h2>
       <p class="help">
-        Configured on the server. New threads are independent and read-only; filesystem paths are
-        not exposed.
+        {{ $t("settings.workspacesHelp") }}
       </p>
       <div v-if="!operator.capabilities.workspaces.length" class="empty">
-        No workspace roots configured.
+        {{ $t("settings.noWorkspaces") }}
       </div>
       <div
         v-for="item in operator.capabilities.workspaces"
         :key="item.id"
         class="flex justify-between items-center rounded-lg border border-line p-3"
       >
-        <span>{{ item.label }}</span><StatusPill state="idle" :label="item.policy" />
+        <span>{{ item.label }}</span><StatusPill
+          state="idle"
+          :label="$te('status.' + item.policy) ? $t('status.' + item.policy) : item.policy"
+        />
       </div>
       <p class="help">
-        Model selection is available for new workspace threads when enabled; explicit provider IDs
-        are deployment-owned. Schedule editing is not yet available.
+        {{ $t("settings.workspacesNote") }}
       </p>
     </section>
     <FactPanel v-if="operator.hasSession" class="lg:col-span-2" />

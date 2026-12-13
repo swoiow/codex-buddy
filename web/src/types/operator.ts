@@ -81,6 +81,8 @@ export interface Job {
   state: JobState;
   turn: string | null;
   evidence: string | null;
+  error_message?: string | null;
+  error_info?: string | null;
   workflow: string | null;
   dependencies: string;
   due: string;
@@ -147,6 +149,9 @@ export interface EventRow {
   kind: string;
   at: string;
   turn_id?: string;
+  error_message?: string;
+  error_info?: string;
+  error_will_retry?: boolean;
   agent_id?: string;
   agent_type?: string;
   tool_name?: string;

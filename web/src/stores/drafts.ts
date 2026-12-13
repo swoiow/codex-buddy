@@ -31,6 +31,7 @@ export interface TaskDraft {
 
 export interface TeamDraft {
   workspaceInitialized: boolean;
+  modeInitialized: boolean;
   mode: "static" | "dynamic";
   objective: string;
   workspace: string;
@@ -98,6 +99,7 @@ function newTaskDraft(): TaskDraft {
 function newTeamDraft(): TeamDraft {
   return {
     workspaceInitialized: false,
+    modeInitialized: false,
     mode: "static",
     objective: "",
     workspace: "",

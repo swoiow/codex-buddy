@@ -1,6 +1,7 @@
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, type Ref } from "vue";
 import { defineStore } from "pinia";
 import { ApiError, describeError, operatorRequest } from "../api/client";
+import { t } from "../i18n";
 import { useConnectionStore } from "./connection";
 import type {
   ApprovalRecord,
@@ -47,6 +48,16 @@ export const useOperatorStore = defineStore("operator", () => {
   const hasSession = computed(() => status.value !== "locked");
   let credential = "";
   let generation = 0;
+
+  // Polling replaces every slice with a fresh object graph each tick.
+  // Assigning identical payloads churns identity app-wide: computed
+  // arrays rebuild, watchers re-fire and views re-render/reflow under
+  // the operator's cursor. Keep the previous reference when the polled
+  // payload is unchanged so background refresh is invisible until data
+  // actually changes.
+  function assignPolled<T>(target: Ref<T>, next: T) {
+    if (JSON.stringify(target.value) !== JSON.stringify(next)) target.value = next;
+  }
   let read: AbortController | undefined;
   let refreshQueued = false;
 
@@ -115,7 +126,7 @@ export const useOperatorStore = defineStore("operator", () => {
       // Authenticate once before retrieving any additional protected snapshot.
       const catalog = await get<Capabilities>("capabilities");
       if (catalog.contract !== 1 || !catalog.features || !Array.isArray(catalog.workspaces))
-        throw new Error("Unsupported capability contract");
+        throw new Error(t("stores.operator.unsupportedCapabilityContract"));
       if (!valid() || !connection.writeEnabled) return false;
       const threads = await get<ThreadSnapshot>("threads");
       if (!valid() || !connection.writeEnabled) return false;
@@ -130,15 +141,15 @@ export const useOperatorStore = defineStore("operator", () => {
           : Promise.resolve({ interactions: [] }),
       ]);
       if (!valid() || !connection.writeEnabled) return false;
-      interactions.value = live.interactions;
-      capabilities.value = catalog;
-      snapshot.value = threads;
-      jobs.value = queue.jobs;
-      providers.value = facts.providers;
-      approvals.value = inbox.pending;
-      history.value = inbox.history;
-      workflows.value = teams.workflows;
-      sessions.value = managed.sessions;
+      assignPolled(interactions, live.interactions);
+      assignPolled(capabilities, catalog);
+      assignPolled(snapshot, threads);
+      assignPolled(jobs, queue.jobs);
+      assignPolled(providers, facts.providers);
+      assignPolled(approvals, inbox.pending);
+      assignPolled(history, inbox.history);
+      assignPolled(workflows, teams.workflows);
+      assignPolled(sessions, managed.sessions);
       dynamicEnabled.value = catalog.features.dynamic_teams && teams.enabled;
       lastSync.value = Date.now();
       if (status.value !== "ready") error.value = "";
@@ -201,8 +212,7 @@ export const useOperatorStore = defineStore("operator", () => {
           catalog.provider !== selection.provider ||
           !catalog.models.some((model) => model.model === selection.model)
         ) {
-          error.value =
-            "Selected model is no longer in the runtime catalog. Refresh the selection.";
+          error.value = t("stores.operator.modelNotInCatalog");
           return;
         }
       }
@@ -223,11 +233,11 @@ export const useOperatorStore = defineStore("operator", () => {
         cause.status < 500 &&
         cause.status !== 408
       ) {
-        error.value = describeError(cause) + " Refresh and inspect the current state.";
+        error.value = t("stores.operator.errorRefreshInspect", { message: describeError(cause) });
       } else {
-        uncertain.value =
-          (reference ? reference + ": " : "") +
-          "Delivery was not confirmed. Inspect the refreshed ledger before any new command.";
+        uncertain.value = reference
+          ? t("stores.operator.deliveryUnconfirmedWithReference", { reference })
+          : t("stores.operator.deliveryUnconfirmed");
         error.value = describeError(cause);
       }
       return undefined;
@@ -293,7 +303,7 @@ export const useOperatorStore = defineStore("operator", () => {
       signal,
     );
     if (value && (value.id !== id || value.revision !== revision))
-      throw new Error("Invalid profile revision");
+      throw new Error(t("stores.operator.invalidProfileRevision"));
     return value;
   }
   async function readPlanRevision(workflow: string, revision: number, signal?: AbortSignal) {
@@ -304,7 +314,7 @@ export const useOperatorStore = defineStore("operator", () => {
       signal,
     );
     if (value && (value.plan.id !== workflow || value.revision !== revision))
-      throw new Error("Invalid plan revision");
+      throw new Error(t("stores.operator.invalidPlanRevision"));
     return value;
   }
   async function readReport(workflow: string, signal?: AbortSignal) {
@@ -315,14 +325,14 @@ export const useOperatorStore = defineStore("operator", () => {
       signal,
     );
     if (value && (value.workflow_id !== workflow || !Array.isArray(value.sources)))
-      throw new Error("Invalid report");
+      throw new Error(t("stores.operator.invalidReport"));
     return value;
   }
   async function readModels(provider: string | null, signal?: AbortSignal) {
     if (!capabilities.value?.features.model_selection) return null;
     const value = await readProtected<ModelCatalog>("models/discover", { provider }, signal);
     if (value && (value.provider !== provider || !Array.isArray(value.models)))
-      throw new Error("Invalid model catalog");
+      throw new Error(t("stores.operator.invalidModelCatalog"));
     return value;
   }
   async function readConversationHistory(sessionId: string, cursor?: string, signal?: AbortSignal) {
@@ -346,7 +356,7 @@ export const useOperatorStore = defineStore("operator", () => {
             (runtime && (runtime.thread_id !== job.session || runtime.turn_id !== job.turn)),
         ))
     )
-      throw new Error("Invalid conversation identity");
+      throw new Error(t("stores.operator.invalidConversationIdentity"));
     return value;
   }
   async function readEvidence(job: Job, signal?: AbortSignal) {
@@ -357,7 +367,7 @@ export const useOperatorStore = defineStore("operator", () => {
       signal,
     );
     if (value && (value.thread_id !== job.session || value.turn_id !== job.turn))
-      throw new Error("Invalid evidence identity");
+      throw new Error(t("stores.operator.invalidEvidenceIdentity"));
     return snapshot.value?.capture_text ? value : null;
   }
   async function readFact(provider: string, args: object) {
@@ -372,7 +382,7 @@ export const useOperatorStore = defineStore("operator", () => {
         !Number.isFinite(Date.parse(value.retrieved_at)) ||
         !Object.hasOwn(value, "data"))
     )
-      throw new Error("Invalid fact evidence");
+      throw new Error(t("stores.operator.invalidFactEvidence"));
     return capabilities.value?.features.facts ? value : null;
   }
   async function reconcile() {
@@ -387,9 +397,7 @@ export const useOperatorStore = defineStore("operator", () => {
         fresh &&
         current === generation &&
         status.value === "ready" &&
-        window.confirm(
-          "Have you inspected the ledger and runtime? This only clears the UI warning; it does not retry or resolve a server job.",
-        )
+        window.confirm(t("stores.operator.reconcileConfirm"))
       )
         uncertain.value = "";
     } finally {

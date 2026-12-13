@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref, shallowRef } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 
+const { t } = useI18n();
 const operator = useOperatorStore();
 const registration = shallowRef<ServiceWorkerRegistration>();
 const subscription = shallowRef<PushSubscription | null>(null);
@@ -24,7 +26,7 @@ async function prepare() {
     subscription.value = await registration.value.pushManager.getSubscription();
     publicKey.value = (await operator.readPushKey())?.public_key ?? "";
   } catch {
-    message.value = "Push setup unavailable. Check HTTPS, permission and operator access.";
+    message.value = t("conversations.push.setupUnavailable");
   }
 }
 onMounted(prepare);
@@ -47,13 +49,11 @@ async function subscribe() {
     const result = await operator.mutate(
       "notifications/subscribe",
       { endpoint: data.endpoint, keys: data.keys },
-      "Push subscription registered; delivery has not been verified.",
+      t("conversations.push.registeredNotice"),
     );
-    if (result)
-      message.value = "Registered. Wait for a real Codex notification to verify delivery.";
+    if (result) message.value = t("conversations.push.registeredMessage");
   } catch {
-    message.value =
-      "Push subscription failed. Check permission or add this site to the Home Screen.";
+    message.value = t("conversations.push.subscribeFailed");
   } finally {
     busy.value = false;
   }
@@ -68,14 +68,14 @@ async function unsubscribe() {
     const result = await operator.mutate(
       "notifications/unsubscribe",
       { endpoint: sub.endpoint },
-      "Push subscription removed from server.",
+      t("conversations.push.removedNotice"),
     );
     if (!result) return;
     await sub.unsubscribe();
     subscription.value = null;
-    message.value = "Notifications disabled for this device.";
+    message.value = t("conversations.push.disabledMessage");
   } catch {
-    message.value = "Check the device notification permission and retry removal.";
+    message.value = t("conversations.push.removalRetry");
   } finally {
     busy.value = false;
   }
@@ -84,13 +84,10 @@ async function unsubscribe() {
 
 <template>
   <section class="panel grid gap-3" data-testid="push-settings">
-    <h2 class="title">Device notifications</h2>
-    <p class="help">
-      On iPhone, add Buddy to the Home Screen, open the installed app and unlock operator access.
-      Notifications contain status only, not prompts or code.
-    </p>
+    <h2 class="title">{{ $t("conversations.push.deviceNotifications") }}</h2>
+    <p class="help">{{ $t("conversations.push.iphoneHelp") }}</p>
     <p v-if="!supported" class="help" data-testid="push-unsupported">
-      Secure Web Push is unavailable here.
+      {{ $t("conversations.push.unsupported") }}
     </p>
     <button
       v-if="supported && !publicKey"
@@ -98,7 +95,7 @@ async function unsubscribe() {
       :disabled="!operator.canMutate"
       @click="prepare"
     >
-      Check notification setup
+      {{ $t("conversations.push.checkSetup") }}
     </button>
     <button
       class="btn btn-primary"
@@ -106,7 +103,7 @@ async function unsubscribe() {
       :disabled="!operator.canMutate || busy || !registration || !publicKey"
       @click="subscribe"
     >
-      {{ subscription ? "Register this subscription again" : "Enable notifications" }}
+      {{ subscription ? $t("conversations.push.registerAgain") : $t("conversations.push.enable") }}
     </button>
     <button
       v-if="subscription"
@@ -115,7 +112,7 @@ async function unsubscribe() {
       :disabled="!operator.canMutate || busy"
       @click="unsubscribe"
     >
-      Disable notifications
+      {{ $t("conversations.push.disable") }}
     </button>
     <p v-if="message" role="status" class="help">{{ message }}</p>
   </section>

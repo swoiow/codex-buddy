@@ -17,6 +17,16 @@ const apiPort = port("BUDDY_API_PORT", 32102);
 const webPort = port("BUDDY_WEB_PORT", 32103);
 if (apiPort === webPort) throw new Error("BUDDY_API_PORT and BUDDY_WEB_PORT must be distinct");
 
+function allowedHosts(): string[] | undefined {
+  const hosts = (process.env.BUDDY_WEB_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter((host) => host.length > 0);
+  return hosts.length > 0 ? hosts : undefined;
+}
+
+const webAllowedHosts = allowedHosts();
+
 const api = "http://127.0.0.1:" + apiPort;
 const proxy = {
   "/health": api,
@@ -38,7 +48,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: webPort,
     strictPort: true,
+    allowedHosts: webAllowedHosts,
     proxy,
   },
-  preview: { proxy },
+  preview: { allowedHosts: webAllowedHosts, proxy },
 });

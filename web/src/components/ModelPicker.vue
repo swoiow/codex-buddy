@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { describeError } from "../api/client";
 import type { ModelSelection, RuntimeModel } from "../types/operator";
 
 const selected = defineModel<ModelSelection | undefined>({ required: true });
 const ready = defineModel<boolean>("ready", { required: true });
+const { t } = useI18n();
 const operator = useOperatorStore();
 const provider = computed({
   get: () => selected.value?.provider ?? "",
@@ -52,7 +54,7 @@ async function discover() {
     request = undefined;
     models.value = [];
     loading.value = false;
-    error.value = "The selected runtime provider or model selection is unavailable.";
+    error.value = t("conversations.model.providerUnavailableError");
     return;
   }
   const controller = new AbortController();
@@ -63,9 +65,9 @@ async function discover() {
     const catalog = await operator.readModels(provider.value || null, controller.signal);
     if (controller !== request) return;
     models.value = catalog?.models ?? [];
-    if (!catalog) error.value = "Runtime catalog unavailable.";
+    if (!catalog) error.value = t("conversations.model.catalogUnavailable");
     else if (model.value && !catalog.models.some((item) => item.model === model.value))
-      error.value = "Selected model is no longer available. Choose another or clear the selection.";
+      error.value = t("conversations.model.modelUnavailableError");
   } catch (cause) {
     if (controller !== request) return;
     models.value = [];
@@ -104,17 +106,17 @@ onUnmounted(() => {
 
 <template>
   <div class="grid gap-2 rounded-lg border border-line p-3">
-    <h4 class="section-title">Runtime selection</h4>
+    <h4 class="section-title">{{ $t("conversations.model.runtimeSelection") }}</h4>
     <label class="field"
-      >Provider
+      >{{ $t("conversations.model.provider") }}
       <select
         v-model="provider"
         data-testid="model-provider"
         :disabled="!operator.canMutate || !selectionEnabled"
       >
-        <option value="">Configured runtime default</option>
+        <option value="">{{ $t("conversations.model.configuredDefault") }}</option>
         <option v-if="!providerAvailable" :value="provider" disabled>
-          {{ provider }} (unavailable)
+          {{ $t("conversations.model.providerUnavailableOption", { provider }) }}
         </option>
         <option v-for="item in providers" :key="item" :value="item">
           {{ item }}
@@ -123,20 +125,32 @@ onUnmounted(() => {
     </label>
     <div class="flex gap-2 items-end">
       <label class="field flex-1 min-w-0"
-        >Model
+        >{{ $t("conversations.model.model") }}
         <select
           v-model="model"
           data-testid="runtime-model"
           :disabled="loading || !operator.canMutate || !selectionEnabled || !providerAvailable"
         >
           <option value="">
-            {{ provider ? "Select a discovered model" : "Runtime default" }}
+            {{
+              provider
+                ? $t("conversations.model.selectDiscovered")
+                : $t("conversations.model.runtimeDefault")
+            }}
           </option>
           <option v-if="invalidated" :value="model" disabled>
-            {{ model }} ({{ loading ? "checking…" : "unavailable" }})
+            {{
+              loading
+                ? $t("conversations.model.modelCheckingOption", { model })
+                : $t("conversations.model.modelUnavailableOption", { model })
+            }}
           </option>
           <option v-for="item in models" :key="item.model" :value="item.model">
-            {{ item.label }}{{ item.default ? " (default)" : "" }}
+            {{
+              item.default
+                ? $t("conversations.model.defaultOption", { label: item.label })
+                : item.label
+            }}
           </option>
         </select>
       </label>
@@ -147,7 +161,7 @@ onUnmounted(() => {
         :disabled="loading || !operator.canMutate || !selectionEnabled || !providerAvailable"
         @click="discover"
       >
-        {{ loading ? "Loading…" : "Discover" }}
+        {{ loading ? $t("common.loading") : $t("conversations.model.discover") }}
       </button>
     </div>
     <button
@@ -158,14 +172,11 @@ onUnmounted(() => {
       :disabled="!operator.canMutate"
       @click="resetSelection"
     >
-      Clear explicit selection
+      {{ $t("conversations.model.clearSelection") }}
     </button>
     <p v-if="error" data-testid="model-discovery-error" class="error" role="alert">
       {{ error }}
     </p>
-    <p class="help">
-      Explicit selections are retained for the new thread. Catalog membership does not prove
-      inference access.
-    </p>
+    <p class="help">{{ $t("conversations.model.explicitHelp") }}</p>
   </div>
 </template>

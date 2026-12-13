@@ -1,17 +1,26 @@
 <script setup lang="ts">
 import { computed, ref, toRefs, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import ModelPicker from "./ModelPicker.vue";
 import { useOperatorStore } from "../stores/operator";
 import { useDraftStore } from "../stores/drafts";
 import { operatorBlockReason, requiredTextError, textLength } from "../domain/validation";
 import { roleLabel } from "../domain/jobs";
 import { roles, type Job, type Role, type Step, type TeamWorkflow } from "../types/operator";
+const { t } = useI18n();
 const emit = defineEmits<{ queued: [workflow: string] }>();
 const operator = useOperatorStore();
 const drafts = useDraftStore();
-const { selection, mode, objective, workspace, steps, ordinal, workspaceInitialized } = toRefs(
-  drafts.team,
-);
+const {
+  selection,
+  mode,
+  modeInitialized,
+  objective,
+  workspace,
+  steps,
+  ordinal,
+  workspaceInitialized,
+} = toRefs(drafts.team);
 const selectionReady = ref(true);
 const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 watch(
@@ -37,30 +46,33 @@ const permitted = computed(() =>
     : staticRoles.value.length > 0,
 );
 function stepError(step: Step, index: number): string {
-  if (!availableRoles.value.includes(step.role)) return "Choose an available role for this step.";
-  const instructionError = requiredTextError(step.prompt, "Step instruction", 16000);
+  if (!availableRoles.value.includes(step.role)) return t("teams.builder.chooseAvailableRole");
+  const instructionError = requiredTextError(
+    step.prompt,
+    t("teams.builder.stepInstruction"),
+    16000,
+  );
   if (instructionError) return instructionError;
-  if (textLength(promptFor(step)) > 16000)
-    return "The shared objective and step instruction together exceed 16000 characters. Shorten either field.";
+  if (textLength(promptFor(step)) > 16000) return t("teams.builder.combinedTooLong");
   return step.depends_on.every((dep) => steps.value.slice(0, index).some((item) => item.id === dep))
     ? ""
-    : "Choose predecessors from earlier steps.";
+    : t("teams.builder.chooseEarlierPredecessors");
 }
 const blockReason = computed(() => {
   const command = operatorBlockReason(operator);
   if (command) return command;
   if (!permitted.value)
     return mode.value === "static"
-      ? "Configure a role binding or choose independent threads before submitting."
+      ? t("teams.builder.configureRoleBinding")
       : !selectionReady.value
-        ? "Finish selecting an available model before submitting."
-        : "Choose an available authorized workspace for independent threads.";
-  if (!steps.value.length) return "Add a step or choose a template.";
+        ? t("teams.builder.finishSelectingModel")
+        : t("teams.builder.chooseWorkspace");
+  if (!steps.value.length) return t("teams.builder.addStepOrTemplate");
   if (steps.value.length > maxSteps.value)
-    return "This mode allows at most " + maxSteps.value + " steps.";
+    return t("teams.builder.maxSteps", { max: maxSteps.value });
   for (const [index, step] of steps.value.entries()) {
     const error = stepError(step, index);
-    if (error) return "Step " + (index + 1) + ": " + error;
+    if (error) return t("teams.builder.stepError", { index: index + 1, error });
   }
   return "";
 });
@@ -83,10 +95,13 @@ function remove(index: number) {
     step.depends_on = step.depends_on.filter((id) => id !== removed.id);
 }
 function label(step: Step) {
-  return roleLabel[step.role] + " · " + (steps.value.findIndex((item) => item.id === step.id) + 1);
+  return t("teams.builder.stepLabel", {
+    role: roleLabel(step.role),
+    index: steps.value.findIndex((item) => item.id === step.id) + 1,
+  });
 }
 function template(kind: "engineering" | "review") {
-  if (steps.value.length && !window.confirm("Replace the current workflow draft?")) return;
+  if (steps.value.length && !window.confirm(t("teams.builder.confirmReplaceDraft"))) return;
   steps.value = [];
   if (kind === "engineering") {
     add("architect", "Define the architecture contract and acceptance criteria.");
@@ -110,24 +125,28 @@ function template(kind: "engineering" | "review") {
     ]);
   }
 }
+// Auto-default to independent threads only until the operator chooses a
+// mode explicitly. Background polling replaces the snapshot every tick,
+// which re-fires this watcher; without the guard it kept overriding an
+// explicit Configured-roles selection and reflowing the page.
 watch(
   [staticRoles, () => operator.dynamicEnabled],
   () => {
-    if (!steps.value.length && !staticRoles.value.length && operator.dynamicEnabled)
+    if (modeInitialized.value) return;
+    if (!steps.value.length && !staticRoles.value.length && operator.dynamicEnabled) {
       mode.value = "dynamic";
+      modeInitialized.value = true;
+    }
   },
   { immediate: true },
 );
+function chooseMode(next: "static" | "dynamic") {
+  mode.value = next;
+  modeInitialized.value = true;
+}
 async function submit() {
   if (!valid.value) return;
-  if (
-    !window.confirm(
-      "Authorize these " +
-        steps.value.length +
-        " workflow steps? Every dependency requires accepted predecessor evidence.",
-    )
-  )
-    return;
+  if (!window.confirm(t("teams.builder.confirmAuthorize", { count: steps.value.length }))) return;
   const id = crypto.randomUUID();
   const epoch = drafts.epoch;
   const submittedDraft = JSON.stringify(drafts.team);
@@ -148,8 +167,10 @@ async function submit() {
   const result = await operator.mutate<{ jobs: Job[] } | TeamWorkflow>(
     mode.value === "dynamic" ? "teams/dynamic" : "teams",
     manifest,
-    mode.value === "dynamic" ? "Workflow preparation queued." : "Team queued.",
-    "Workflow " + id,
+    mode.value === "dynamic"
+      ? t("teams.builder.workflowPreparationQueued")
+      : t("teams.builder.teamQueued"),
+    t("teams.builder.workflowRef", { id }),
   );
   if (result && drafts.epoch === epoch) {
     if (JSON.stringify(drafts.team) === submittedDraft) {
@@ -164,23 +185,25 @@ async function submit() {
   <div class="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(280px,1fr)]">
     <section data-testid="team-builder" class="panel grid gap-4">
       <div>
-        <h2 class="title">Build a team</h2>
-        <p class="help mt-1">
-          Compose role-specific steps and explicit dependencies. No JSON or thread IDs required.
-        </p>
+        <h2 class="title">{{ $t("teams.builder.title") }}</h2>
+        <p class="help mt-1">{{ $t("teams.builder.help") }}</p>
       </div>
       <form class="grid gap-4" @submit.prevent="submit">
         <fieldset :disabled="!operator.canMutate" class="grid gap-4 min-w-0">
-          <div class="grid gap-2 sm:grid-cols-2" role="group" aria-label="Team mode">
+          <div
+            class="grid gap-2 sm:grid-cols-2"
+            role="group"
+            :aria-label="$t('teams.builder.teamMode')"
+          >
             <button
               type="button"
               class="btn"
               :class="mode === 'static' ? 'border-accent text-accent' : ''"
               :aria-pressed="mode === 'static'"
               data-testid="team-mode-static"
-              @click="mode = 'static'"
+              @click="chooseMode('static')"
             >
-              Configured roles
+              {{ $t("teams.builder.configuredRoles") }}
             </button>
             <button
               type="button"
@@ -189,30 +212,28 @@ async function submit() {
               :aria-pressed="mode === 'dynamic'"
               :disabled="!operator.dynamicEnabled"
               data-testid="team-mode-dynamic"
-              @click="mode = 'dynamic'"
+              @click="chooseMode('dynamic')"
             >
-              Independent read-only threads
+              {{ $t("teams.builder.independentThreads") }}
             </button>
           </div>
-          <p v-if="!permitted" class="alert">
-            No role bindings configured. Configure role_threads, or enable a local dynamic workspace
-            on the backend.
-          </p>
+          <p v-if="!permitted" class="alert">{{ $t("teams.builder.noRoleBindings") }}</p>
           <template v-if="mode === 'dynamic'"
             ><label class="field"
-              >Workspace<select
+              >{{ $t("teams.builder.workspace")
+              }}<select
                 data-testid="team-workspace-select"
-                aria-label="Workspace"
+                :aria-label="$t('teams.builder.workspace')"
                 v-model="workspace"
                 required
               >
-                <option value="">Select workspace</option>
+                <option value="">{{ $t("teams.builder.selectWorkspace") }}</option>
                 <option
                   v-if="workspace && !workspaces.some((item) => item.id === workspace)"
                   :value="workspace"
                   disabled
                 >
-                  Previous workspace unavailable
+                  {{ $t("teams.builder.previousWorkspaceUnavailable") }}
                 </option>
                 <option v-for="item in workspaces" :key="item.id" :value="item.id">
                   {{ item.label }}
@@ -223,22 +244,22 @@ async function submit() {
               v-model="selection"
               v-model:ready="selectionReady"
             />
-            <p class="alert">
-              Each step gets a dedicated read-only Codex thread. External tools are not covered by
-              this sandbox. Workspace and policy are controlled by the server.
-            </p></template
+            <p class="alert">{{ $t("teams.builder.dynamicAlert") }}</p></template
           >
           <label class="field"
-            >Shared objective (optional)<textarea
+            >{{ $t("teams.builder.sharedObjective")
+            }}<textarea
               data-testid="team-objective"
               v-model="objective"
               rows="3"
               maxlength="8000"
-              placeholder="What should the team achieve?"
+              :placeholder="$t('teams.builder.objectivePlaceholder')"
             ></textarea>
           </label>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 class="section-title">Steps · {{ steps.length }} / {{ maxSteps }}</h3>
+            <h3 class="section-title">
+              {{ $t("teams.builder.stepsCount", { count: steps.length, max: maxSteps }) }}
+            </h3>
             <div class="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -251,7 +272,7 @@ async function submit() {
                 data-testid="team-template-engineering"
                 @click="template('engineering')"
               >
-                Five-role template
+                {{ $t("teams.builder.fiveRoleTemplate") }}
               </button>
               <button
                 type="button"
@@ -262,11 +283,11 @@ async function submit() {
                 data-testid="team-template-review"
                 @click="template('review')"
               >
-                Parallel review template
+                {{ $t("teams.builder.parallelReviewTemplate") }}
               </button>
             </div>
           </div>
-          <div v-if="!steps.length" class="empty">Add a step or select a template.</div>
+          <div v-if="!steps.length" class="empty">{{ $t("teams.builder.emptySteps") }}</div>
           <article
             data-testid="team-step"
             v-for="(step, index) in steps"
@@ -274,29 +295,32 @@ async function submit() {
             class="rounded-lg border border-line p-3 grid gap-3"
           >
             <div class="flex items-center justify-between gap-3">
-              <span class="font-semibold">Step {{ index + 1 }}</span
-              ><button
+              <span class="font-semibold">{{
+                $t("teams.builder.step", { index: index + 1 })
+              }}</span><button
                 type="button"
                 class="btn btn-danger text-xs"
-                :aria-label="'Remove step ' + (index + 1)"
+                :aria-label="$t('teams.builder.removeStep', { index: index + 1 })"
                 data-testid="remove-step"
                 @click="remove(index)"
               >
-                Remove
+                {{ $t("common.remove") }}
               </button>
             </div>
             <label class="field"
-              >Role<select v-model="step.role">
+              >{{ $t("teams.builder.role")
+              }}<select v-model="step.role">
                 <option v-if="!availableRoles.includes(step.role)" :value="step.role" disabled>
-                  {{ roleLabel[step.role] }} (not configured)
+                  {{ $t("teams.builder.roleNotConfigured", { role: roleLabel(step.role) }) }}
                 </option>
                 <option v-for="r in availableRoles" :key="r" :value="r">
-                  {{ roleLabel[r] }}
+                  {{ roleLabel(r) }}
                 </option>
               </select></label
             >
             <label class="field"
-              >Step instruction<textarea
+              >{{ $t("teams.builder.stepInstruction")
+              }}<textarea
                 v-model="step.prompt"
                 rows="3"
                 maxlength="16000"
@@ -314,11 +338,11 @@ async function submit() {
               {{ stepError(step, index) }}
             </p>
             <p class="help" data-testid="team-step-budget">
-              {{ textLength(promptFor(step)) }} / 16000 combined characters
+              {{ $t("teams.builder.combinedCharacters", { count: textLength(promptFor(step)) }) }}
             </p>
             <div>
-              <p class="section-title mb-2">Wait for accepted steps</p>
-              <p v-if="index === 0" class="help">No predecessors; eligible independently.</p>
+              <p class="section-title mb-2">{{ $t("teams.builder.waitForAcceptedSteps") }}</p>
+              <p v-if="index === 0" class="help">{{ $t("teams.builder.noPredecessors") }}</p>
               <label
                 v-for="prior in steps.slice(0, index)"
                 :key="prior.id"
@@ -336,7 +360,7 @@ async function submit() {
             data-testid="add-step"
             @click="add()"
           >
-            + Add step
+            {{ $t("teams.builder.addStep") }}
           </button>
           <button
             data-testid="queue-team"
@@ -344,7 +368,11 @@ async function submit() {
             class="btn btn-primary w-full"
             :disabled="!valid"
           >
-            {{ operator.busy ? "Submitting…" : "Authorize and queue team" }}
+            {{
+              operator.busy
+                ? $t("teams.builder.submitting")
+                : $t("teams.builder.authorizeAndQueueTeam")
+            }}
           </button>
         </fieldset>
         <p v-if="blockReason" class="help" role="status" data-testid="team-validation">
@@ -353,30 +381,29 @@ async function submit() {
       </form>
     </section>
     <aside class="panel self-start">
-      <h2 class="title">Execution plan</h2>
-      <p class="help mt-1 mb-4">
-        Independent roots may run concurrently. A join waits for all selected predecessors to be
-        accepted.
-      </p>
-      <div v-if="!steps.length" class="empty">Your plan will appear here.</div>
+      <h2 class="title">{{ $t("teams.builder.executionPlan") }}</h2>
+      <p class="help mt-1 mb-4">{{ $t("teams.builder.executionPlanHelp") }}</p>
+      <div v-if="!steps.length" class="empty">{{ $t("teams.builder.planEmpty") }}</div>
       <div v-for="(step, index) in steps" :key="step.id" class="mb-3 rounded-lg bg-canvas p-3">
-        <p class="font-semibold">{{ index + 1 }}. {{ roleLabel[step.role] }}</p>
+        <p class="font-semibold">
+          {{ $t("teams.builder.planStep", { index: index + 1, role: roleLabel(step.role) }) }}
+        </p>
         <p class="help mt-1 break-words">
-          {{ step.prompt || "Instruction required" }}
+          {{ step.prompt || $t("teams.builder.instructionRequired") }}
         </p>
         <p class="mt-2 text-xs font-medium text-accent">
           {{
             step.depends_on.length
-              ? "Wait for " +
-                step.depends_on.map((id) => label(steps.find((s) => s.id === id)!)).join(", ")
-              : "Independent root"
+              ? $t("teams.builder.waitFor", {
+                  steps: step.depends_on
+                    .map((id) => label(steps.find((s) => s.id === id)!))
+                    .join(", "),
+                })
+              : $t("teams.builder.independentRoot")
           }}
         </p>
       </div>
-      <p class="help mt-4">
-        No automatic summary or model/provider override is implied. Add an explicit auditor step
-        when independent review is required.
-      </p>
+      <p class="help mt-4">{{ $t("teams.builder.noSummaryHelp") }}</p>
     </aside>
   </div>
 </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, toRefs, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import ModelPicker from "./ModelPicker.vue";
 import { useDraftStore } from "../stores/drafts";
 import { useOperatorStore } from "../stores/operator";
@@ -10,6 +11,7 @@ import { roles, type Job, type NewJob, type TeamWorkflow } from "../types/operat
 
 const props = defineProps<{ preferredThread?: string }>();
 const emit = defineEmits<{ queued: [id: string] }>();
+const { t } = useI18n();
 const operator = useOperatorStore();
 const drafts = useDraftStore();
 const draft = drafts.task;
@@ -152,28 +154,28 @@ watch(
   () => draft.revision++,
   { deep: true, flush: "sync" },
 );
-const instructionError = computed(() => requiredTextError(prompt.value, "Task instruction", 16000));
+const instructionError = computed(() =>
+  requiredTextError(prompt.value, t("tasks.composer.instruction"), 16000),
+);
 const missingPredecessors = computed(() =>
   predecessors.value.filter((id) => !candidates.value.some((job) => job.id === id)),
 );
 const targetError = computed(() => {
   if (transport.value === "workspace") {
-    if (!operator.dynamicEnabled) return "New workspace threads are unavailable on this backend.";
+    if (!operator.dynamicEnabled) return t("tasks.composer.errorWorkspaceThreadsUnavailable");
     if (!workspaces.value.some((item) => item.id === workspace.value))
       return workspace.value
-        ? "The selected workspace is unavailable. Choose a workspace explicitly; your instruction is retained."
-        : "Choose an authorized workspace.";
-    if (!selectionReady.value)
-      return "Resolve the runtime model selection before queuing this task.";
+        ? t("tasks.composer.errorWorkspaceUnavailable")
+        : t("tasks.composer.errorChooseWorkspace");
+    if (!selectionReady.value) return t("tasks.composer.errorResolveModel");
   } else if (transport.value === "app-server") {
     if (!threadTargets.value.includes(target.value))
       return target.value
-        ? "The selected thread is unavailable. Choose another thread explicitly; your instruction is retained."
-        : "Choose an available execution thread.";
+        ? t("tasks.composer.errorThreadUnavailable")
+        : t("tasks.composer.errorChooseThread");
   } else {
-    if (!hookEnabled.value) return "CLI continuation is unavailable on this backend.";
-    if (!chosenHook.value)
-      return "Select an available observed CLI turn. The original turn is never replaced automatically.";
+    if (!hookEnabled.value) return t("tasks.composer.errorHookUnavailable");
+    if (!chosenHook.value) return t("tasks.composer.errorSelectHookTurn");
   }
   return "";
 });
@@ -183,10 +185,10 @@ const blockedReason = computed(
     targetError.value ||
     instructionError.value ||
     (due.value && !Number.isFinite(new Date(due.value).getTime())
-      ? "Choose a valid local date and time."
+      ? t("tasks.composer.errorValidDateTime")
       : "") ||
     (transport.value !== "workspace" && missingPredecessors.value.length
-      ? "A selected predecessor is no longer in the accepted snapshot. Inspect or remove it before submitting."
+      ? t("tasks.composer.errorPredecessorMissing")
       : ""),
 );
 const valid = computed(() => !submitting.value && !blockedReason.value);
@@ -212,7 +214,7 @@ async function submitTask() {
   if (due.value) {
     const time = new Date(due.value);
     if (!Number.isFinite(time.getTime())) {
-      formError.value = "Choose a valid local date and time.";
+      formError.value = t("tasks.composer.errorValidDateTime");
       return;
     }
     iso = time.toISOString();
@@ -236,8 +238,8 @@ async function submitTask() {
           },
         ],
       },
-      "Fresh thread preparation queued.",
-      "Workflow " + id,
+      t("tasks.composer.queuedFreshThread"),
+      t("tasks.composer.workflowLabel", { id }),
     );
     if (result) {
       clearSubmittedInput(revision, epoch);
@@ -261,8 +263,8 @@ async function submitTask() {
   const result = await operator.mutate<Job>(
     "jobs",
     body,
-    "Task queued. Execution is tracked by the ledger.",
-    "Task " + id,
+    t("tasks.composer.queuedTask"),
+    t("tasks.composer.taskLabel", { id }),
   );
   if (result) {
     clearSubmittedInput(revision, epoch);
@@ -273,18 +275,15 @@ async function submitTask() {
 <template>
   <section data-testid="task-composer" class="panel">
     <div class="mb-4">
-      <h2 class="title">New task</h2>
-      <p class="help mt-1">
-        Describe the work. Choose an owned execution target; Buddy queues it with a durable
-        identity.
-      </p>
+      <h2 class="title">{{ $t("tasks.composer.title") }}</h2>
+      <p class="help mt-1">{{ $t("tasks.composer.help") }}</p>
     </div>
     <form class="grid gap-4" @submit.prevent="submit">
       <fieldset :disabled="!operator.canMutate || submitting" class="grid gap-4 min-w-0">
         <div
           class="flex flex-wrap gap-1 rounded-lg bg-canvas p-1"
           role="group"
-          aria-label="Execution mode"
+          :aria-label="$t('tasks.composer.executionMode')"
         >
           <button
             type="button"
@@ -295,7 +294,7 @@ async function submitTask() {
             :disabled="!threadTargets.length"
             @click="transport = 'app-server'"
           >
-            Existing thread
+            {{ $t("tasks.composer.modeExisting") }}
           </button>
           <button
             type="button"
@@ -306,7 +305,7 @@ async function submitTask() {
             :disabled="!operator.dynamicEnabled"
             @click="transport = 'workspace'"
           >
-            New workspace thread
+            {{ $t("tasks.composer.modeWorkspace") }}
           </button>
           <button
             type="button"
@@ -317,22 +316,24 @@ async function submitTask() {
             :disabled="!hookEnabled"
             @click="transport = 'hook'"
           >
-            CLI continuation
+            {{ $t("tasks.composer.modeHook") }}
           </button>
         </div>
         <label class="field"
-          >Role<select data-testid="task-role" v-model="role">
+          >{{ $t("tasks.composer.role")
+          }}<select data-testid="task-role" v-model="role">
             <option v-for="r in roles" :key="r" :value="r">
-              {{ roleLabel[r] }}
+              {{ roleLabel(r) }}
             </option>
           </select></label
         >
         <template v-if="transport === 'app-server'">
           <label class="field"
-            >Execution target<select data-testid="execution-target" v-model="target" required>
-              <option value="">Select configured thread</option>
+            >{{ $t("tasks.composer.executionTarget")
+            }}<select data-testid="execution-target" v-model="target" required>
+              <option value="">{{ $t("tasks.composer.selectConfiguredThread") }}</option>
               <option v-if="target && !threadTargets.includes(target)" :value="target" disabled>
-                {{ displayThread(target) }} (unavailable)
+                {{ $t("tasks.composer.unavailableOption", { label: displayThread(target) }) }}
               </option>
               <option v-for="id in threadTargets" :key="id" :value="id">
                 {{ displayThread(id) }}
@@ -340,33 +341,34 @@ async function submitTask() {
             </select></label
           >
           <p v-if="!threadTargets.length" class="alert">
-            No available thread for this role. Create or resume a reusable thread.
+            {{ $t("tasks.composer.noAvailableThread") }}
           </p>
           <p v-else class="help">
             {{
               chosenThread
                 ? chosenThread.busy
-                  ? "Thread busy; task waits until the session is eligible."
-                  : "Thread connected."
-                : "Thread not connected; queued work waits for the runtime."
+                  ? $t("tasks.composer.threadBusy")
+                  : $t("tasks.composer.threadConnected")
+                : $t("tasks.composer.threadNotConnected")
             }}
           </p>
         </template>
         <template v-else-if="transport === 'workspace'">
           <label class="field"
-            >Workspace<select
+            >{{ $t("tasks.composer.workspace")
+            }}<select
               data-testid="task-workspace-select"
-              aria-label="Workspace"
+              :aria-label="$t('tasks.composer.workspace')"
               v-model="workspace"
               required
             >
-              <option value="">Select workspace</option>
+              <option value="">{{ $t("tasks.composer.selectWorkspace") }}</option>
               <option
                 v-if="workspace && !workspaces.some((item) => item.id === workspace)"
                 :value="workspace"
                 disabled
               >
-                {{ workspace }} (unavailable)
+                {{ $t("tasks.composer.unavailableOption", { label: workspace }) }}
               </option>
               <option v-for="item in workspaces" :key="item.id" :value="item.id">
                 {{ item.label }}
@@ -378,24 +380,25 @@ async function submitTask() {
             v-model="selection"
             v-model:ready="selectionReady"
           />
-          <p class="help">
-            Buddy provisions a new read-only thread using the selected server-authorized root. The
-            task uses the existing workflow ledger and requires independent review. This task thread
-            is isolated to its workflow. Create a reusable thread from Threads to keep the
-            conversation.
-          </p>
+          <p class="help">{{ $t("tasks.composer.workspaceHelp") }}</p>
         </template>
         <template v-else>
           <label class="field"
-            >Observed CLI turn<select
+            >{{ $t("tasks.composer.observedCliTurn")
+            }}<select
               data-testid="hook-target"
               :value="chosenHook ? String(chosenHook.seq) : hookTurn ? 'unavailable' : ''"
               @change="chooseHook"
               required
             >
-              <option value="">Select an observed active turn</option>
+              <option value="">{{ $t("tasks.composer.selectObservedTurn") }}</option>
               <option v-if="hookTurn && !chosenHook" value="unavailable" disabled>
-                {{ shortId(target) }} · {{ shortId(hookTurn) }} (unavailable)
+                {{
+                  $t("tasks.composer.hookUnavailableOption", {
+                    session: shortId(target),
+                    turn: shortId(hookTurn),
+                  })
+                }}
               </option>
               <option v-for="event in hookTargets" :key="event.seq" :value="String(event.seq)">
                 {{ shortId(event.session_id) }} · {{ event.kind }} ·
@@ -403,13 +406,11 @@ async function submitTask() {
               </option>
             </select></label
           >
-          <p class="help">
-            Requires an authenticated observer and an opted-in Stop hook. Only a matching future
-            Stop can claim the task. An idle CLI cannot be awakened.
-          </p>
+          <p class="help">{{ $t("tasks.composer.hookHelp") }}</p>
         </template>
         <label class="field"
-          >Task instruction<textarea
+          >{{ $t("tasks.composer.instruction")
+          }}<textarea
             data-testid="task-instruction"
             v-model="prompt"
             rows="6"
@@ -421,7 +422,7 @@ async function submitTask() {
                 : 'task-instruction-count'
             "
             required
-            placeholder="Describe the objective and acceptance criteria…"
+            :placeholder="$t('tasks.composer.instructionPlaceholder')"
           ></textarea
           ><span id="task-instruction-count" class="help text-right"
             >{{ textLength(prompt) }} / 16000</span
@@ -440,22 +441,20 @@ async function submitTask() {
         </p>
         <details class="rounded-lg border border-line p-3">
           <summary data-testid="task-scheduling" class="cursor-pointer font-medium">
-            Scheduling & dependencies
+            {{ $t("tasks.composer.scheduling") }}
           </summary>
           <div class="mt-3 grid gap-3">
             <label class="field"
-              >Not before (local time)<input
-                data-testid="task-due"
-                v-model="due"
-                type="datetime-local"
-              /><span class="help"
-                >Empty means eligible immediately. The ledger stores UTC.</span
+              >{{ $t("tasks.composer.notBefore")
+              }}<input data-testid="task-due" v-model="due" type="datetime-local" /><span
+                class="help"
+                >{{ $t("tasks.composer.notBeforeHelp") }}</span
               ></label
             >
             <div
               v-if="transport !== 'workspace' && (candidates.length || missingPredecessors.length)"
             >
-              <p class="section-title mb-2">Accepted predecessors</p>
+              <p class="section-title mb-2">{{ $t("tasks.composer.acceptedPredecessors") }}</p>
               <label
                 v-for="job in candidates.slice(0, 20)"
                 :key="job.id"
@@ -471,18 +470,17 @@ async function submitTask() {
                 v-for="id in missingPredecessors"
                 :key="id"
                 class="mb-2 flex items-start gap-2 text-xs"
-                ><input v-model="predecessors" type="checkbox" :value="id" /><span
-                  >{{ shortId(id) }} · unavailable in the accepted snapshot</span
-                ></label
+                ><input v-model="predecessors" type="checkbox" :value="id" /><span>{{
+                  $t("tasks.composer.predecessorUnavailable", { id: shortId(id) })
+                }}</span></label
               >
             </div>
             <label
               v-if="role === 'operator' && transport === 'app-server'"
               class="flex items-start gap-2 text-sm"
               ><input data-testid="runtime-only" v-model="runtimeOnly" type="checkbox" /><span
-                >Allow runtime-only completion<span class="help block"
-                  >No independent artifact or business acceptance; disabled by default.</span
-                ></span
+                >{{ $t("tasks.composer.runtimeOnly")
+                }}<span class="help block">{{ $t("tasks.composer.runtimeOnlyHelp") }}</span></span
               ></label
             >
           </div>
@@ -506,7 +504,11 @@ async function submitTask() {
           type="submit"
           :disabled="!valid"
         >
-          {{ submitting || operator.busy ? "Submitting…" : "Queue task" }}
+          {{
+            submitting || operator.busy
+              ? $t("tasks.composer.submitting")
+              : $t("tasks.composer.queueTask")
+          }}
         </button>
       </fieldset>
     </form>

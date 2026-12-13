@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 /** Same-origin API; never persist or include bearer credentials in error messages. */
 export class ApiError extends Error {
   readonly status: number;
@@ -9,7 +11,7 @@ export class ApiError extends Error {
       // curated credential text is clearer. Every other status prefers the
       // backend's operator-exposable detail when one was supplied, with the
       // per-status generic text as fallback.
-      status === 401 ? "Operator credential rejected." : serverDetail || apiErrorMessage(status),
+      status === 401 ? t("api.credentialRejected") : serverDetail || apiErrorMessage(status),
     );
     this.name = "ApiError";
     this.status = status;
@@ -39,25 +41,21 @@ function apiErrorMessage(status: number): string {
   switch (status) {
     case 400:
     case 422:
-      return "The request was rejected. Check the field requirements and limits before submitting again.";
+      return t("api.rejected");
     case 401:
-      return "Operator credential rejected.";
+      return t("api.credentialRejected");
     case 403:
-      return "Operator access is disabled or denied.";
+      return t("api.denied");
     case 404:
-      return "This item is no longer available. Refresh and check the selected item.";
+      return t("api.notFound");
     case 409:
-      return "The command conflicts with the current state, revision or capacity. Refresh and inspect before changing the draft.";
+      return t("api.conflict");
     case 408:
-      return "The request timed out. Its outcome is unconfirmed; inspect the ledger before sending another command.";
+      return t("api.timeout");
     case 429:
-      return "Too many requests. Wait, then inspect the current state before submitting again.";
+      return t("api.rateLimited");
     default:
-      return status >= 500
-        ? "The service could not confirm the request. Check backend health and inspect the ledger before sending another command."
-        : "Request failed (HTTP " +
-            status +
-            "). Inspect the current state before submitting again.";
+      return status >= 500 ? t("api.serverError") : t("api.failed", { status });
   }
 }
 
@@ -98,7 +96,5 @@ export function healthRequest(signal?: AbortSignal) {
 }
 
 export function describeError(error: unknown): string {
-  return error instanceof ApiError
-    ? error.message
-    : "Connection unavailable or response invalid. Check backend health.";
+  return error instanceof ApiError ? error.message : t("api.unavailable");
 }

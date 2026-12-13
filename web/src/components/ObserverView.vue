@@ -32,42 +32,44 @@ const rows = computed(() =>
   <section class="panel grid gap-4">
     <div class="flex flex-wrap justify-between items-start gap-3">
       <div>
-        <h2 class="title">Observer</h2>
-        <p class="help">Committed event stream. Use Settings to connect the observer.</p>
+        <h2 class="title">{{ $t("observer.title") }}</h2>
+        <p class="help">{{ $t("observer.help") }}</p>
       </div>
       <StatusPill :state="observer.status" />
     </div>
     <div class="grid grid-cols-3 gap-3">
       <div class="rounded-lg bg-canvas p-3">
-        <p class="help">Sessions</p>
+        <p class="help">{{ $t("observer.sessions") }}</p>
         <p class="text-xl font-semibold">{{ observer.sessions.length }}</p>
       </div>
       <div class="rounded-lg bg-canvas p-3">
-        <p class="help">Buffer</p>
+        <p class="help">{{ $t("observer.buffer") }}</p>
         <p class="text-xl font-semibold">{{ observer.events.length }}</p>
       </div>
       <div class="rounded-lg bg-canvas p-3">
-        <p class="help">Cursor</p>
+        <p class="help">{{ $t("observer.cursor") }}</p>
         <p class="text-xl font-semibold break-all">{{ observer.cursor }}</p>
       </div>
     </div>
     <div class="grid gap-3 sm:grid-cols-2">
       <label class="field"
-        >Session<select data-testid="observer-session" v-model="session">
-          <option value="">All sessions</option>
+        >{{ $t("observer.session")
+        }}<select data-testid="observer-session" v-model="session">
+          <option value="">{{ $t("observer.allSessions") }}</option>
           <option v-for="id in observer.sessions" :key="id" :value="id">
             {{ shortId(id) }}
           </option>
         </select></label
       ><label class="field"
-        >Event kind<input
+        >{{ $t("observer.eventKind")
+        }}<input
           data-testid="observer-kind"
           v-model="query"
-          placeholder="Search event type"
+          :placeholder="$t('observer.searchEventType')"
       /></label>
     </div>
-    <p class="help">Showing up to 200 matching events from a 5,000-event local buffer.</p>
-    <div v-if="!rows.length" class="empty">No matching events.</div>
+    <p class="help">{{ $t("observer.showing") }}</p>
+    <div v-if="!rows.length" class="empty">{{ $t("observer.noMatching") }}</div>
     <article
       v-for="row in rows"
       :key="row.seq"
@@ -80,7 +82,7 @@ const rows = computed(() =>
         >
       </div>
       <p class="mono text-muted">
-        {{ row.session_id }} · {{ row.turn_id || "session" }} ·
+        {{ row.session_id }} · {{ row.turn_id || $t("observer.sessionFallback") }} ·
         {{ row.status || row.tool_name || row.agent_type || "" }}
       </p>
       <pre

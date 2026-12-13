@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { useConnectionStore } from "../stores/connection";
 import { describeError } from "../api/client";
@@ -7,6 +8,7 @@ import type { FactEvidence } from "../types/operator";
 
 const props = defineProps<{ reviewReference?: boolean; remaining?: number }>();
 const emit = defineEmits<{ reference: [value: string] }>();
+const { t } = useI18n();
 const operator = useOperatorStore();
 const connection = useConnectionStore();
 const provider = ref("");
@@ -23,14 +25,12 @@ const allowed = computed(
 );
 const reference = computed(() =>
   fact.value
-    ? "MCP fact · " +
-      fact.value.provider +
-      "/" +
-      fact.value.tool +
-      " · " +
-      fact.value.retrieved_at +
-      " · SHA-256 " +
-      fact.value.sha256
+    ? t("conversations.facts.reference", {
+        provider: fact.value.provider,
+        tool: fact.value.tool,
+        retrievedAt: fact.value.retrieved_at,
+        sha256: fact.value.sha256,
+      })
     : "",
 );
 function reset() {
@@ -65,7 +65,7 @@ async function retrieve() {
     if (current === generation)
       error.value =
         cause instanceof SyntaxError
-          ? "Tool arguments must be a JSON object."
+          ? t("conversations.facts.argumentsError")
           : describeError(cause);
   } finally {
     if (current === generation) busy.value = false;
@@ -84,26 +84,24 @@ function addReference() {
 </script>
 <template>
   <section data-testid="fact-panel" class="panel grid gap-3">
-    <h3 class="section-title">External facts</h3>
-    <p class="help">
-      Read an allowlisted MCP tool. Retrieval alone never authorizes or accepts work.
-    </p>
-    <div v-if="!operator.providers.length" class="empty">No configured fact providers.</div>
+    <h3 class="section-title">{{ $t("conversations.facts.externalFacts") }}</h3>
+    <p class="help">{{ $t("conversations.facts.readAllowlisted") }}</p>
+    <div v-if="!operator.providers.length" class="empty">
+      {{ $t("conversations.facts.noProviders") }}
+    </div>
     <form v-else @submit.prevent="retrieve" class="grid gap-3">
       <label class="field"
-        >Provider<select
-          data-testid="fact-provider"
-          v-model="provider"
-          :disabled="busy || !allowed"
-        >
-          <option value="">Select provider</option>
+        >{{ $t("conversations.facts.provider")
+        }}<select data-testid="fact-provider" v-model="provider" :disabled="busy || !allowed">
+          <option value="">{{ $t("conversations.facts.selectProvider") }}</option>
           <option v-for="p in operator.providers" :key="p.name" :value="p.name">
             {{ p.name }} · {{ p.tool }}
           </option>
         </select></label
       >
       <label class="field"
-        >Tool arguments (advanced JSON)<textarea
+        >{{ $t("conversations.facts.toolArguments")
+        }}<textarea
           data-testid="fact-arguments"
           v-model="argumentsText"
           rows="4"
@@ -111,7 +109,7 @@ function addReference() {
         ></textarea>
       </label>
       <button data-testid="read-fact" class="btn" :disabled="!allowed || !provider || busy">
-        {{ busy ? "Reading…" : "Read fact" }}
+        {{ busy ? $t("conversations.facts.reading") : $t("conversations.facts.readFact") }}
       </button>
     </form>
     <p data-testid="fact-error" v-if="error" class="error" role="alert">
@@ -119,7 +117,9 @@ function addReference() {
     </p>
     <div data-testid="fact-result" v-if="fact && allowed" class="grid gap-2">
       <p class="help">{{ fact.provider }} / {{ fact.tool }} · {{ fact.retrieved_at }}</p>
-      <p class="mono break-all" data-testid="fact-digest">SHA-256 {{ fact.sha256 }}</p>
+      <p class="mono break-all" data-testid="fact-digest">
+        {{ $t("conversations.facts.digest", { sha256: fact.sha256 }) }}
+      </p>
       <pre class="rounded-lg bg-canvas p-3 max-h-96 overflow-auto">{{
         JSON.stringify(fact.data, null, 2)
       }}</pre>
@@ -131,12 +131,9 @@ function addReference() {
         :disabled="!operator.canMutate || reference.length > (remaining ?? 0)"
         @click="addReference"
       >
-        Add digest to review evidence
+        {{ $t("conversations.facts.addDigest") }}
       </button>
-      <p v-if="reviewReference" class="help">
-        Adds only a reference to your editable attestation. Raw data is not attached to the ledger;
-        review still requires a separate decision.
-      </p>
+      <p v-if="reviewReference" class="help">{{ $t("conversations.facts.referenceHelp") }}</p>
     </div>
   </section>
 </template>

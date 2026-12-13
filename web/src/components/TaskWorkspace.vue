@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import {
   displayJobState,
@@ -16,6 +17,7 @@ import WorkflowReport from "./WorkflowReport.vue";
 import RevisionPanel from "./RevisionPanel.vue";
 const props = defineProps<{ selected: string }>();
 const emit = defineEmits<{ select: [id: string]; approvals: [] }>();
+const { t, te } = useI18n();
 const operator = useOperatorStore();
 const filter = ref("All");
 const search = ref("");
@@ -35,7 +37,7 @@ const groups = computed<Group[]>(() => {
       map.set(id, {
         id,
         jobs: [],
-        title: job.workflow ? "Team · " + shortId(id) : titleOf(job),
+        title: job.workflow ? t("tasks.workspace.teamTitle", { id: shortId(id) }) : titleOf(job),
         state: job.state,
       });
     map.get(id)!.jobs.push(job);
@@ -45,7 +47,7 @@ const groups = computed<Group[]>(() => {
       map.set(prep.id, {
         id: prep.id,
         jobs: [],
-        title: "Team · " + shortId(prep.id),
+        title: t("tasks.workspace.teamTitle", { id: shortId(prep.id) }),
         state: prep.state,
       });
     map.get(prep.id)!.preparation = prep;
@@ -104,6 +106,26 @@ const pendingApprovals = computed(() =>
     group.value?.jobs.some((job) => job.session === item.thread_id && job.turn === item.turn_id),
   ),
 );
+function statusLabel(state: string) {
+  return te("status." + state) ? t("status." + state) : state;
+}
+function groupMeta(item: Group) {
+  const base =
+    item.jobs.length > 1 || item.preparation
+      ? t("tasks.workspace.queuedSteps", { count: item.jobs.length })
+      : item.jobs[0]
+        ? t("tasks.workspace.roleTime", {
+            role: jobRoleLabel(item.jobs[0]),
+            time: formatTime(item.jobs[0].created),
+          })
+        : t("tasks.workspace.preparing");
+  return (
+    base +
+    (item.preparation
+      ? t("tasks.workspace.provisioning", { state: statusLabel(item.preparation.state) })
+      : "")
+  );
+}
 const counts = computed(() => ({
   active: operator.jobs.filter((j) => ["queued", "dispatching", "running"].includes(j.state))
     .length,
@@ -116,22 +138,22 @@ const counts = computed(() => ({
     <div class="grid grid-cols-3 gap-2 sm:gap-3">
       <div
         v-for="item in [
-          { label: 'Active', value: counts.active },
-          { label: 'Needs review', value: counts.review },
-          { label: 'Completion gates met', value: counts.completed },
+          { label: 'tasks.workspace.active', value: counts.active },
+          { label: 'tasks.workspace.needsReview', value: counts.review },
+          { label: 'tasks.workspace.completionGatesMet', value: counts.completed },
         ]"
         :key="item.label"
         class="panel p-3!"
       >
-        <p class="help">{{ item.label }}</p>
+        <p class="help">{{ $t(item.label) }}</p>
         <p class="mt-1 text-2xl font-semibold tabular-nums">{{ item.value }}</p>
       </div>
     </div>
     <div class="panel">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
-          <h2 class="title">Task ledger</h2>
-          <p class="help">Latest bounded server snapshot</p>
+          <h2 class="title">{{ $t("tasks.workspace.ledgerTitle") }}</h2>
+          <p class="help">{{ $t("tasks.workspace.ledgerHelp") }}</p>
         </div>
         <button
           class="btn"
@@ -139,17 +161,16 @@ const counts = computed(() => ({
           data-testid="task-refresh"
           @click="operator.refresh()"
         >
-          Refresh
+          {{ $t("common.refresh") }}
         </button>
       </div>
-      <label class="sr-only" for="task-search">Search tasks</label
-      ><input
+      <label class="sr-only" for="task-search">{{ $t("tasks.workspace.searchTasks") }}</label><input
         data-testid="task-search"
         id="task-search"
         v-model="search"
-        placeholder="Search tasks and instructions"
+        :placeholder="$t('tasks.workspace.searchPlaceholder')"
       />
-      <div class="tabs mt-2 mb-3" role="tablist" aria-label="Task filter">
+      <div class="tabs mt-2 mb-3" role="tablist" :aria-label="$t('tasks.workspace.filterLabel')">
         <button
           v-for="item in ['All', 'Active', 'Review', 'Finished']"
           :key="item"
@@ -159,11 +180,19 @@ const counts = computed(() => ({
           :aria-selected="filter === item"
           @click="filter = item"
         >
-          {{ item }}
+          {{
+            item === "All"
+              ? $t("common.all")
+              : item === "Active"
+                ? $t("tasks.workspace.active")
+                : item === "Review"
+                  ? $t("tasks.workspace.filterReview")
+                  : $t("tasks.workspace.filterFinished")
+          }}
         </button>
       </div>
       <div v-if="!filtered.length" class="empty">
-        No tasks match this view. Queue an instruction or build a team.
+        {{ $t("tasks.workspace.empty") }}
       </div>
       <div class="grid gap-2 max-h-76 overflow-y-auto pr-1">
         <button
@@ -182,15 +211,7 @@ const counts = computed(() => ({
               item.title
             }}</span><StatusPill :state="item.state" />
           </div>
-          <p class="help mt-1">
-            {{
-              item.jobs.length > 1 || item.preparation
-                ? item.jobs.length + " queued steps"
-                : item.jobs[0]
-                  ? jobRoleLabel(item.jobs[0]) + " · " + formatTime(item.jobs[0].created)
-                  : "Preparing"
-            }}{{ item.preparation ? " · provisioning " + item.preparation.state : "" }}
-          </p>
+          <p class="help mt-1">{{ groupMeta(item) }}</p>
         </button>
       </div>
     </div>
@@ -200,17 +221,24 @@ const counts = computed(() => ({
         class="alert mb-3 flex flex-wrap items-center justify-between gap-2"
         data-testid="workflow-pending-approvals"
       >
-        <span>{{ pendingApprovals.length }} runtime approval request(s) for this workflow</span
-        ><button class="btn" data-testid="workflow-open-approvals" @click="emit('approvals')">
-          Open approval inbox
+        <span>{{
+          $t("tasks.workspace.pendingApprovals", { count: pendingApprovals.length })
+        }}</span><button
+          class="btn"
+          data-testid="workflow-open-approvals"
+          @click="emit('approvals')"
+        >
+          {{ $t("tasks.workspace.openApprovalInbox") }}
         </button>
       </div>
       <template v-if="group.preparation">
         <div class="flex items-center justify-between gap-2 mb-2">
           <div>
-            <h3 data-testid="thread-preparation" class="section-title">Thread preparation</h3>
+            <h3 data-testid="thread-preparation" class="section-title">
+              {{ $t("tasks.workspace.threadPreparation") }}
+            </h3>
             <p v-if="group.preparation.selection?.model" class="help">
-              {{ group.preparation.selection.provider || "Runtime default" }} ·
+              {{ group.preparation.selection.provider || $t("tasks.workspace.runtimeDefault") }} ·
               {{ group.preparation.selection.model }}
             </p>
             <p v-if="group.preparation.workspace_id" class="help">
@@ -228,11 +256,13 @@ const counts = computed(() => ({
           data-testid="workflow-execution-mode"
           class="help mb-2"
         >
-          Execution policy:
           {{
-            group.preparation.execution_mode === "native"
-              ? "Inherited Codex configuration"
-              : "Restricted read-only"
+            $t("tasks.workspace.executionPolicy", {
+              policy:
+                group.preparation.execution_mode === "native"
+                  ? $t("tasks.workspace.policyInherited")
+                  : $t("tasks.workspace.policyRestricted"),
+            })
           }}
         </p>
         <div
@@ -242,23 +272,25 @@ const counts = computed(() => ({
         >
           <span class="break-words min-w-0"
             >{{ thread.role_name || thread.step }} ·
-            {{ thread.thread_id ? shortId(thread.thread_id) : "Not allocated"
-            }}<span v-if="thread.assignments" class="help block"
-              >{{ thread.assignments.length }} assignments ·
-              {{ thread.selection?.model || "Runtime default" }}</span
-            ></span
+            {{ thread.thread_id ? shortId(thread.thread_id) : $t("tasks.workspace.notAllocated")
+            }}<span v-if="thread.assignments" class="help block">{{
+              $t("tasks.workspace.assignments", {
+                count: thread.assignments.length,
+                model: thread.selection?.model || $t("tasks.workspace.runtimeDefault"),
+              })
+            }}</span></span
           ><StatusPill :state="thread.recovery_error ? 'blocked' : thread.state" /><span
             v-if="thread.recovery_error"
             :data-testid="'runtime-recovery-' + thread.step"
             class="help basis-full"
             >{{
               thread.recovery_error === "runtime_unverified"
-                ? "Original runtime is unverified"
+                ? $t("tasks.workspace.recoveryUnverified")
                 : thread.recovery_error === "runtime_changed"
-                  ? "App Server endpoint changed"
+                  ? $t("tasks.workspace.recoveryChanged")
                   : thread.recovery_error === "history_unavailable"
-                    ? "Native thread history unavailable"
-                    : "Runtime binding unavailable"
+                    ? $t("tasks.workspace.recoveryHistoryUnavailable")
+                    : $t("tasks.workspace.recoveryBindingUnavailable")
             }}</span
           >
         </div>
@@ -267,11 +299,10 @@ const counts = computed(() => ({
           data-testid="runtime-recovery-blocked"
           class="alert mb-3"
         >
-          A runtime binding cannot be recovered. Inspect the original Codex thread and runtime;
-          queued work has not been replayed.
+          {{ $t("tasks.workspace.recoveryBlocked") }}
         </p>
         <p v-if="group.preparation.state === 'uncertain'" class="alert mb-3">
-          Allocation may have occurred. Inspect the runtime before creating another workflow.
+          {{ $t("tasks.workspace.allocationUncertain") }}
         </p>
         <div class="border-t border-line my-3"></div>
       </template>
@@ -293,7 +324,7 @@ const counts = computed(() => ({
         :workflow="group.id"
       />
       <div v-if="group.jobs.length > 1" class="grid gap-2 mb-4">
-        <h3 class="section-title">Team steps</h3>
+        <h3 class="section-title">{{ $t("tasks.workspace.teamSteps") }}</h3>
         <button
           v-for="step in group.jobs"
           :key="step.id"
@@ -309,7 +340,7 @@ const counts = computed(() => ({
         </button>
       </div>
       <TaskDetail v-if="job" :key="job.id" :job="job" />
-      <p v-else class="empty">Waiting for thread preparation and atomic job submission.</p>
+      <p v-else class="empty">{{ $t("tasks.workspace.waitingPreparation") }}</p>
     </section>
   </section>
 </template>

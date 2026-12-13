@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import { defineStore } from "pinia";
 import { describeError } from "../api/client";
+import { t } from "../i18n";
 import { useOperatorStore } from "./operator";
 import type { ConversationEntry, Job } from "../types/operator";
 
@@ -93,7 +94,8 @@ export const useConversationStore = defineStore("conversations", () => {
         next = page.next_cursor;
         if (older || !previous.length || page.entries.some((entry) => known.has(entry.job.id)))
           break;
-        if (next && seen.has(next)) throw new Error("Repeated history cursor");
+        if (next && seen.has(next))
+          throw new Error(t("stores.conversations.repeatedHistoryCursor"));
         if (next) seen.add(next);
       } while (next);
       if (current !== generation || !page) return;

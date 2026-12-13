@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import ModelPicker from "./ModelPicker.vue";
 import ConversationComposer from "./ConversationComposer.vue";
 import ConversationTimeline from "./ConversationTimeline.vue";
@@ -12,6 +13,7 @@ import StatusPill from "./StatusPill.vue";
 
 const props = defineProps<{ selected: string }>();
 const emit = defineEmits<{ use: [thread: string]; select: [id: string]; task: [id: string] }>();
+const { t, te } = useI18n();
 const operator = useOperatorStore();
 const drafts = useDraftStore();
 const draft = computed(() => drafts.threadCreate);
@@ -25,12 +27,12 @@ const visible = computed(() =>
 );
 const current = computed(() => operator.sessions.find((item) => item.id === props.selected));
 const problems = computed(() => [
-  ...(!draft.value.name.trim() ? ["Enter a conversation name."] : []),
-  ...(draft.value.name.trim().length > 100 ? ["Use at most 100 characters for the name."] : []),
+  ...(!draft.value.name.trim() ? [t("conversations.threads.nameRequired")] : []),
+  ...(draft.value.name.trim().length > 100 ? [t("conversations.threads.nameTooLong")] : []),
   ...(!workspaces.value.some((item) => item.id === draft.value.workspace)
-    ? ["Select an available workspace."]
+    ? [t("conversations.threads.workspaceRequired")]
     : []),
-  ...(!selectionReady.value ? ["Complete the model selection."] : []),
+  ...(!selectionReady.value ? [t("conversations.threads.modelSelectionIncomplete")] : []),
 ]);
 const valid = computed(
   () =>
@@ -50,12 +52,15 @@ watch(
 );
 function recoveryText(code: string): string {
   return code === "history_unavailable"
-    ? "Native thread history is unavailable (no rollout found). Run a turn for this thread in Codex first; new messages are blocked on this binding until it recovers."
+    ? t("conversations.threads.recoveryHistoryUnavailable")
     : code === "runtime_unverified"
-      ? "Original runtime is unverified. New messages are blocked on this binding."
+      ? t("conversations.threads.recoveryRuntimeUnverified")
       : code === "runtime_changed"
-        ? "App Server endpoint changed. New messages are blocked on this binding."
-        : "Native history unavailable. New messages are blocked on this binding.";
+        ? t("conversations.threads.recoveryRuntimeChanged")
+        : t("conversations.threads.recoveryFallback");
+}
+function stateLabel(state: string): string {
+  return te("status." + state) ? t("status." + state) : state;
 }
 function open(id: string): void {
   emit("select", id);
@@ -78,8 +83,8 @@ async function create(): Promise<void> {
       workspace_id: draft.value.workspace,
       ...(draft.value.selection ? { selection: draft.value.selection } : {}),
     },
-    "Conversation preparation queued.",
-    "Conversation " + id,
+    t("conversations.threads.createNotice"),
+    t("conversations.threads.conversationReference", { id }),
   );
   if (result && drafts.epoch === sentEpoch) {
     if (draft.value.name === sentName) draft.value.name = "";
@@ -95,22 +100,16 @@ async function lifecycle(
     !{ pause: item.can_pause, resume: item.can_resume, retire: item.can_retire }[action]
   )
     return;
-  if (
-    action === "retire" &&
-    !window.confirm(
-      "Retire this Buddy-managed thread? Its Codex history will not be deleted, but Buddy will not reuse it.",
-    )
-  )
-    return;
+  if (action === "retire" && !window.confirm(t("conversations.threads.retireConfirm"))) return;
   await operator.mutate(
     "sessions/" + encodeURIComponent(item.id) + "/lifecycle",
     { action },
     action === "resume"
-      ? "Thread management resumed. Connection is supervised separately."
+      ? t("conversations.threads.resumedNotice")
       : action === "pause"
-        ? "Thread management paused."
-        : "Thread retired locally; runtime history retained.",
-    "Thread " + item.id,
+        ? t("conversations.threads.pausedNotice")
+        : t("conversations.threads.retiredNotice"),
+    t("conversations.threads.threadReference", { id: item.id }),
   );
 }
 </script>
@@ -127,7 +126,7 @@ async function lifecycle(
           :aria-expanded="creating"
           @click="creating = !creating"
         >
-          New conversation
+          {{ $t("conversations.threads.newConversation") }}
         </button>
         <button
           class="btn"
@@ -135,17 +134,18 @@ async function lifecycle(
           :disabled="operator.busy"
           @click="operator.refresh()"
         >
-          Refresh
+          {{ $t("common.refresh") }}
         </button>
       </div>
       <section v-if="creating || !operator.sessions.length" class="panel grid gap-3">
-        <h3 class="title">Create conversation</h3>
+        <h3 class="title">{{ $t("conversations.threads.createConversation") }}</h3>
         <p v-if="!operator.capabilities?.features.reusable_threads" class="alert">
-          Configure an authorized workspace and App Server first.
+          {{ $t("conversations.threads.configureFirst") }}
         </p>
         <form class="grid gap-3" @submit.prevent="create">
           <label class="field"
-            >Name<input
+            >{{ $t("conversations.threads.name")
+            }}<input
               data-testid="thread-name"
               v-model="draft.name"
               required
@@ -153,14 +153,17 @@ async function lifecycle(
               autocomplete="off"
           /></label>
           <label class="field"
-            >Workspace<select data-testid="thread-workspace-select" v-model="draft.workspace">
-              <option value="">Select workspace</option>
+            >{{ $t("conversations.threads.workspace")
+            }}<select data-testid="thread-workspace-select" v-model="draft.workspace">
+              <option value="">{{ $t("conversations.threads.selectWorkspace") }}</option>
               <option
                 v-if="draft.workspace && !workspaces.some((w) => w.id === draft.workspace)"
                 :value="draft.workspace"
                 disabled
               >
-                Unavailable · {{ draft.workspace }}
+                {{
+                  $t("conversations.threads.unavailableWorkspace", { workspace: draft.workspace })
+                }}
               </option>
               <option v-for="item in workspaces" :key="item.id" :value="item.id">
                 {{ item.label }}
@@ -185,20 +188,18 @@ async function lifecycle(
             :disabled="!valid"
             type="submit"
           >
-            Create conversation
+            {{ $t("conversations.threads.createConversation") }}
           </button>
         </form>
-        <p class="help">
-          Model and workspace bind this conversation. It becomes available after preparation
-          succeeds.
-        </p>
+        <p class="help">{{ $t("conversations.threads.createHelp") }}</p>
       </section>
       <label class="flex gap-2 items-center text-sm"
-        ><input data-testid="show-retired" v-model="showRetired" type="checkbox" />Show retired
-        conversations</label
+        ><input data-testid="show-retired" v-model="showRetired" type="checkbox" />{{
+          $t("conversations.threads.showRetired")
+        }}</label
       >
       <div v-if="!visible.length" class="empty">
-        Create a conversation to keep context across messages.
+        {{ $t("conversations.threads.emptyCreate") }}
       </div>
       <article
         v-for="item in visible"
@@ -228,7 +229,7 @@ async function lifecycle(
             :disabled="!operator.canMutate || !item.available || !item.thread_id"
             @click="item.thread_id && emit('use', item.thread_id)"
           >
-            Use for task
+            {{ $t("conversations.threads.useForTask") }}
           </button>
           <button
             v-if="item.state === 'ready'"
@@ -237,7 +238,7 @@ async function lifecycle(
             :disabled="!operator.canMutate || !item.can_pause"
             @click="lifecycle(item, 'pause')"
           >
-            Pause management
+            {{ $t("conversations.threads.pauseManagement") }}
           </button>
           <button
             v-if="item.state === 'paused'"
@@ -246,7 +247,7 @@ async function lifecycle(
             :disabled="!operator.canMutate || !item.can_resume"
             @click="lifecycle(item, 'resume')"
           >
-            Resume management
+            {{ $t("conversations.threads.resumeManagement") }}
           </button>
           <button
             v-if="['queued', 'ready', 'paused'].includes(item.state)"
@@ -255,7 +256,7 @@ async function lifecycle(
             :disabled="!operator.canMutate || !item.can_retire"
             @click="lifecycle(item, 'retire')"
           >
-            Retire locally
+            {{ $t("conversations.threads.retireLocally") }}
           </button>
         </div>
       </article>
@@ -272,13 +273,15 @@ async function lifecycle(
           data-testid="conversation-back"
           @click="mobileList = true"
         >
-          All conversations
+          {{ $t("conversations.threads.allConversations") }}
         </button>
         <div class="flex flex-wrap justify-between items-center gap-2">
           <h3 class="title break-words">{{ current.name }}</h3>
           <StatusPill
             :state="current.connected ? 'connected' : current.state"
-            :label="current.busy ? 'Connected · busy' : current.state"
+            :label="
+              current.busy ? $t('conversations.threads.connectedBusy') : stateLabel(current.state)
+            "
           />
         </div>
         <p class="help">
@@ -286,25 +289,27 @@ async function lifecycle(
           }}<span v-if="current.thread_id"> · {{ shortId(current.thread_id) }}</span>
         </p>
         <p v-if="current.selection?.model" class="help">
-          {{ current.selection.provider || "Runtime default" }} · {{ current.selection.model }}
+          {{ current.selection.provider || $t("conversations.threads.runtimeDefault") }} ·
+          {{ current.selection.model }}
         </p>
         <p v-if="current.recovery_error" class="alert" data-testid="conversation-recovery-blocked">
           {{ recoveryText(current.recovery_error) }}
         </p>
         <p v-if="!current.configuration_available" class="alert">
-          Workspace or App Server binding is unavailable. Select a different conversation
-          explicitly.
+          {{ $t("conversations.threads.bindingUnavailable") }}
         </p>
         <p v-if="current.state === 'uncertain'" class="alert">
-          Creation outcome is uncertain. Inspect the runtime before reconciliation.
+          {{ $t("conversations.threads.creationUncertain") }}
         </p>
         <p v-if="!current.thread_id" class="help" data-testid="conversation-preparing">
-          Preparing the conversation. Sending becomes available once the thread is allocated.
+          {{ $t("conversations.threads.preparing") }}
         </p>
       </header>
       <ConversationTimeline :key="current.id" :session="current" @task="emit('task', $event)" />
       <details v-if="current.thread_id && current.busy" data-testid="conversation-controls">
-        <summary class="cursor-pointer text-sm font-medium">Control the active turn</summary>
+        <summary class="cursor-pointer text-sm font-medium">
+          {{ $t("conversations.threads.controlActiveTurn") }}
+        </summary>
         <ThreadControls :thread-id="current.thread_id" class="mt-3" />
       </details>
       <ConversationComposer
@@ -314,7 +319,7 @@ async function lifecycle(
       />
     </section>
     <div v-else class="panel empty" data-testid="conversation-select">
-      Select a conversation or create one to begin.
+      {{ $t("conversations.threads.selectOrCreate") }}
     </div>
   </div>
 </template>

@@ -1,5 +1,14 @@
 import { defineConfig } from "@playwright/test";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
+
+// Browsers are pinned in workspace/bin on the dev VM; elsewhere Playwright's
+// default cache applies. An explicit PLAYWRIGHT_BROWSERS_PATH always wins.
+const pinnedBrowsers = join(homedir(), "workspace", "bin", "playwright");
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && existsSync(pinnedBrowsers))
+  process.env.PLAYWRIGHT_BROWSERS_PATH = pinnedBrowsers;
 
 export default defineConfig({
   testDir: "./tests/integration",

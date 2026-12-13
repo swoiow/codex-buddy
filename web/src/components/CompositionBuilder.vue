@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, toRefs, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { useDraftStore } from "../stores/drafts";
 import {
@@ -16,6 +17,7 @@ import { instantiateTeam } from "../domain/profiles";
 import { describeError } from "../api/client";
 import type { Profile, ProfileMeta, ProfileSave, TeamContent } from "../types/operator";
 
+const { t } = useI18n();
 const emit = defineEmits<{ queued: [id: string]; inspect: [id: string] }>();
 const importedNotice = ref("");
 const operator = useOperatorStore();
@@ -119,7 +121,10 @@ function dependencies(item: StageAssignment) {
 }
 function agentLabel(id: string) {
   const index = agents.value.findIndex((agent) => agent.id === id);
-  return (roleOf(id)?.name || "Role") + " · Agent " + (index + 1);
+  return t("teams.composition.agentLabel", {
+    role: roleOf(id)?.name || t("teams.composition.roleFallback"),
+    index: index + 1,
+  });
 }
 function removeRole(id: string) {
   for (const agent of agents.value.filter((item) => item.role_id === id)) removeAgent(agent.id);
@@ -134,18 +139,18 @@ function lines(id: string) {
   return acceptanceLines(criteria.value[id] ?? "");
 }
 function sizeValid(value: string, max: number) {
-  return !requiredTextError(value, "Value", max);
+  return !requiredTextError(value, t("teams.composition.value"), max);
 }
 function stageError(item: StageAssignment, index: number): string {
   return (
-    requiredTextError(item.stage, "Stage name", 100) ||
-    requiredTextError(item.task, "Stage task", 8000) ||
+    requiredTextError(item.stage, t("teams.composition.stageName"), 100) ||
+    requiredTextError(item.task, t("teams.composition.stageTask"), 8000) ||
     acceptanceError(criteria.value[item.id] ?? "") ||
     (item.depends_on.every((dep) =>
       assignments.value.slice(0, index).some((prior) => prior.id === dep),
     )
       ? ""
-      : "Choose predecessors from earlier stages.")
+      : t("teams.composition.chooseEarlierPredecessors"))
   );
 }
 function contextLength(item: StageAssignment): number {
@@ -153,24 +158,24 @@ function contextLength(item: StageAssignment): number {
   return role ? assignmentContextLength(role, objective.value, item, lines(item.id)) : 0;
 }
 const structureError = computed(() => {
-  if (!roles.value.length) return "Add a role definition.";
-  if (!agents.value.length) return "Add an agent instance for a role.";
-  if (assignments.value.length > maxAssignments) return "Use at most 32 stage assignments.";
+  if (!roles.value.length) return t("teams.composition.addRoleDefinition");
+  if (!agents.value.length) return t("teams.composition.addAgentForRole");
+  if (assignments.value.length > maxAssignments) return t("teams.composition.maxAssignments");
   for (const [index, role] of roles.value.entries()) {
     const error =
-      requiredTextError(role.name, "Role name", 100) ||
-      requiredTextError(role.base_prompt, "Base responsibilities", 8000) ||
+      requiredTextError(role.name, t("teams.composition.roleName"), 100) ||
+      requiredTextError(role.base_prompt, t("teams.composition.baseResponsibilities"), 8000) ||
       (agents.value.some((agent) => agent.role_id === role.id)
         ? ""
-        : "Add an agent instance for this role.");
-    if (error) return "Role " + (index + 1) + ": " + error;
+        : t("teams.composition.addAgentForThisRole"));
+    if (error) return t("teams.composition.roleError", { index: index + 1, error });
   }
   for (const agent of agents.value)
     if (!assignments.value.some((item) => item.agent_id === agent.id))
-      return agentLabel(agent.id) + ": add a stage assignment.";
+      return t("teams.composition.agentAddStage", { agent: agentLabel(agent.id) });
   for (const [index, item] of assignments.value.entries()) {
     const error = stageError(item, index);
-    if (error) return "Stage " + (index + 1) + ": " + error;
+    if (error) return t("teams.composition.stageError", { index: index + 1, error });
   }
   return "";
 });
@@ -178,51 +183,51 @@ const validStructure = computed(() => !structureError.value);
 const planBlock = computed(() => {
   const command = operatorBlockReason(operator);
   if (command) return command;
-  if (profileBusy.value) return "Wait for the profile operation to finish. Your draft is retained.";
+  if (profileBusy.value) return t("teams.composition.profileBusy");
   if (!workspaces.value.some((item) => item.id === workspace.value))
-    return "Choose an available authorized workspace.";
-  const objectiveError = requiredTextError(objective.value, "Task objective", 8000);
+    return t("teams.composition.chooseWorkspace");
+  const objectiveError = requiredTextError(
+    objective.value,
+    t("teams.composition.taskObjective"),
+    8000,
+  );
   if (objectiveError) return objectiveError;
-  if (!failurePolicy.value) return "Choose how this task should handle a failed stage.";
+  if (!failurePolicy.value) return t("teams.composition.chooseFailureHandling");
   if (!selectionReady.value || agents.value.some((agent) => agentReady.value[agent.id] === false))
-    return "Finish selecting an available model for the team and each agent.";
+    return t("teams.composition.finishSelectingModels");
   if (structureError.value) return structureError.value;
   const overBudget = assignments.value.findIndex((item) => contextLength(item) > 16000);
-  return overBudget < 0
-    ? ""
-    : "Stage " +
-        (overBudget + 1) +
-        " exceeds its combined 16000-character context budget. Shorten the role, objective, task or criteria.";
+  return overBudget < 0 ? "" : t("teams.composition.stageOverBudget", { index: overBudget + 1 });
 });
 const valid = computed(() => editable.value && !planBlock.value);
 /** Concrete blockers for the Review action, in the order an operator fixes them. */
 const missing = computed(() => {
   const items: string[] = [];
   if (!workspaces.value.some((item) => item.id === workspace.value))
-    items.push("select a workspace");
-  if (!sizeValid(objective.value, 8000))
-    items.push("write a task objective (up to 8000 characters)");
-  if (!roles.value.length) items.push("add at least one role");
-  else if (roles.value.some((role) => !sizeValid(role.name, 100))) items.push("name every role");
+    items.push(t("teams.composition.missingWorkspace"));
+  if (!sizeValid(objective.value, 8000)) items.push(t("teams.composition.missingObjective"));
+  if (!roles.value.length) items.push(t("teams.composition.missingRole"));
+  else if (roles.value.some((role) => !sizeValid(role.name, 100)))
+    items.push(t("teams.composition.missingRoleNames"));
   else if (roles.value.some((role) => !sizeValid(role.base_prompt, 8000)))
-    items.push("describe every role's responsibilities");
+    items.push(t("teams.composition.missingRoleResponsibilities"));
   if (roles.value.some((role) => !agents.value.some((agent) => agent.role_id === role.id)))
-    items.push("add an agent instance to every role");
+    items.push(t("teams.composition.missingAgentPerRole"));
   else if (
     agents.value.some((agent) => !assignments.value.some((item) => item.agent_id === agent.id))
   )
-    items.push("give every agent at least one stage");
+    items.push(t("teams.composition.missingStagePerAgent"));
   if (
     assignments.value.some(
       (item) =>
         !sizeValid(item.stage, 100) || !sizeValid(item.task, 8000) || !lines(item.id).length,
     )
   )
-    items.push("complete every stage: name, task and at least one acceptance criterion");
-  if (!selectionReady.value) items.push("resolve the shared model selection");
+    items.push(t("teams.composition.missingStageDetails"));
+  if (!selectionReady.value) items.push(t("teams.composition.missingSharedModel"));
   else if (agents.value.some((agent) => agentReady.value[agent.id] === false))
-    items.push("resolve every agent's model selection");
-  if (!failurePolicy.value) items.push("choose what happens if a stage fails");
+    items.push(t("teams.composition.missingAgentModels"));
+  if (!failurePolicy.value) items.push(t("teams.composition.missingFailurePolicy"));
   return items;
 });
 function teamContent(): TeamContent {
@@ -282,14 +287,18 @@ const assetBlock = computed(() => {
   if (canSaveAsset.value) return "";
   return (
     operatorBlockReason(operator) ||
-    requiredTextError(profileName.value, "Asset name", 100) ||
+    requiredTextError(profileName.value, t("teams.composition.assetName"), 100) ||
     (profileKind.value === "team"
       ? structureError.value
       : !sourceRole.value
-        ? "Select a draft role to save."
-        : requiredTextError(sourceRole.value.name, "Role name", 100) ||
-          requiredTextError(sourceRole.value.base_prompt, "Base responsibilities", 8000)) ||
-    "Finish the current profile operation or return to editing the plan."
+        ? t("teams.composition.selectDraftRoleToSave")
+        : requiredTextError(sourceRole.value.name, t("teams.composition.roleName"), 100) ||
+          requiredTextError(
+            sourceRole.value.base_prompt,
+            t("teams.composition.baseResponsibilities"),
+            8000,
+          )) ||
+    t("teams.composition.finishProfileOperation")
   );
 });
 let profileRead: AbortController | undefined;
@@ -374,9 +383,7 @@ async function loadProfile() {
   if (
     profileKind.value === "team" &&
     roles.value.length &&
-    !window.confirm(
-      "Replace the current role and stage draft? The task objective and workspace will be retained.",
-    )
+    !window.confirm(t("teams.composition.confirmReplaceRoleDraft"))
   )
     return;
   const id = profileId.value;
@@ -441,11 +448,7 @@ async function loadProfile() {
 async function saveProfile(update: boolean) {
   if (!canSaveAsset.value || (update && !origin.value)) return;
   const old = update ? origin.value : undefined;
-  if (
-    update &&
-    !window.confirm("Append a new revision to this saved profile? Existing plans will not change.")
-  )
-    return;
+  if (update && !window.confirm(t("teams.composition.confirmAppendRevision"))) return;
   const id = old?.id ?? (newAssetId.value || crypto.randomUUID());
   if (!old) newAssetId.value = id;
   const base = {
@@ -471,8 +474,8 @@ async function saveProfile(update: boolean) {
     const result = await operator.mutate<Profile>(
       "profiles",
       body,
-      "Profile revision saved.",
-      "Profile " + id,
+      t("teams.composition.profileSaved"),
+      t("teams.composition.profileRef", { id }),
     );
     if (!result || drafts.epoch !== epoch) return;
     newAssetId.value = "";
@@ -487,13 +490,7 @@ async function saveProfile(update: boolean) {
 }
 function importProposal(content: TeamContent) {
   if (!editable.value) return;
-  if (
-    roles.value.length &&
-    !window.confirm(
-      "Replace the current draft with this proposal? Runtime selections will be cleared.",
-    )
-  )
-    return;
+  if (roles.value.length && !window.confirm(t("teams.composition.confirmReplaceProposal"))) return;
   const copy = instantiateTeam(content);
   roles.value = copy.roles;
   agents.value = copy.agents;
@@ -512,8 +509,7 @@ function importProposal(content: TeamContent) {
   selection.value = undefined;
   selectionReady.value = true;
   runtimeKey.value++;
-  importedNotice.value =
-    "Proposal imported into the draft. Review the roles and stages below, choose what happens if a stage fails, then use Review execution plan.";
+  importedNotice.value = t("teams.composition.proposalImported");
 }
 function review() {
   if (!valid.value) return;
@@ -566,8 +562,8 @@ async function submit() {
     const result = await operator.mutate<TeamWorkflow>(
       "plans",
       plan,
-      "Execution plan authorized.",
-      "Plan " + plan.id,
+      t("teams.composition.planAuthorized"),
+      t("teams.composition.planRef", { id: plan.id }),
     );
     if (result && drafts.epoch === epoch) {
       if (JSON.stringify(drafts.composition) === submittedDraft) failurePolicy.value = "";
@@ -585,21 +581,19 @@ async function submit() {
   >
     <section class="panel grid gap-4 min-w-0">
       <div>
-        <h3 class="title">Task-driven composition</h3>
-        <p class="help">
-          Define only the roles and independent agents needed for this task. Every stage has a
-          separate assignment and acceptance criteria.
-        </p>
+        <h3 class="title">{{ $t("teams.composition.title") }}</h3>
+        <p class="help">{{ $t("teams.composition.help") }}</p>
       </div>
       <fieldset :disabled="!editable" class="grid gap-4 min-w-0">
         <label class="field"
-          >Workspace<select data-testid="plan-workspace" v-model="workspace">
+          >{{ $t("teams.composition.workspace")
+          }}<select data-testid="plan-workspace" v-model="workspace">
             <option
               v-if="workspace && !workspaces.some((item) => item.id === workspace)"
               :value="workspace"
               disabled
             >
-              Previous workspace unavailable
+              {{ $t("teams.composition.previousWorkspaceUnavailable") }}
             </option>
             <option v-for="item in workspaces" :key="item.id" :value="item.id">
               {{ item.label }}
@@ -607,32 +601,36 @@ async function submit() {
           </select></label
         >
         <div v-if="operator.capabilities?.features.model_selection || selection" class="grid gap-1">
-          <p class="help">Shared runtime defaults; an agent may override these below.</p>
+          <p class="help">{{ $t("teams.composition.sharedRuntimeDefaults") }}</p>
           <ModelPicker :key="runtimeKey" v-model="selection" v-model:ready="selectionReady" />
         </div>
         <label class="field"
-          >Task objective<textarea
+          >{{ $t("teams.composition.taskObjective")
+          }}<textarea
             data-testid="plan-objective"
             v-model="objective"
             rows="3"
             maxlength="8000"
-            :aria-invalid="Boolean(requiredTextError(objective, 'Task objective', 8000))"
+            :aria-invalid="
+              Boolean(requiredTextError(objective, $t('teams.composition.taskObjective'), 8000))
+            "
             aria-describedby="plan-objective-help"
           />
         </label>
         <p id="plan-objective-help" class="help" data-testid="plan-objective-error">
           {{
-            requiredTextError(objective, "Task objective", 8000) ||
-            "The objective is included in every stage context."
+            requiredTextError(objective, $t("teams.composition.taskObjective"), 8000) ||
+            $t("teams.composition.objectiveHelp")
           }}
         </p>
         <label class="field"
-          >If a stage fails<select data-testid="plan-failure-policy" v-model="failurePolicy">
-            <option value="">Choose for this task</option>
+          >{{ $t("teams.composition.ifStageFails")
+          }}<select data-testid="plan-failure-policy" v-model="failurePolicy">
+            <option value="">{{ $t("teams.composition.chooseForTask") }}</option>
             <option value="continue_independent">
-              Continue independent branches; skip blocked stages
+              {{ $t("teams.composition.continueIndependent") }}
             </option>
-            <option value="stop_pending">Stop pending stages; let active work finish</option>
+            <option value="stop_pending">{{ $t("teams.composition.stopPending") }}</option>
           </select></label
         >
         <PlanningPanel
@@ -658,25 +656,27 @@ async function submit() {
           data-testid="profile-library"
         >
           <div class="flex justify-between items-center">
-            <h4 class="section-title">Optional profile library</h4>
+            <h4 class="section-title">{{ $t("teams.composition.profileLibrary") }}</h4>
             <button
               type="button"
               class="btn"
               data-testid="profile-refresh"
               @click="refreshProfiles"
             >
-              Refresh
+              {{ $t("common.refresh") }}
             </button>
           </div>
           <label class="field"
-            >Asset type<select data-testid="profile-kind" v-model="profileKind">
-              <option value="role">Role base</option>
-              <option value="team">Team structure</option>
+            >{{ $t("teams.composition.assetType")
+            }}<select data-testid="profile-kind" v-model="profileKind">
+              <option value="role">{{ $t("teams.composition.roleBase") }}</option>
+              <option value="team">{{ $t("teams.composition.teamStructure") }}</option>
             </select></label
           >
           <label class="field"
-            >Saved assets<select v-model="profileId" data-testid="profile-select">
-              <option value="">Select saved profile</option>
+            >{{ $t("teams.composition.savedAssets")
+            }}<select v-model="profileId" data-testid="profile-select">
+              <option value="">{{ $t("teams.composition.selectSavedProfile") }}</option>
               <option
                 v-for="item in library.filter((p) => p.kind === profileKind)"
                 :key="item.id"
@@ -687,12 +687,15 @@ async function submit() {
             </select></label
           >
           <label v-if="selectedProfile && selectedProfile.revision > 1" class="field"
-            >Version<select
+            >{{ $t("teams.composition.version")
+            }}<select
               data-testid="profile-version"
               v-model="profileVersion"
               :disabled="profileBusy"
             >
-              <option :value="null">Latest · r{{ selectedProfile.revision }}</option>
+              <option :value="null">
+                {{ $t("teams.composition.latestVersion", { revision: selectedProfile.revision }) }}
+              </option>
               <option
                 v-for="version in selectedProfile.revision - 1"
                 :key="version"
@@ -710,7 +713,7 @@ async function submit() {
             :disabled="!editable"
             @click="inspectProfile"
           >
-            Compare with latest
+            {{ $t("teams.composition.compareWithLatest") }}
           </button>
           <div
             v-if="historical && latestProfile"
@@ -730,8 +733,13 @@ async function submit() {
               </template>
               <template v-else
                 ><p class="help">
-                  {{ item.content.roles.length }} roles · {{ item.content.agents.length }} agents ·
-                  {{ item.content.assignments.length }} stages
+                  {{
+                    $t("teams.composition.profileCounts", {
+                      roles: item.content.roles.length,
+                      agents: item.content.agents.length,
+                      stages: item.content.assignments.length,
+                    })
+                  }}
                 </p>
                 <div v-for="stage in item.content.assignments" :key="stage.id" class="mt-2">
                   <b>{{ stage.stage }}</b>
@@ -741,8 +749,7 @@ async function submit() {
             </article>
           </div>
           <p v-if="profileVersion !== null" class="help">
-            A historical revision can be loaded only as a new editable copy, not used to overwrite
-            the latest asset.
+            {{ $t("teams.composition.historicalNote") }}
           </p>
           <button
             type="button"
@@ -751,27 +758,26 @@ async function submit() {
             :disabled="!editable || !profileId || (profileKind === 'role' && roles.length >= 8)"
             @click="loadProfile"
           >
-            Load editable copy
+            {{ $t("teams.composition.loadEditableCopy") }}
           </button>
-          <p class="help">
-            Loading does not execute. Team assets contain role bases, agents and stage
-            instructions/criteria; no task objective, workspace or runtime binding. Confirm
-            replacements explicitly.
-          </p>
+          <p class="help">{{ $t("teams.composition.loadingHelp") }}</p>
           <label v-if="profileKind === 'role'" class="field"
-            >Draft role to save<select data-testid="profile-draft-role" v-model="draftRole">
-              <option value="">Select draft role</option>
+            >{{ $t("teams.composition.draftRoleToSave")
+            }}<select data-testid="profile-draft-role" v-model="draftRole">
+              <option value="">{{ $t("teams.composition.selectDraftRole") }}</option>
               <option v-for="role in roles" :key="role.id" :value="role.id">
-                {{ role.name || "Untitled role" }}
+                {{ role.name || $t("teams.composition.untitledRole") }}
               </option>
             </select></label
           >
           <label class="field"
-            >Asset name<input data-testid="profile-name" v-model="profileName" maxlength="100"
+            >{{ $t("teams.composition.assetName")
+            }}<input data-testid="profile-name" v-model="profileName" maxlength="100"
           /></label>
           <p v-if="origin" class="help">
-            Editing a copy of {{ origin.name }} · revision {{ origin.revision }}. Save a new
-            revision or create a separate asset.
+            {{
+              $t("teams.composition.editingCopy", { name: origin.name, revision: origin.revision })
+            }}
           </p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -781,15 +787,14 @@ async function submit() {
               :disabled="!canSaveAsset"
               @click="saveProfile(false)"
             >
-              Save new asset</button
-            ><button
+              {{ $t("teams.composition.saveNewAsset") }}</button><button
               type="button"
               class="btn"
               data-testid="profile-save-revision"
               :disabled="!canSaveAsset || !origin"
               @click="saveProfile(true)"
             >
-              Save revision
+              {{ $t("teams.composition.saveRevision") }}
             </button>
           </div>
           <p v-if="assetBlock" class="help" data-testid="profile-validation">{{ assetBlock }}</p>
@@ -798,7 +803,7 @@ async function submit() {
           </p>
         </section>
         <div class="flex justify-between items-center">
-          <h4 class="section-title">Role definitions</h4>
+          <h4 class="section-title">{{ $t("teams.composition.roleDefinitions") }}</h4>
           <button
             type="button"
             class="btn"
@@ -806,7 +811,7 @@ async function submit() {
             :disabled="roles.length >= 8"
             @click="addRole"
           >
-            Add role
+            {{ $t("teams.composition.addRole") }}
           </button>
         </div>
         <article
@@ -816,40 +821,62 @@ async function submit() {
           class="rounded-lg border border-line p-3 grid gap-3"
         >
           <label class="field"
-            >Role name<input
+            >{{ $t("teams.composition.roleName")
+            }}<input
               data-testid="plan-role-name"
               v-model="role.name"
               maxlength="100"
-              :aria-invalid="Boolean(requiredTextError(role.name, 'Role name', 100))"
+              :aria-invalid="
+                Boolean(requiredTextError(role.name, $t('teams.composition.roleName'), 100))
+              "
               :aria-describedby="'plan-role-name-error-' + role.id"
           /></label>
           <p
-            v-if="requiredTextError(role.name, 'Role name', 100)"
+            v-if="requiredTextError(role.name, $t('teams.composition.roleName'), 100)"
             :id="'plan-role-name-error-' + role.id"
             class="help"
             data-testid="plan-role-name-error"
           >
-            {{ requiredTextError(role.name, "Role name", 100) }}
+            {{ requiredTextError(role.name, $t("teams.composition.roleName"), 100) }}
           </p>
           <label class="field"
-            >Base responsibilities<textarea
+            >{{ $t("teams.composition.baseResponsibilities")
+            }}<textarea
               data-testid="plan-role-base"
               v-model="role.base_prompt"
               rows="3"
               maxlength="8000"
               :aria-invalid="
-                Boolean(requiredTextError(role.base_prompt, 'Base responsibilities', 8000))
+                Boolean(
+                  requiredTextError(
+                    role.base_prompt,
+                    $t('teams.composition.baseResponsibilities'),
+                    8000,
+                  ),
+                )
               "
               :aria-describedby="'plan-role-base-error-' + role.id"
             />
           </label>
           <p
-            v-if="requiredTextError(role.base_prompt, 'Base responsibilities', 8000)"
+            v-if="
+              requiredTextError(
+                role.base_prompt,
+                $t('teams.composition.baseResponsibilities'),
+                8000,
+              )
+            "
             :id="'plan-role-base-error-' + role.id"
             class="help"
             data-testid="plan-role-base-error"
           >
-            {{ requiredTextError(role.base_prompt, "Base responsibilities", 8000) }}
+            {{
+              requiredTextError(
+                role.base_prompt,
+                $t("teams.composition.baseResponsibilities"),
+                8000,
+              )
+            }}
           </p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -859,18 +886,19 @@ async function submit() {
               :disabled="agents.length >= 8 || assignments.length >= maxAssignments"
               @click="addAgent(role.id)"
             >
-              Add agent instance</button
-            ><button
+              {{ $t("teams.composition.addAgentInstance") }}</button><button
               type="button"
               class="btn btn-danger"
               data-testid="plan-remove-role"
               @click="removeRole(role.id)"
             >
-              Remove role and its agents
+              {{ $t("teams.composition.removeRoleAndAgents") }}
             </button>
           </div>
         </article>
-        <h4 class="section-title">Agent instances · {{ agents.length }} / 8</h4>
+        <h4 class="section-title">
+          {{ $t("teams.composition.agentInstances", { count: agents.length }) }}
+        </h4>
         <article
           v-for="agent in agents"
           :key="agent.id"
@@ -878,10 +906,7 @@ async function submit() {
           class="rounded-lg border border-line p-3 grid gap-2"
         >
           <b>{{ agentLabel(agent.id) }}</b>
-          <p class="help">
-            All assignments on this agent reuse its thread. Unspecified model inherits the shared
-            selection.
-          </p>
+          <p class="help">{{ $t("teams.composition.agentHelp") }}</p>
           <ModelPicker
             v-if="operator.capabilities?.features.model_selection || agent.selection"
             v-model="agent.selection"
@@ -895,19 +920,23 @@ async function submit() {
               :disabled="assignments.length >= maxAssignments"
               @click="addAssignment(agent.id)"
             >
-              Add stage</button
-            ><button
+              {{ $t("teams.composition.addStage") }}</button><button
               type="button"
               class="btn btn-danger"
               data-testid="plan-remove-agent"
               @click="removeAgent(agent.id)"
             >
-              Remove agent
+              {{ $t("teams.composition.removeAgent") }}
             </button>
           </div>
         </article>
         <h4 class="section-title">
-          Stage assignments · {{ assignments.length }} / {{ maxAssignments }}
+          {{
+            $t("teams.composition.stageAssignments", {
+              count: assignments.length,
+              max: maxAssignments,
+            })
+          }}
         </h4>
         <article
           v-for="(item, index) in assignments"
@@ -916,62 +945,73 @@ async function submit() {
           class="rounded-lg border border-line p-3 grid gap-3"
         >
           <div class="flex items-center justify-between gap-2">
-            <b>{{ agentLabel(item.agent_id) }} · {{ index + 1 }}</b
-            ><button
+            <b>{{
+              $t("teams.composition.agentStageIndex", {
+                agent: agentLabel(item.agent_id),
+                index: index + 1,
+              })
+            }}</b><button
               type="button"
               class="btn btn-danger"
               data-testid="plan-remove-stage"
               :disabled="assignments.filter((a) => a.agent_id === item.agent_id).length === 1"
               @click="removeAssignment(item.id)"
             >
-              Remove stage
+              {{ $t("teams.composition.removeStage") }}
             </button>
           </div>
           <label class="field"
-            >Stage<input
+            >{{ $t("teams.composition.stage")
+            }}<input
               data-testid="plan-stage"
               v-model="item.stage"
               maxlength="100"
-              :aria-invalid="Boolean(requiredTextError(item.stage, 'Stage name', 100))"
+              :aria-invalid="
+                Boolean(requiredTextError(item.stage, $t('teams.composition.stageName'), 100))
+              "
               :aria-describedby="'plan-stage-error-' + item.id"
           /></label>
           <p
-            v-if="requiredTextError(item.stage, 'Stage name', 100)"
+            v-if="requiredTextError(item.stage, $t('teams.composition.stageName'), 100)"
             :id="'plan-stage-error-' + item.id"
             class="help"
             data-testid="plan-stage-error"
           >
-            {{ requiredTextError(item.stage, "Stage name", 100) }}
+            {{ requiredTextError(item.stage, $t("teams.composition.stageName"), 100) }}
           </p>
           <label class="field"
-            >Completion gate<select
-              data-testid="plan-completion-policy"
-              v-model="item.completion_policy"
-            >
-              <option value="runtime_completed">Continue on successful runtime completion</option>
-              <option value="manual">Pause for independent operator review</option>
+            >{{ $t("teams.composition.completionGate")
+            }}<select data-testid="plan-completion-policy" v-model="item.completion_policy">
+              <option value="runtime_completed">
+                {{ $t("teams.composition.continueOnRuntimeCompletion") }}
+              </option>
+              <option value="manual">{{ $t("teams.composition.pauseForReview") }}</option>
             </select></label
           >
           <label class="field"
-            >Stage task<textarea
+            >{{ $t("teams.composition.stageTask")
+            }}<textarea
               data-testid="plan-task"
               v-model="item.task"
               rows="3"
               maxlength="8000"
-              :aria-invalid="Boolean(requiredTextError(item.task, 'Stage task', 8000))"
+              :aria-invalid="
+                Boolean(requiredTextError(item.task, $t('teams.composition.stageTask'), 8000))
+              "
               :aria-describedby="'plan-task-error-' + item.id"
             />
           </label>
           <p
-            v-if="requiredTextError(item.task, 'Stage task', 8000)"
+            v-if="requiredTextError(item.task, $t('teams.composition.stageTask'), 8000)"
             :id="'plan-task-error-' + item.id"
             class="help"
             data-testid="plan-task-error"
           >
-            {{ requiredTextError(item.task, "Stage task", 8000) }}
+            {{ requiredTextError(item.task, $t("teams.composition.stageTask"), 8000) }}
           </p>
           <label class="field"
-            >Acceptance criteria (one per line)<textarea
+            >{{ $t("teams.composition.acceptanceCriteria")
+            }}<textarea
               data-testid="plan-acceptance"
               v-model="criteria[item.id]"
               rows="3"
@@ -987,7 +1027,7 @@ async function submit() {
           >
             {{
               acceptanceError(criteria[item.id] ?? "") ||
-              lines(item.id).length + " / 12 criteria; each may contain up to 1000 characters."
+              $t("teams.composition.criteriaCount", { count: lines(item.id).length })
             }}
           </p>
           <p
@@ -995,15 +1035,13 @@ async function submit() {
             :class="contextLength(item) > 16000 ? 'text-red-700' : ''"
             data-testid="plan-context-budget"
           >
-            {{ contextLength(item) }} / 16000 combined context characters.
-            {{
-              contextLength(item) > 16000
-                ? "Shorten the role base, objective, task or criteria."
-                : ""
-            }}
+            {{ $t("teams.composition.contextBudget", { count: contextLength(item) }) }}
+            {{ contextLength(item) > 16000 ? $t("teams.composition.shortenContext") : "" }}
           </p>
           <div v-if="index">
-            <p class="section-title mb-2">Wait for accepted predecessors</p>
+            <p class="section-title mb-2">
+              {{ $t("teams.composition.waitForAcceptedPredecessors") }}
+            </p>
             <label
               v-for="prior in assignments.slice(0, index)"
               :key="prior.id"
@@ -1020,7 +1058,12 @@ async function submit() {
                 type="checkbox"
                 v-model="item.depends_on"
                 :value="prior.id"
-              />{{ agentLabel(prior.agent_id) }} · {{ prior.stage }}</label
+              />{{
+                $t("teams.composition.agentStage", {
+                  agent: agentLabel(prior.agent_id),
+                  stage: prior.stage,
+                })
+              }}</label
             >
           </div>
         </article>
@@ -1031,10 +1074,10 @@ async function submit() {
           :disabled="!valid"
           @click="review"
         >
-          Review execution plan
+          {{ $t("teams.composition.reviewExecutionPlan") }}
         </button>
         <p v-if="editable && missing.length" class="help" data-testid="plan-missing">
-          To review, still needed: {{ missing.join("; ") }}.
+          {{ $t("teams.composition.toReview", { items: missing.join("; ") }) }}
         </p>
       </fieldset>
       <p v-if="planBlock" class="help" role="status" data-testid="plan-validation">
@@ -1042,12 +1085,8 @@ async function submit() {
       </p>
     </section>
     <aside class="panel self-start grid gap-3 min-w-0">
-      <h3 class="title">Authorization preview</h3>
-      <p v-if="!preview" class="help">
-        Review the exact plan before it is queued. Each new agent inherits the Codex runtime
-        permission policy in the selected workspace. Later stages on the same agent wait for its
-        completed previous stage.
-      </p>
+      <h3 class="title">{{ $t("teams.composition.authorizationPreview") }}</h3>
+      <p v-if="!preview" class="help">{{ $t("teams.composition.previewHelp") }}</p>
       <template v-else>
         <p class="whitespace-pre-wrap break-words">{{ preview.objective }}</p>
         <article
@@ -1056,11 +1095,18 @@ async function submit() {
           data-testid="plan-preview-assignment"
           class="rounded-lg border border-line p-3 grid gap-2"
         >
-          <b>{{ agentLabel(item.agent_id) }} · {{ item.stage }}</b>
+          <b>{{
+            $t("teams.composition.agentStage", {
+              agent: agentLabel(item.agent_id),
+              stage: item.stage,
+            })
+          }}</b>
           <p class="help">
-            {{ previewSelection(item.agent_id)?.provider || "Runtime default" }}
+            {{
+              previewSelection(item.agent_id)?.provider || $t("teams.composition.runtimeDefault")
+            }}
             ·
-            {{ previewSelection(item.agent_id)?.model || "Inherited default" }}
+            {{ previewSelection(item.agent_id)?.model || $t("teams.composition.inheritedDefault") }}
           </p>
           <p class="help whitespace-pre-wrap break-words">
             {{ previewRole(item.agent_id)?.base_prompt }}
@@ -1072,35 +1118,42 @@ async function submit() {
             </li>
           </ul>
           <p class="help">
-            {{ item.depends_on.length }} predecessor gate(s) required ·
             {{
-              item.completion_policy === "runtime_completed"
-                ? "Runtime completion (not independent verification)"
-                : "Independent operator review"
+              $t("teams.composition.predecessorGates", {
+                count: item.depends_on.length,
+                policy:
+                  item.completion_policy === "runtime_completed"
+                    ? $t("teams.composition.runtimeCompletionNotVerified")
+                    : $t("teams.composition.independentOperatorReview"),
+              })
             }}
           </p>
         </article>
         <p class="alert" data-testid="plan-native-policy">
-          Agent threads inherit the installed Codex permission policy; Buddy does not grant
-          additional permissions.
+          {{ $t("teams.composition.nativePolicy") }}
           {{
             operator.capabilities?.features.manual_approvals
-              ? "Supported approval requests wait for operator decisions."
-              : "Buddy declines requests when manual approvals are disabled."
+              ? $t("teams.composition.approvalsWait")
+              : $t("teams.composition.approvalsDeclined")
           }}
         </p>
         <p class="help">
-          Workspace: {{ preview.workspace_id }} ·
-          {{ preview.selection?.model || "Runtime default" }}. Ordinary stages advance after
-          successful runtime completion; only selected decision gates require independent review.
+          {{
+            $t("teams.composition.workspaceLine", {
+              workspace: preview.workspace_id,
+              model: preview.selection?.model || $t("teams.composition.runtimeDefault"),
+            })
+          }}
         </p>
         <p class="help">
-          On failure:
           {{
-            preview.failure_policy === "stop_pending"
-              ? "Stop pending stages; let active work finish"
-              : "Continue independent branches; skip blocked stages"
-          }}. Successful results remain available for partial synthesis.
+            $t("teams.composition.onFailure", {
+              policy:
+                preview.failure_policy === "stop_pending"
+                  ? $t("teams.composition.stopPending")
+                  : $t("teams.composition.continueIndependent"),
+            })
+          }}
         </p>
         <div class="flex flex-wrap gap-2">
           <button
@@ -1110,15 +1163,14 @@ async function submit() {
             :disabled="submitting"
             @click="preview = null"
           >
-            Edit plan</button
-          ><button
+            {{ $t("teams.composition.editPlan") }}</button><button
             type="button"
             class="btn btn-primary"
             data-testid="plan-authorize"
             :disabled="submitting || !operator.canMutate"
             @click="submit"
           >
-            Authorize and queue
+            {{ $t("teams.composition.authorizeAndQueue") }}
           </button>
         </div>
       </template>

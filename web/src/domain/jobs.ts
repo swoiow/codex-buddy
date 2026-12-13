@@ -1,13 +1,9 @@
 import type { Job, JobState, Role, ThreadSnapshot } from "../types/operator";
+import { i18n, t } from "../i18n";
 
-export const roleLabel: Record<Role, string> = {
-  operator: "Operator",
-  architect: "Architect",
-  analyst: "Analyst",
-  backend: "Backend",
-  frontend: "Frontend",
-  auditor: "Auditor",
-};
+export function roleLabel(role: Role): string {
+  return t("roles." + role);
+}
 export function assignmentOf(
   job: Job,
 ): { role_name: string; stage: string; agent_id: string } | null {
@@ -26,17 +22,17 @@ export function assignmentOf(
 export function jobRoleLabel(job: Job) {
   const assignment = assignmentOf(job);
   return job.kind === "planner"
-    ? "Planning (proposal only)"
+    ? t("jobs.planningProposalOnly")
     : job.kind === "summary"
-      ? "Summary"
+      ? t("jobs.summary")
       : job.kind === "superseded"
-        ? "Superseded"
+        ? t("jobs.superseded")
         : assignment
           ? assignment.role_name + " · " + assignment.stage
-          : roleLabel[job.role];
+          : roleLabel(job.role);
 }
 export function titleOf(job: Job) {
-  return job.prompt.trim().split(/\r?\n/, 1)[0].slice(0, 110) || roleLabel[job.role];
+  return job.prompt.trim().split(/\r?\n/, 1)[0].slice(0, 110) || roleLabel(job.role);
 }
 export function shortId(id: string) {
   return id.length > 16 ? id.slice(0, 8) + "…" + id.slice(-5) : id;
@@ -46,10 +42,10 @@ export function threadLabel(id: string, snapshot: ThreadSnapshot | null) {
     ([, thread]) => thread === id,
   )?.[0];
   const label = role
-    ? roleLabel[role as Role]
+    ? roleLabel(role as Role)
     : snapshot?.default_thread === id
-      ? "Primary thread"
-      : "Owned thread";
+      ? t("jobs.primaryThread")
+      : t("jobs.ownedThread");
   return label + " · " + shortId(id);
 }
 export function dependenciesOf(job: Job): string[] {
@@ -82,5 +78,5 @@ export function stateOf(jobs: Job[]): JobState | "mixed" | "completed" {
 }
 export function formatTime(value: string) {
   const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : value;
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(i18n.global.locale.value) : value;
 }

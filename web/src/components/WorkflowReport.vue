@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { describeError } from "../api/client";
 import { displayJobState, jobRoleLabel, shortId } from "../domain/jobs";
@@ -8,6 +9,7 @@ import StatusPill from "./StatusPill.vue";
 import TaskDetail from "./TaskDetail.vue";
 
 const props = defineProps<{ workflow: string }>();
+const { t, te } = useI18n();
 const operator = useOperatorStore();
 const expanded = ref(false);
 const report = ref<WorkflowReport | null>(null);
@@ -27,6 +29,9 @@ const revision = computed(() =>
     capture: operator.snapshot?.capture_text,
   }),
 );
+function stateLabel(state: string): string {
+  return te("status." + state) ? t("status." + state) : state;
+}
 function clear() {
   request?.abort();
   request = undefined;
@@ -89,8 +94,8 @@ async function summarize() {
   if (
     !window.confirm(
       report.value?.source_state === "partial"
-        ? "Send successful results for partial synthesis, with failed and cancelled sources disclosed?"
-        : "Send successful source results to this summary thread? Runtime completion is not independent verification. The synthesis requires its own review.",
+        ? t("conversations.report.partialConfirm")
+        : t("conversations.report.summaryConfirm"),
     )
   )
     return;
@@ -99,8 +104,8 @@ async function summarize() {
     await operator.mutate<Job>(
       "workflows/" + encodeURIComponent(props.workflow) + "/summary",
       { session: target.value },
-      "Summary queued for independent review.",
-      "Summary " + props.workflow,
+      t("conversations.report.summaryQueued"),
+      t("conversations.report.summaryReference", { workflow: props.workflow }),
     );
     await refresh();
   } finally {
@@ -113,8 +118,8 @@ async function summarize() {
   <section class="rounded-lg border border-line p-3 mb-4 grid gap-3" data-testid="workflow-report">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h3 class="section-title">Workflow report</h3>
-        <p class="help">Full workflow ledger, source evidence and separate synthesis.</p>
+        <h3 class="section-title">{{ $t("conversations.report.workflowReport") }}</h3>
+        <p class="help">{{ $t("conversations.report.reportHelp") }}</p>
       </div>
       <button
         type="button"
@@ -123,7 +128,9 @@ async function summarize() {
         :aria-expanded="expanded"
         @click="expanded = !expanded"
       >
-        {{ expanded ? "Close report" : "Open report" }}
+        {{
+          expanded ? $t("conversations.report.closeReport") : $t("conversations.report.openReport")
+        }}
       </button>
     </div>
     <template v-if="expanded">
@@ -134,32 +141,36 @@ async function summarize() {
           :disabled="loading || operator.status !== 'ready'"
           @click="refresh()"
         >
-          Refresh report
+          {{ $t("conversations.report.refreshReport") }}
         </button>
       </div>
       <p v-if="error" data-testid="report-error" class="error" role="alert">
         {{ error }}
       </p>
-      <p v-if="loading && !report" class="help">Loading authoritative workflow…</p>
+      <p v-if="loading && !report" class="help">{{ $t("conversations.report.loadingReport") }}</p>
       <template v-if="report">
         <div class="flex flex-wrap gap-2 items-center justify-between">
           <div data-testid="report-source-progress">
             <b>{{ report.source_counts.accepted || 0 }} / {{ report.source_total }}</b
-            ><span class="help"> sources completed</span>
+            ><span class="help">{{ $t("conversations.report.sourcesCompleted") }}</span>
           </div>
           <StatusPill :state="report.source_state" />
         </div>
         <p class="help" data-testid="report-completion-breakdown">
-          {{ completedRuntime }} runtime completed · {{ reviewed }} independently accepted ·
-          {{ report.source_counts.failed || 0 }} failed ·
-          {{ report.source_counts.cancelled || 0 }} cancelled
+          {{
+            $t("conversations.report.breakdown", {
+              runtime: completedRuntime,
+              reviewed,
+              failed: report.source_counts.failed || 0,
+              cancelled: report.source_counts.cancelled || 0,
+            })
+          }}
         </p>
         <p v-if="report.failure_policy" class="help" data-testid="report-failure-policy">
-          On failure:
           {{
             report.failure_policy === "continue_independent"
-              ? "Continue independent branches; skip blocked stages"
-              : "Stop pending stages; let active work finish"
+              ? $t("conversations.report.failurePolicyContinue")
+              : $t("conversations.report.failurePolicyStop")
           }}
         </p>
         <div class="grid gap-2 sm:grid-cols-2">
@@ -173,24 +184,34 @@ async function summarize() {
               <b>{{ jobRoleLabel(entry.job) }}</b><StatusPill
                 :state="displayJobState(entry.job)"
                 :label="
-                  displayJobState(entry.job) === 'completed' ? 'Runtime completed' : undefined
+                  displayJobState(entry.job) === 'completed'
+                    ? $t('conversations.report.runtimeCompleted')
+                    : undefined
                 "
               />
             </div>
             <p class="mono text-xs break-all">{{ entry.job.id }}</p>
             <p class="help">
-              Thread {{ shortId(entry.job.session)
-              }}<span v-if="entry.job.turn"> · Turn {{ shortId(entry.job.turn) }}</span>
+              {{ $t("conversations.report.threadLabel", { id: shortId(entry.job.session) })
+              }}<span v-if="entry.job.turn">{{
+                $t("conversations.report.turnSuffix", { id: shortId(entry.job.turn) })
+              }}</span>
             </p>
             <p
               v-if="entry.unaccepted_dependencies.length"
               data-testid="blocked-dependencies"
               class="alert"
             >
-              {{ entry.unaccepted_dependencies.length }} unaccepted predecessor(s)
+              {{
+                $t("conversations.report.unacceptedPredecessors", {
+                  count: entry.unaccepted_dependencies.length,
+                })
+              }}
             </p>
             <details v-if="entry.dependencies.length">
-              <summary class="help cursor-pointer">Dependencies</summary>
+              <summary class="help cursor-pointer">
+                {{ $t("conversations.report.dependencies") }}
+              </summary>
               <p v-for="dep in entry.dependencies" :key="dep" class="mono text-xs break-all">
                 {{ dep }}
               </p>
@@ -199,43 +220,43 @@ async function summarize() {
               <summary class="cursor-pointer font-medium">
                 {{
                   entry.job.completion_policy === "runtime_completed"
-                    ? "Completion evidence"
-                    : "Recorded review"
+                    ? $t("conversations.report.completionEvidence")
+                    : $t("conversations.report.recordedReview")
                 }}
               </summary>
               <pre class="mt-2">{{ entry.job.evidence }}</pre>
             </details>
             <details v-if="entry.runtime" data-testid="source-runtime">
               <summary class="cursor-pointer font-medium">
-                Runtime output · {{ entry.runtime.state }}
+                {{
+                  $t("conversations.report.runtimeOutput", {
+                    state: stateLabel(entry.runtime.state),
+                  })
+                }}
               </summary>
               <p v-if="entry.runtime.digest" class="mono text-xs break-all">
-                SHA-256 {{ entry.runtime.digest }}
+                {{ $t("conversations.report.digest", { digest: entry.runtime.digest }) }}
               </p>
               <pre v-if="entry.runtime.text" class="mt-2">{{ entry.runtime.text }}</pre>
-              <p v-else class="help">No captured text available.</p>
+              <p v-else class="help">{{ $t("conversations.report.noCapturedText") }}</p>
               <p v-if="entry.runtime.truncated" class="alert">
-                Output truncated; digest covers original text.
+                {{ $t("conversations.report.outputTruncated") }}
               </p>
             </details>
           </article>
         </div>
         <div v-if="report.summary" class="border-t border-line pt-3" data-testid="report-summary">
-          <h4 class="section-title mb-2">Synthesis · independent review required</h4>
+          <h4 class="section-title mb-2">{{ $t("conversations.report.synthesisTitle") }}</h4>
           <TaskDetail :key="report.summary.job.id" :job="report.summary.job" />
         </div>
         <div v-else class="border-t border-line pt-3 grid gap-3">
-          <h4 class="section-title">Create summary</h4>
-          <p class="help">
-            Successful source results and review evidence are sent to the selected thread. Failed or
-            cancelled sources are identified as gaps. Synthesis requires its own review.
-          </p>
+          <h4 class="section-title">{{ $t("conversations.report.createSummary") }}</h4>
+          <p class="help">{{ $t("conversations.report.summaryHelp") }}</p>
           <p v-if="report.preparation?.held" class="alert">
-            Workflow dispatch is held; resume the authorized graph before creating a summary.
+            {{ $t("conversations.report.dispatchHeld") }}
           </p>
           <p v-if="report.source_state === 'partial'" data-testid="report-partial" class="alert">
-            Partial delivery: failed and cancelled sources will be disclosed, not treated as
-            successful.
+            {{ $t("conversations.report.partialDelivery") }}
           </p>
           <p
             v-else-if="
@@ -243,7 +264,7 @@ async function summarize() {
             "
             class="alert"
           >
-            Source jobs must settle under the authorized failure policy.
+            {{ $t("conversations.report.sourcesMustSettle") }}
           </p>
           <p
             v-if="
@@ -254,16 +275,16 @@ async function summarize() {
             data-testid="report-no-summary-target"
             class="alert"
           >
-            No independent eligible summary thread. For a dynamic workflow, create a reusable thread
-            in the same workspace.
+            {{ $t("conversations.report.noSummaryTarget") }}
           </p>
           <label class="field"
-            >Summary thread<select
+            >{{ $t("conversations.report.summaryThread")
+            }}<select
               v-model="target"
               data-testid="summary-target"
               :disabled="!operator.canMutate || loading || !report.can_summarize"
             >
-              <option value="">Select eligible thread</option>
+              <option value="">{{ $t("conversations.report.selectEligibleThread") }}</option>
               <option
                 v-for="item in report.summary_targets"
                 :key="item.session"
@@ -279,7 +300,7 @@ async function summarize() {
             :disabled="!canSubmit"
             @click="summarize()"
           >
-            Queue summary
+            {{ $t("conversations.report.queueSummary") }}
           </button>
         </div>
       </template>

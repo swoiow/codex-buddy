@@ -1,6 +1,7 @@
 import { computed, ref } from "vue";
 import { defineStore } from "pinia";
 import type { EventRow } from "../types/operator";
+import { t } from "../i18n";
 
 export const useObserverStore = defineStore("observer", () => {
   const events = ref<EventRow[]>([]);
@@ -85,7 +86,7 @@ export const useObserverStore = defineStore("observer", () => {
       if (!isCurrent()) return;
       try {
         const batch = JSON.parse(message.data) as { events: EventRow[] };
-        if (!Array.isArray(batch.events)) throw new Error("Invalid event batch");
+        if (!Array.isArray(batch.events)) throw new Error(t("stores.observer.invalidEventBatch"));
         for (const row of batch.events) {
           if (!Number.isSafeInteger(row.seq) || typeof row.session_id !== "string") continue;
           if (row.seq > cursor.value) {
@@ -98,7 +99,7 @@ export const useObserverStore = defineStore("observer", () => {
         detail.value = "";
         failures = 0;
       } catch {
-        detail.value = "Invalid event response; stream stopped.";
+        detail.value = t("stores.observer.invalidEventResponse");
         active = false;
         closeSocket();
         status.value = "offline";
@@ -110,18 +111,18 @@ export const useObserverStore = defineStore("observer", () => {
       if (event.code === 1008) {
         active = false;
         status.value = "rejected";
-        detail.value = "Observer token or policy rejected.";
+        detail.value = t("stores.observer.observerTokenRejected");
         return;
       }
       if (failures >= 5) {
         active = false;
         status.value = "offline";
-        detail.value = "Connection unavailable. Check backend and Origin, then reconnect.";
+        detail.value = t("stores.observer.connectionUnavailable");
         return;
       }
       failures++;
       status.value = "reconnecting";
-      detail.value = "Retry " + failures + " of 5";
+      detail.value = t("stores.observer.retrying", { attempt: failures, total: 5 });
       timer = setTimeout(open, Math.min(1000 * 2 ** (failures - 1), 10000));
     };
   }

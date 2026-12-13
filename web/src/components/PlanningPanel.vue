@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { describeError } from "../api/client";
 import type { PlanningRequest, PlanningResult, ProfileMeta, TeamContent } from "../types/operator";
@@ -11,6 +12,7 @@ const props = defineProps<{
   disabled: boolean;
 }>();
 const emit = defineEmits<{ import: [content: TeamContent]; inspect: [id: string] }>();
+const { t } = useI18n();
 const operator = useOperatorStore();
 const session = ref("");
 const maxAgents = ref(3),
@@ -179,12 +181,7 @@ onUnmounted(() => {
 });
 async function generate() {
   if (!canStart.value) return;
-  if (
-    !window.confirm(
-      "Run one planning turn on this existing read-only thread? The selected profile contents and task objective will be sent to its model. No team will be started.",
-    )
-  )
-    return;
+  if (!window.confirm(t("teams.planning.confirmGenerate"))) return;
   const body: PlanningRequest = {
     id: crypto.randomUUID(),
     session: session.value,
@@ -203,8 +200,8 @@ async function generate() {
     const value = await operator.mutate<PlanningResult>(
       "planning",
       body,
-      "Planning turn queued.",
-      "Planning " + body.id,
+      t("teams.planning.planningQueued"),
+      t("teams.planning.planningRef", { id: body.id }),
     );
     if (!mounted || !canRead.value || epoch !== authorityEpoch) return;
     if (value) {
@@ -229,33 +226,31 @@ function importProposal() {
     data-testid="planning-panel"
   >
     <div>
-      <h4 class="section-title">AI planning · optional</h4>
-      <p class="help">
-        Generate an editable proposal, not an execution command. Use a ready reusable read-only
-        thread in this workspace with text capture enabled.
-      </p>
+      <h4 class="section-title">{{ $t("teams.planning.title") }}</h4>
+      <p class="help">{{ $t("teams.planning.help") }}</p>
     </div>
     <label class="field"
-      >Planner thread<select v-model="session" data-testid="planner-thread">
-        <option value="">Select idle reusable thread</option>
+      >{{ $t("teams.planning.plannerThread")
+      }}<select v-model="session" data-testid="planner-thread">
+        <option value="">{{ $t("teams.planning.selectIdleThread") }}</option>
         <option v-for="item in targets" :key="item.id" :value="item.thread_id">
           {{ item.name }}
         </option>
       </select></label
     >
-    <p v-if="!targets.length" class="alert">
-      Create or resume an idle reusable thread from Conversations in this workspace.
-    </p>
+    <p v-if="!targets.length" class="alert">{{ $t("teams.planning.noTargets") }}</p>
     <div class="grid grid-cols-2 gap-2">
       <label class="field"
-        >Max agents<input
+        >{{ $t("teams.planning.maxAgents")
+        }}<input
           type="number"
           min="1"
           max="8"
           v-model.number="maxAgents"
           data-testid="planner-agent-budget" /></label
       ><label class="field"
-        >Max stages<input
+        >{{ $t("teams.planning.maxStages")
+        }}<input
           type="number"
           min="1"
           max="32"
@@ -264,7 +259,7 @@ function importProposal() {
       /></label>
     </div>
     <div v-if="library.length" class="grid gap-1">
-      <p class="help">Optional reference assets (up to two exact revisions)</p>
+      <p class="help">{{ $t("teams.planning.referenceAssets") }}</p>
       <label v-for="item in library" :key="item.id" class="flex gap-2 items-start text-sm"
         ><input
           type="checkbox"
@@ -282,19 +277,25 @@ function importProposal() {
       :disabled="!canStart"
       @click="generate"
     >
-      {{ submitting ? "Queuing planning turn…" : "Generate proposal" }}
+      {{ submitting ? $t("teams.planning.queuing") : $t("teams.planning.generateProposal") }}
     </button>
     <ol class="help grid gap-1" data-testid="planner-steps">
-      <li>1 · Generate a proposal from the objective above.</li>
-      <li>2 · Import it into the draft and adjust roles and stages.</li>
-      <li>3 · Choose a failure policy, then Review execution plan.</li>
+      <li>{{ $t("teams.planning.step1") }}</li>
+      <li>{{ $t("teams.planning.step2") }}</li>
+      <li>{{ $t("teams.planning.step3") }}</li>
     </ol>
     <div class="flex gap-2 items-end">
       <label class="field flex-1 min-w-0"
-        >Prior requests<select data-testid="planner-request" v-model="selected">
-          <option value="">Select request for this objective</option>
+        >{{ $t("teams.planning.priorRequests")
+        }}<select data-testid="planner-request" v-model="selected">
+          <option value="">{{ $t("teams.planning.selectRequest") }}</option>
           <option v-for="item in matches" :key="item.id" :value="item.id">
-            {{ item.id.slice(0, 8) }} · {{ item.max_agents }} agents max
+            {{
+              $t("teams.planning.requestOption", {
+                id: item.id.slice(0, 8),
+                count: item.max_agents,
+              })
+            }}
           </option>
         </select></label
       ><button
@@ -304,7 +305,7 @@ function importProposal() {
         :disabled="loading || submitting"
         @click="refresh"
       >
-        Refresh
+        {{ $t("common.refresh") }}
       </button>
     </div>
     <p
@@ -312,35 +313,33 @@ function importProposal() {
       class="help"
       data-testid="planner-requests-other-objective"
     >
-      Prior planning requests exist for other objectives. They are listed here when the task
-      objective matches exactly.
+      {{ $t("teams.planning.otherObjective") }}
     </p>
     <p v-if="error" role="alert" class="error" data-testid="planner-error">
       {{ error }}
     </p>
     <div v-if="canRead && result" class="grid gap-2" data-testid="planner-result">
-      <p class="help">Planning status: {{ result.state }}</p>
+      <p class="help">
+        {{
+          $t("teams.planning.planningStatus", { state: $t("status." + result.state, result.state) })
+        }}
+      </p>
       <div v-if="terminal" class="alert grid gap-2">
-        <p>
-          No usable proposal. Inspect the planning task in Tasks; do not retry uncertain delivery
-          blindly.
-        </p>
+        <p>{{ $t("teams.planning.noUsableProposal") }}</p>
         <button
           type="button"
           class="btn justify-self-start"
           data-testid="planner-inspect"
           @click="emit('inspect', result.request.id)"
         >
-          Inspect planning task
+          {{ $t("teams.planning.inspectTask") }}
         </button>
       </div>
       <p v-if="inProgress" class="help" data-testid="planner-progress">
-        The planning turn is still working. This panel updates automatically when the planning task
-        changes state; Refresh forces a check.
+        {{ $t("teams.planning.inProgress") }}
       </p>
       <p v-if="proposalStale" class="alert" data-testid="planner-proposal-stale">
-        The task objective or workspace changed after this proposal was generated, so it no longer
-        matches the draft. Restore the original objective to import it, or generate a new proposal.
+        {{ $t("teams.planning.proposalStale") }}
       </p>
       <template v-if="result.proposal">
         <div data-testid="planner-proposal" class="grid gap-2">
@@ -348,8 +347,12 @@ function importProposal() {
             {{ result.proposal.rationale }}
           </p>
           <p class="help">
-            {{ result.proposal.agents.length }} agents ·
-            {{ result.proposal.assignments.length }} stages
+            {{
+              $t("teams.planning.proposalCounts", {
+                agents: result.proposal.agents.length,
+                stages: result.proposal.assignments.length,
+              })
+            }}
           </p>
           <article
             v-for="item in result.proposal.assignments"
@@ -357,14 +360,9 @@ function importProposal() {
             class="border border-line rounded-md p-2 min-w-0"
           >
             <b
-              >{{
-                result.proposal.roles.find(
-                  (role) =>
-                    role.id ===
-                    result?.proposal?.agents.find((agent) => agent.id === item.agent_id)?.role_id,
-                )?.name
-              }}
-              · {{ item.stage }}</b
+              >{ $t("teams.planning.proposalAssignment", { role: result.proposal.roles.find( (role)
+              => role.id === result?.proposal?.agents.find((agent) => agent.id ===
+              item.agent_id)?.role_id, )?.name, stage: item.stage, }) }</b
             >
             <p class="help break-words">{{ item.task }}</p>
           </article>
@@ -375,7 +373,7 @@ function importProposal() {
             :disabled="!canImport"
             @click="importProposal"
           >
-            Import editable proposal
+            {{ $t("teams.planning.importProposal") }}
           </button>
         </div>
       </template>

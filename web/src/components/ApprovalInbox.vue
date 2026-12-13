@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { shortId } from "../domain/jobs";
 import type { ApprovalRequest } from "../types/operator";
 import StatusPill from "./StatusPill.vue";
+const { t, te } = useI18n();
 const operator = useOperatorStore();
 // expires_in is a snapshot value from the last refresh. Stamp each request
 // when its value arrives and tick it down locally every second, so a
@@ -51,16 +53,12 @@ function canDecide(request: ApprovalRequest, decision: "accept" | "decline") {
 }
 async function decide(request: ApprovalRequest, decision: "accept" | "decline") {
   if (!canDecide(request, decision)) return;
-  if (
-    decision === "accept" &&
-    !window.confirm("Approve this exact displayed request once? Review all parameters.")
-  )
-    return;
+  if (decision === "accept" && !window.confirm(t("tasks.approvals.confirmApprove"))) return;
   await operator.mutate(
     "approvals/decide",
     { id: request.id, digest: request.digest, decision },
-    "Decision recorded; delivery is tracked separately.",
-    "Approval " + request.id,
+    t("tasks.approvals.decisionRecorded"),
+    t("tasks.approvals.approvalLabel", { id: request.id }),
   );
 }
 </script>
@@ -68,18 +66,20 @@ async function decide(request: ApprovalRequest, decision: "accept" | "decline") 
   <section class="panel grid gap-4">
     <div class="flex justify-between gap-3 items-center">
       <div>
-        <h2 class="title">Approval inbox</h2>
-        <p class="help">Explicit, connection-bound decisions; no session-wide grants.</p>
+        <h2 class="title">{{ $t("tasks.approvals.title") }}</h2>
+        <p class="help">{{ $t("tasks.approvals.help") }}</p>
       </div>
       <StatusPill
         :state="operator.approvals.length ? 'verifying' : 'ready'"
-        :label="operator.approvals.length + ' pending'"
+        :label="$t('tasks.approvals.pendingCount', { count: operator.approvals.length })"
       />
     </div>
     <p v-if="!operator.snapshot?.approvals_enabled" class="alert">
-      Manual approvals are disabled on this backend. Requests decline by default.
+      {{ $t("tasks.approvals.disabledAlert") }}
     </p>
-    <div v-else-if="!operator.approvals.length" class="empty">No pending approval requests.</div>
+    <div v-else-if="!operator.approvals.length" class="empty">
+      {{ $t("tasks.approvals.empty") }}
+    </div>
     <article
       v-for="item in operator.approvals"
       :key="item.id"
@@ -88,9 +88,18 @@ async function decide(request: ApprovalRequest, decision: "accept" | "decline") 
     >
       <div class="flex flex-wrap justify-between gap-2">
         <h3 class="font-semibold break-all">{{ item.method }}</h3>
-        <span class="text-xs text-muted">{{ remaining(item) }}s remaining</span>
+        <span class="text-xs text-muted">{{
+          $t("tasks.approvals.remaining", { seconds: remaining(item) })
+        }}</span>
       </div>
-      <p class="mono">Thread {{ shortId(item.thread_id) }} · Turn {{ shortId(item.turn_id) }}</p>
+      <p class="mono">
+        {{
+          $t("tasks.approvals.threadTurn", {
+            thread: shortId(item.thread_id),
+            turn: shortId(item.turn_id),
+          })
+        }}
+      </p>
       <pre class="rounded-lg bg-canvas p-3 max-h-80 overflow-auto">{{
         JSON.stringify(item.params, null, 2)
       }}</pre>
@@ -105,25 +114,34 @@ async function decide(request: ApprovalRequest, decision: "accept" | "decline") 
           :disabled="!canDecide(item, 'decline')"
           @click="decide(item, 'decline')"
         >
-          Decline</button
-        ><button
+          {{ $t("tasks.approvals.decline") }}</button><button
           class="btn btn-primary"
           :disabled="!canDecide(item, 'accept')"
           data-testid="approve-once"
           @click="decide(item, 'accept')"
         >
-          Approve once
+          {{ $t("tasks.approvals.approveOnce") }}
         </button>
       </div>
     </article>
     <details v-if="operator.history.length">
-      <summary class="cursor-pointer font-medium">Recent decision history · metadata only</summary>
+      <summary class="cursor-pointer font-medium">
+        {{ $t("tasks.approvals.historySummary") }}
+      </summary>
       <div
         v-for="item in operator.history.slice(0, 30)"
         :key="item.id"
         class="flex flex-wrap gap-2 justify-between border-b border-line py-3 text-xs"
       >
-        <span class="break-all">{{ item.method }} · {{ item.decision || "undecided" }}</span
+        <span class="break-all"
+          >{{ item.method }} ·
+          {{
+            item.decision
+              ? te("status." + item.decision)
+                ? $t("status." + item.decision)
+                : item.decision
+              : $t("tasks.approvals.undecided")
+          }}</span
         ><StatusPill :state="item.state" />
       </div>
     </details>

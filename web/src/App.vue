@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { setLocale, type Locale } from "./i18n";
 import { useConnectionStore } from "./stores/connection";
 import { useOperatorStore } from "./stores/operator";
 import { useObserverStore } from "./stores/observer";
@@ -17,6 +19,7 @@ import { useDraftStore } from "./stores/drafts";
 import { useConversationStore } from "./stores/conversations";
 import StopInteractions from "./components/StopInteractions.vue";
 
+const { t, locale } = useI18n();
 const connection = useConnectionStore();
 const operator = useOperatorStore();
 const observer = useObserverStore();
@@ -47,15 +50,15 @@ const scheduled = computed(() =>
     .filter((job) => job.state === "queued" && new Date(job.due).getTime() > Date.now())
     .sort((a, b) => a.due.localeCompare(b.due)),
 );
-const pageHelp: Record<Page, string> = {
-  Tasks: "Create authorized work, inspect progress, and review results.",
-  Conversations: "Continue Buddy-managed conversations in an authorized workspace.",
-  Teams: "Compose independent roles and acceptance-gated dependencies.",
-  Schedules: "Inspect queued future executions and configure recurring work.",
-  Approvals: "Review runtime requests that need an explicit decision.",
-  Observer: "Inspect the execution stream and diagnose transport activity.",
-  Settings: "Manage local connections and deployment capabilities.",
-};
+const pageHelp = computed<Record<Page, string>>(() => ({
+  Tasks: t("app.pageHelp.Tasks"),
+  Conversations: t("app.pageHelp.Conversations"),
+  Teams: t("app.pageHelp.Teams"),
+  Schedules: t("app.pageHelp.Schedules"),
+  Approvals: t("app.pageHelp.Approvals"),
+  Observer: t("app.pageHelp.Observer"),
+  Settings: t("app.pageHelp.Settings"),
+}));
 function navigate(next: Page) {
   page.value = next;
 }
@@ -80,7 +83,7 @@ watch(
       connection.health?.mode === "read-only" &&
       operator.hasSession
     )
-      operator.lock("Backend switched to read-only.");
+      operator.lock(t("app.backendReadOnlyNotice"));
     if (connection.writeEnabled && operator.hasSession) void operator.refresh();
   },
 );
@@ -159,22 +162,49 @@ onUnmounted(() => {
           </div>
           <div>
             <p class="text-[10px] uppercase tracking-[.18em] font-semibold text-muted">
-              Local control plane
+              {{ $t("app.tagline") }}
             </p>
             <h1 class="text-lg font-semibold tracking-tight leading-tight">Codex Buddy</h1>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <StatusPill :state="connection.status" :label="'Backend · ' + connection.status" />
+          <StatusPill
+            :state="connection.status"
+            :label="$t('app.backend', { status: $t('status.' + connection.status) })"
+          />
           <StatusPill
             :state="connection.writeEnabled ? 'ready' : 'idle'"
             :label="
-              connection.status === 'online' ? connection.health?.mode || 'Unknown' : 'Mode unknown'
+              connection.status === 'online'
+                ? connection.health?.mode
+                  ? $t('status.' + connection.health.mode)
+                  : $t('app.unknown')
+                : $t('app.modeUnknown')
             "
           />
-          <StatusPill :state="observer.status" :label="'Stream · ' + observer.status" />
+          <StatusPill
+            :state="observer.status"
+            :label="$t('app.stream', { status: $t('status.' + observer.status) })"
+          />
+          <div
+            class="flex items-center rounded-lg border border-line p-0.5"
+            role="group"
+            :aria-label="$t('common.language')"
+          >
+            <button
+              v-for="option in ['en', 'zh-CN'] as Locale[]"
+              :key="option"
+              class="rounded-md px-2 py-1 text-xs font-medium"
+              :class="locale === option ? 'bg-emerald-50 text-accent' : 'text-muted'"
+              :aria-pressed="locale === option"
+              :data-testid="'locale-' + option"
+              @click="setLocale(option)"
+            >
+              {{ option === "en" ? "EN" : "中文" }}
+            </button>
+          </div>
           <button class="btn text-xs" data-testid="connections" @click="navigate('Settings')">
-            Connections
+            {{ $t("app.connections") }}
           </button>
         </div>
       </div>
@@ -188,11 +218,11 @@ onUnmounted(() => {
         <p
           class="hidden lg:block px-3 pb-3 text-[10px] uppercase tracking-widest font-semibold text-muted"
         >
-          Workspace
+          {{ $t("app.workspace") }}
         </p>
         <nav
           class="flex gap-1 overflow-x-auto lg:grid lg:overflow-visible"
-          aria-label="Workspace navigation"
+          :aria-label="$t('app.workspaceNav')"
         >
           <button
             v-for="item in pages"
@@ -203,7 +233,7 @@ onUnmounted(() => {
             :aria-current="page === item ? 'page' : undefined"
             @click="navigate(item)"
           >
-            {{ item
+            {{ $t("app.nav." + item)
             }}<span
               v-if="item === 'Approvals' && operator.approvals.length"
               class="rounded-full bg-amber-100 px-1.5 text-xs text-amber-800"
@@ -212,26 +242,30 @@ onUnmounted(() => {
           </button>
         </nav>
         <div class="hidden lg:block mt-8 px-3">
-          <p class="help">Operator</p>
+          <p class="help">{{ $t("app.operator") }}</p>
           <StatusPill class="mt-2" :state="operator.status" />
           <p v-if="operator.lastSync" class="help mt-3">
-            Last sync<br />{{ new Date(operator.lastSync).toLocaleTimeString() }}
+            {{ $t("app.lastSync") }}<br />{{
+              new Date(operator.lastSync).toLocaleTimeString(locale)
+            }}
           </p>
           <button v-if="operator.hasSession" class="btn mt-3 w-full" @click="operator.lock()">
-            Lock
+            {{ $t("app.lock") }}
           </button>
         </div>
       </aside>
       <main class="min-w-0 p-4 sm:p-6 lg:p-7">
         <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 class="text-2xl font-semibold tracking-tight">{{ page }}</h2>
+            <h2 class="text-2xl font-semibold tracking-tight">{{ $t("app.nav." + page) }}</h2>
             <p class="text-sm text-muted mt-1">{{ pageHelp[page] }}</p>
           </div>
-          <span v-if="operator.snapshot" class="help"
-            >{{ operator.snapshot.threads.length }} connected /
-            {{ operator.snapshot.configured_threads.length }} configured</span
-          >
+          <span v-if="operator.snapshot" class="help">{{
+            $t("app.threadsSummary", {
+              connected: operator.snapshot.threads.length,
+              configured: operator.snapshot.configured_threads.length,
+            })
+          }}</span>
         </div>
         <p
           data-testid="backend-offline"
@@ -239,7 +273,7 @@ onUnmounted(() => {
           class="alert mb-4"
           role="status"
         >
-          Backend is unavailable. Operator commands are disabled. Check the local service and proxy.
+          {{ $t("app.backendOffline") }}
         </p>
         <p data-testid="operator-error" v-if="operator.error" class="error mb-4" role="alert">
           {{ operator.error }}
@@ -264,7 +298,7 @@ onUnmounted(() => {
             data-testid="reconcile-delivery"
             @click="operator.reconcile()"
           >
-            Reconcile after inspection
+            {{ $t("app.reconcile") }}
           </button>
         </div>
         <div
@@ -272,34 +306,38 @@ onUnmounted(() => {
           class="panel max-w-xl grid gap-4"
         >
           <template v-if="connection.status === 'online' && !connection.writeEnabled"
-            ><h3 data-testid="read-only-gate" class="title">Read-only mode</h3>
+            ><h3 data-testid="read-only-gate" class="title">{{ $t("app.readOnlyTitle") }}</h3>
             <p class="text-muted">
-              Observation is available. Enable write mode on the backend and restart it before
-              authorizing tasks, teams or approvals.
+              {{ $t("app.readOnlyBody") }}
             </p>
             <div class="flex flex-wrap gap-2">
-              <button class="btn btn-primary" @click="navigate('Settings')">Connect observer</button
-              ><button class="btn" @click="navigate('Observer')">Open observer</button>
+              <button class="btn btn-primary" @click="navigate('Settings')">
+                {{ $t("app.connectObserver") }}</button><button
+                class="btn"
+                @click="navigate('Observer')"
+              >
+                {{ $t("app.openObserver") }}
+              </button>
             </div></template
           >
           <template v-else-if="connection.status !== 'online'"
-            ><h3 class="title">Waiting for backend</h3>
+            ><h3 class="title">{{ $t("app.waitingTitle") }}</h3>
             <p class="text-muted">
-              No protected requests are sent until the backend reports write-enabled mode.
+              {{ $t("app.waitingBody") }}
             </p>
             <button class="btn justify-self-start" @click="connection.refresh()">
-              Check connection
+              {{ $t("app.checkConnection") }}
             </button></template
           >
           <template v-else
-            ><h3 class="title">Unlock operator</h3>
+            ><h3 class="title">{{ $t("app.unlockTitle") }}</h3>
             <p class="text-muted">
-              Use the independent operator credential. The observer credential cannot authorize
-              execution.
+              {{ $t("app.unlockBody") }}
             </p>
             <form class="grid gap-3" @submit.prevent="unlock">
               <label class="field"
-                >Operator token<input
+                >{{ $t("app.operatorToken")
+                }}<input
                   data-testid="operator-token"
                   v-model="operatorToken"
                   type="password"
@@ -312,7 +350,7 @@ onUnmounted(() => {
                 class="btn btn-primary"
                 :disabled="!operatorToken.trim() || operator.status === 'checking'"
               >
-                {{ operator.status === "checking" ? "Checking…" : "Unlock operator" }}
+                {{ operator.status === "checking" ? $t("app.checking") : $t("app.unlockTitle") }}
               </button>
             </form></template
           >
@@ -323,7 +361,7 @@ onUnmounted(() => {
             v-if="protectedPage && operator.status === 'stale'"
             class="alert mb-4"
           >
-            Showing the last snapshot. Reconnect before issuing commands.
+            {{ $t("app.staleSnapshot") }}
           </p>
           <div
             v-if="page === 'Tasks'"
@@ -336,7 +374,7 @@ onUnmounted(() => {
                 :disabled="!operator.canMutate"
                 @click="navigate('Teams')"
               >
-                Build a multi-agent team
+                {{ $t("app.buildTeam") }}
               </button>
             </aside>
             <TaskWorkspace
@@ -363,7 +401,7 @@ onUnmounted(() => {
                 :aria-pressed="teamMode === 'legacy'"
                 @click="teamMode = 'legacy'"
               >
-                Configured / existing DAG
+                {{ $t("app.teamLegacy") }}
               </button>
               <button
                 class="btn"
@@ -371,7 +409,7 @@ onUnmounted(() => {
                 :aria-pressed="teamMode === 'composition'"
                 @click="teamMode = 'composition'"
               >
-                Task-driven composition
+                {{ $t("app.teamComposition") }}
               </button>
             </div>
             <CompositionBuilder
@@ -385,13 +423,12 @@ onUnmounted(() => {
           </div>
           <section v-else-if="page === 'Schedules'" class="panel grid gap-4">
             <div>
-              <h3 class="title">Scheduled tasks</h3>
+              <h3 class="title">{{ $t("app.scheduledTitle") }}</h3>
               <p class="help mt-1">
-                One-shot future jobs from the durable queue. Recurring cron rules are
-                deployment-owned TOML configuration; they are not editable here.
+                {{ $t("app.scheduledBody") }}
               </p>
             </div>
-            <div v-if="!scheduled.length" class="empty">No future jobs in this snapshot.</div>
+            <div v-if="!scheduled.length" class="empty">{{ $t("app.noFutureJobs") }}</div>
             <article
               v-for="job in scheduled"
               :key="job.id"
@@ -407,11 +444,11 @@ onUnmounted(() => {
                 class="btn"
                 @click="select(job.workflow || job.id)"
               >
-                View task
+                {{ $t("app.viewTask") }}
               </button>
             </article>
             <button class="btn btn-primary justify-self-start" @click="navigate('Tasks')">
-              Create a scheduled task
+              {{ $t("app.createScheduled") }}
             </button>
           </section>
           <ApprovalInbox v-else-if="page === 'Approvals'" />
