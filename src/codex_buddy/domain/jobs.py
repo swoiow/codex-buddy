@@ -7,10 +7,17 @@ from enum import StrEnum
 from typing import Protocol, Self
 from uuid import UUID
 
-from codex_buddy.domain.composition import MAX_PROMPT, AssignmentMetadata, CompletionPolicy
+from codex_buddy.domain.composition import (
+    MAX_PROMPT,
+    AssignmentMetadata,
+    CompletionPolicy,
+    ModelChoice,
+)
 from codex_buddy.domain.errors import InputError, JobConflict
 from codex_buddy.domain.evidence import EvidenceRecord
+from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS, known_role
+from codex_buddy.domain.stop import MAX_CONTINUATION_CHAIN
 from codex_buddy.wire import encode
 
 
@@ -63,8 +70,19 @@ class JobRecord:
     completion_policy: CompletionPolicy
     kind: JobKind
     assignment: AssignmentMetadata | None
+    # Three-state per-turn model choice, mirroring agent selection:
+    # INHERIT takes the thread/session selection at dispatch,
+    # NATIVE_DEFAULT explicitly clears it, a ModelSelection overrides
+    # model and reasoning effort for this job only. Standalone jobs
+    # resolve INHERIT at enqueue so the ledger records what ran.
+    selection: ModelSelection | ModelChoice = ModelChoice.INHERIT
     error_message: str | None = None
     error_info: str | None = None
+    # Continuation lineage (ADR-0008): the job whose completed turn this
+    # job continues, and its depth in that chain (0 = fresh dispatch).
+    # Audit linkage only; never a dispatch dependency.
+    continuation_of: UUID | None = None
+    continuation_chain: int = 0
 
     def __post_init__(self) -> None:
         """Reject restored rows whose identity or enum fields have wrong types."""
@@ -87,8 +105,13 @@ class JobRecord:
             or not isinstance(self.completion_policy, CompletionPolicy)
             or not isinstance(self.kind, JobKind)
             or not (self.assignment is None or isinstance(self.assignment, AssignmentMetadata))
+            or not isinstance(self.selection, (ModelChoice, ModelSelection))
             or not (self.error_message is None or isinstance(self.error_message, str))
             or not (self.error_info is None or isinstance(self.error_info, str))
+            or not (self.continuation_of is None or type(self.continuation_of) is UUID)
+            or type(self.continuation_chain) is not int
+            or not 0 <= self.continuation_chain <= MAX_CONTINUATION_CHAIN
+            or (self.continuation_chain == 0) != (self.continuation_of is None)
         ):
             raise JobConflict("Invalid restored job record")
 
@@ -111,9 +134,30 @@ class JobRecord:
             "completion_policy": self.completion_policy,
             "kind": self.kind,
             "assignment": encode(self.assignment) if self.assignment is not None else None,
+            "selection": (
+                None
+                if self.selection is ModelChoice.INHERIT
+                else {}
+                if self.selection is ModelChoice.NATIVE_DEFAULT
+                else {
+                    "model": self.selection.model,
+                    "provider": self.selection.provider,
+                    "effort": self.selection.effort,
+                }
+            ),
             "error_message": self.error_message,
             "error_info": self.error_info,
+            "continuation_of": self.continuation_of,
+            "continuation_chain": self.continuation_chain,
         }
+
+    def effective_selection(self, thread_selection: ModelSelection | None) -> ModelSelection | None:
+        """Resolve the three-state choice against the thread default."""
+        if self.selection is ModelChoice.INHERIT:
+            return thread_selection
+        if self.selection is ModelChoice.NATIVE_DEFAULT:
+            return None
+        return self.selection
 
 
 class EvidenceReader(Protocol):
@@ -190,6 +234,11 @@ class JobRequest:
     completion_policy: CompletionPolicy | None = None
     kind: JobKind = JobKind.TASK
     assignment: AssignmentMetadata | None = None
+    selection: ModelSelection | ModelChoice = ModelChoice.INHERIT
+    # Set only by the continuation decide path, never from wire payloads:
+    # lineage is server-derived audit, not caller-claimed authority.
+    continuation_of: UUID | None = None
+    continuation_chain: int = 0
 
     def __post_init__(self) -> None:
         """Establish creation invariants before ledger access."""
@@ -218,8 +267,31 @@ class JobRequest:
                 and not isinstance(self.completion_policy, CompletionPolicy)
             )
             or (self.assignment is not None and not isinstance(self.assignment, AssignmentMetadata))
+            or not isinstance(self.selection, (ModelChoice, ModelSelection))
         ):
             raise InputError("Invalid job domain fields")
+        if self.selection is not ModelChoice.INHERIT and (
+            self.transport is not JobTransport.APP_SERVER or self.kind is not JobKind.TASK
+        ):
+            # Hook continuations and internal planner/summary jobs run
+            # under the thread's own selection; only an operator task
+            # turn may override model and effort.
+            raise InputError("Per-turn selection requires an App Server task")
+        if (
+            not (self.continuation_of is None or type(self.continuation_of) is UUID)
+            or type(self.continuation_chain) is not int
+            or not 0 <= self.continuation_chain <= MAX_CONTINUATION_CHAIN
+            or (self.continuation_chain == 0) != (self.continuation_of is None)
+            or (
+                self.continuation_of is not None
+                and (
+                    self.transport is not JobTransport.APP_SERVER
+                    or self.kind is not JobKind.TASK
+                    or self.workflow is not None
+                )
+            )
+        ):
+            raise InputError("Invalid continuation lineage")
         if self.transport is JobTransport.HOOK:
             if not isinstance(self.after_turn, str) or not 0 < len(self.after_turn) <= 256:
                 raise InputError("Hook job needs exact predecessor turn")
@@ -286,6 +358,7 @@ class JobRequest:
             "due",
             "completion_policy",
             "workflow",
+            "selection",
         }:
             raise ValueError("Unknown job fields")
         deps = fields.get("depends_on", [])
@@ -306,10 +379,18 @@ class JobRequest:
             or (workflow is not None and not isinstance(workflow, str))
         ):
             raise ValueError("Invalid job fields")
+        selection: ModelSelection | ModelChoice = ModelChoice.INHERIT
+        if "selection" in fields:
+            # Absent inherits the session selection; an explicit empty
+            # object clears it to native defaults for this turn only.
+            selection = (
+                ModelSelection.from_payload(fields["selection"]) or ModelChoice.NATIVE_DEFAULT
+            )
         return cls(
             id=UUID(key),
             session=session,
             prompt=prompt,
+            selection=selection,
             transport=JobTransport(fields.get("transport", JobTransport.APP_SERVER)),
             role=role,
             depends_on=tuple(UUID(dep) for dep in deps),

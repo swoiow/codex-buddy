@@ -29,11 +29,27 @@ capture_text = false
 enable_write = false
 enable_approvals = false
 approval_timeout = 120
-# Native CLI interaction (requires enable_write = true; no App Server required).
-# 0 disables the live wait; 1–120 enables it. Use hooks.interactive.example.json.
-# Set BUDDY_STOP_WRITE=1 and matching BUDDY_STOP_WAIT_SECONDS in the CLI process.
-# The server also accepts BUDDY_STOP_WAIT_SECONDS as a TOML override.
+# Continuation windows (requires enable_write = true). One budget covers
+# native interactive Stop and Buddy-dispatched App Server turns: after a
+# completed turn, Web/Slack can decide Continue or Allow stop.
+# 0 disables both live windows; 1-120 enables them. For native CLI also use
+# hooks.interactive.example.json and set BUDDY_STOP_WRITE=1 plus matching
+# BUDDY_STOP_WAIT_SECONDS in the CLI process.
 stop_wait_seconds = 0
+# Terminal ledger rows (events, jobs, turn results, evidence, resolved
+# approvals) older than this many days are pruned at startup and hourly.
+# Open, verifying and uncertain rows are never pruned. 0 keeps everything.
+# BUDDY_RETENTION_DAYS overrides this value.
+retention_days = 90
+# Codex home for rollout pruning; empty uses CODEX_HOME, then ~/.codex.
+# BUDDY_CODEX_HOME overrides this value.
+codex_home = ""
+# Operator-verified Codex version prefixes extending the built-in lock
+# set (ADR-0009). After upgrading Codex, run scripts/e2e_live.py; on a
+# pass, add the new prefix here. Outside the verified set Buddy warns
+# (log + health + Settings) but never blocks.
+# BUDDY_CODEX_VERIFIED_VERSIONS overrides this value (comma-separated).
+codex_verified_versions = []
 # Observation recovery only; never replay a continuation decision.
 # BUDDY_DRAIN_OUTBOX overrides this flag. Use the same trusted account and
 # BUDDY_OUTBOX directory in both processes (default: ~/.codex-buddy/outbox).

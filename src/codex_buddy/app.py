@@ -59,7 +59,9 @@ from codex_buddy.services.outbox import drain_outbox_async
 from codex_buddy.services.planning import Planning
 from codex_buddy.services.profiles import Profiles
 from codex_buddy.services.provisioning import ThreadProvisioning
+from codex_buddy.services.pruning import RolloutPruning
 from codex_buddy.services.replanning import Replanning
+from codex_buddy.services.retention import prune_ledger
 from codex_buddy.services.scheduler import prepare, schedule_service
 from codex_buddy.services.sessions import ManagedSessions
 from codex_buddy.services.slack import SlackNotifications
@@ -234,6 +236,7 @@ class BuddyController:
         self.provisioning: ThreadProvisioning
         self.profiles: Profiles
         self.planning: Planning
+        self.pruning: RolloutPruning
         self.replanning: Replanning
         self.reports: WorkflowReports
         self.slack: SlackNotifications | None = None
@@ -250,6 +253,12 @@ class BuddyController:
         # Schema, migrations and restart recovery run exactly once here at
         # startup (Database.initialize is idempotent); repositories never do.
         self.store.initialize()
+        # Retention is housekeeping: a prune failure is logged and never
+        # blocks startup, and the periodic service retries within the hour.
+        try:
+            prune_ledger(self.store, self.cfg.retention_days)
+        except Exception as exc:
+            log.warning("retention.startup_failed error=%s", type(exc).__name__)
         try:
             # Composition root: Database constructed every repository once;
             # services bind theirs from it, and the root injects the shared
@@ -261,7 +270,10 @@ class BuddyController:
             self.evidence = TurnEvidence(self.store)
             self.conversations = ConversationHistory(self.store, self.evidence)
             self.interactions = StopInteractions(
-                self.jobs, self.store.events, self.cfg.role_prompts
+                self.jobs,
+                self.store.events,
+                self.cfg.role_prompts,
+                stop_wait_seconds=self.cfg.stop_wait_seconds,
             )
             self.profiles = Profiles(self.store)
             self.approvals = ApprovalBroker(self.store, self.cfg.approval_timeout)
@@ -280,6 +292,7 @@ class BuddyController:
             self.planning = Planning(
                 self.jobs, self.evidence, self.sessions, self.profiles, self.store.planning
             )
+            self.pruning = RolloutPruning(self.cfg, self.store, self.sessions)
             self.replanning = Replanning(
                 self.jobs, self.store.revisions, self.store.transaction, self.provisioning
             )
@@ -300,6 +313,7 @@ class BuddyController:
         finally:
             if self.slack is not None:
                 await self.slack.close()
+            await self.interactions.close()
             self.store.close()
 
     async def health(self, request: Request) -> object:
@@ -314,6 +328,9 @@ class BuddyController:
             # A count only: which threads are blocked is operator data and
             # stays on the authenticated threads projection.
             "blocked_threads": len(self.supervision.blocked),
+            # App Server version lock verdict (ADR-0009); null until the
+            # first connection initializes. Version/platform only.
+            "codex": self.cfg.codex_version_state.snapshot(),
         }
 
     async def hook(self, request: Request) -> object:
@@ -422,6 +439,37 @@ class BuddyController:
             case _:
                 raise InputError("Invalid lifecycle action")
 
+    def _live_for_session(self, session_id: str):
+        """Return the live observation for one session's thread, if any."""
+        record = self.sessions.view(session_id)
+        if record is None:
+            return None
+        return next(
+            (item for item in self.connections.snapshots() if item.thread_id == record.thread_id),
+            None,
+        )
+
+    @operator_fallback("Pruning refused")
+    async def prune_preview(self, request: Request) -> object:
+        """Preview manual rollout pruning without changing any binding."""
+        key = request.params["session_id"]
+        return await self.pruning.preview(key, self._live_for_session(key))
+
+    @operator_fallback("Pruning refused")
+    async def prune_execute(self, request: Request) -> object:
+        """Apply previewed pruning; the source identity must still match."""
+        data = await request.json()
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"source_thread_id"}
+            or not isinstance(data["source_thread_id"], str)
+        ):
+            raise InputError("Specify the previewed source_thread_id")
+        key = request.params["session_id"]
+        return await self.pruning.execute(
+            key, data["source_thread_id"], self._live_for_session(key)
+        )
+
     @operator_guard
     async def turn_control(self, request: Request) -> object:
         """Steer or interrupt the exact observed active turn."""
@@ -493,6 +541,12 @@ class BuddyController:
         """Authorize and enqueue a standalone job."""
         data = input_record(await request.json())
         command = decode_input(JobRequest.from_payload, data)
+        if isinstance(command.selection, ModelSelection):
+            # Per-turn override: same catalog precondition as session
+            # creation, including published-effort membership.
+            if not self.catalog:
+                raise HTTPError(403, "Model selection is not enabled")
+            await self.model_catalog.ensure_authorized(command.selection)
         return self.provisioning.enqueue_standalone(
             command,
             workflow_declared="workflow" in data,
@@ -850,6 +904,7 @@ class BuddyController:
             self.approvals if self.cfg.enable_approvals else None,
             self.evidence,
             state=self.supervision,
+            on_completed=self.interactions.schedule_app_server,
         )
 
     async def dynamic_team_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
@@ -863,7 +918,9 @@ class BuddyController:
             self.connections,
             self.evidence,
             self.provisioning,
+            self.store.orphans,
             approvals=self.approvals if self.cfg.enable_approvals else None,
+            on_completed=self.interactions.schedule_app_server,
         )
 
     async def notification_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
@@ -923,6 +980,18 @@ class BuddyController:
         """Drive configured schedules through the existing ledger."""
         await schedule_service(ctx, status, self.jobs, self.schedules)
 
+    async def retention_service(self, ctx: ServiceContext, status: TaskStatus[None]) -> None:
+        """Prune terminal ledger rows past the retention window, hourly."""
+        status.started(None)
+        while not ctx.stopping:
+            await ctx.wait_or_stop(3600)
+            if ctx.stopping:
+                break
+            try:
+                prune_ledger(self.store, self.cfg.retention_days)
+            except Exception as exc:
+                log.warning("retention.tick_failed error=%s", type(exc).__name__)
+
 
 def create_app(config: Config | None = None) -> AsyncApp:
     """Register explicit bound handlers on a fresh Bee-ASGI application."""
@@ -945,6 +1014,16 @@ def create_app(config: Config | None = None) -> AsyncApp:
     register(
         app.post("/api/v1/sessions/{session_id}/lifecycle"),
         controller.session_lifecycle,
+        Auth.OPERATOR,
+    )
+    register(
+        app.post("/api/v1/sessions/{session_id}/prune/preview"),
+        controller.prune_preview,
+        Auth.OPERATOR,
+    )
+    register(
+        app.post("/api/v1/sessions/{session_id}/prune"),
+        controller.prune_execute,
         Auth.OPERATOR,
     )
     register(app.post("/api/v1/turns/control"), controller.turn_control, Auth.OPERATOR)
@@ -1019,4 +1098,6 @@ def create_app(config: Config | None = None) -> AsyncApp:
         app.service("hook-outbox", depends_on=("events",))(controller.outbox_service)
     if controller.schedules:
         app.service("scheduler", depends_on=("events",))(controller.scheduler)
+    if cfg.retention_days:
+        app.service("retention", depends_on=("events",))(controller.retention_service)
     return app

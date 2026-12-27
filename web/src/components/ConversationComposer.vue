@@ -4,7 +4,8 @@ import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { useDraftStore } from "../stores/drafts";
 import { operatorBlockReason, requiredTextError, textLength } from "../domain/validation";
-import type { Job, ManagedSession, NewJob } from "../types/operator";
+import ModelPicker from "./ModelPicker.vue";
+import type { Job, ManagedSession, ModelSelection, NewJob } from "../types/operator";
 
 const props = defineProps<{ session: ManagedSession }>();
 const emit = defineEmits<{ queued: [job: Job] }>();
@@ -31,6 +32,36 @@ const policy = computed({
     if (threadId.value) drafts.setConversationPolicy(threadId.value, value);
   },
 });
+const selectionReady = ref(true);
+const selection = computed<ModelSelection | undefined>({
+  get: () => (threadId.value ? drafts.conversation(threadId.value).selection : undefined),
+  set: (value) => {
+    if (threadId.value) drafts.setConversationSelection(threadId.value, value);
+  },
+});
+const pickerVisible = computed(
+  () => operator.capabilities?.features.model_selection === true || Boolean(selection.value),
+);
+// Seed once from the session default; polls afterwards never clobber
+// an operator choice (draft store owns the once-only guard).
+watch(
+  [threadId, () => props.session.selection],
+  () => {
+    if (!threadId.value) return;
+    const inherited = props.session.selection;
+    drafts.initializeConversationSelection(
+      threadId.value,
+      inherited?.model
+        ? {
+            model: inherited.model,
+            provider: inherited.provider ?? null,
+            effort: inherited.effort ?? null,
+          }
+        : undefined,
+    );
+  },
+  { immediate: true },
+);
 const sessionAvailable = computed(() =>
   operator.sessions.some(
     (session) =>
@@ -51,6 +82,9 @@ const blocked = computed(
     operatorBlockReason(operator) ||
     (!threadId.value || !sessionAvailable.value ? t("conversations.composer.unavailable") : "") ||
     (submitting.value ? t("conversations.composer.submittingDraft") : "") ||
+    (pickerVisible.value && !selectionReady.value
+      ? t("conversations.model.modelUnavailableError")
+      : "") ||
     messageError.value,
 );
 function resizeInput(): void {
@@ -84,6 +118,10 @@ async function submit(): Promise<void> {
     role: "operator",
     prompt: text.value.trim(),
     completion_policy: policy.value,
+    // Picker hidden (selection feature off): omit and inherit the
+    // session default server-side. Visible: the draft is the exact
+    // per-turn choice, {} meaning native defaults for this turn.
+    ...(pickerVisible.value ? { selection: selection.value ?? {} } : {}),
   };
   submitting.value = true;
   try {
@@ -129,6 +167,12 @@ async function submit(): Promise<void> {
         $t("conversations.composer.counter", { count: textLength(text) })
       }}</span>
     </div>
+    <ModelPicker
+      v-if="pickerVisible"
+      v-model="selection"
+      v-model:ready="selectionReady"
+      :help="$t('conversations.model.perTurnHelp')"
+    />
     <div class="flex flex-wrap items-end justify-between gap-3">
       <label class="field min-w-0 flex-1">
         {{ $t("conversations.composer.completionPolicy") }}

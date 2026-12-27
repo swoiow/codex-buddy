@@ -95,8 +95,15 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
     discoveries: [] as (string | null)[],
     rejectDiscovery: false,
     sessions: [] as ManagedSession[],
+    codexHealth: null as null | {
+      version: string | null;
+      platform_os: string | null;
+      verified: boolean | null;
+      level: string | null;
+    },
     creations: [] as object[],
     lifecycle: [] as string[],
+    prunes: [] as object[],
   };
   await page.route("**/health", (route) =>
     model.offline
@@ -106,6 +113,7 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
             status: "ok",
             mode: model.mode,
             managed_threads: ["primary-thread"],
+            codex: model.codexHealth,
           },
         }),
   );
@@ -158,7 +166,15 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
       return route.fulfill({
         json: {
           provider: body.provider,
-          models: [{ model: id, label: id, default: true }],
+          models: [
+            {
+              model: id,
+              label: id,
+              default: true,
+              efforts: ["low", "high"],
+              default_effort: "low",
+            },
+          ],
         },
       });
     }
@@ -197,6 +213,7 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
               can_pause: item.state === "ready" && idle,
               can_resume: item.state === "paused" && idle && recoverable,
               can_retire: ["queued", "ready", "paused"].includes(item.state) && idle,
+              can_prune: item.state === "ready" && idle && recoverable && !!item.thread_id,
             };
           }),
         },
@@ -231,6 +248,50 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
               : null,
           })),
           next_cursor: start ? String(start) : null,
+        },
+      });
+    }
+    if (path.startsWith("sessions/") && path.endsWith("/prune/preview")) {
+      const item = model.sessions.find((session) => session.id === path.split("/")[1])!;
+      return route.fulfill({
+        json: {
+          session_id: item.id,
+          source_thread_id: item.thread_id,
+          keep_turns: 10,
+          estimate_method: "response-item chars/4",
+          turns_total: 13,
+          turns_pruned: 3,
+          tool_pairs_removed: 3,
+          reasoning_removed: 3,
+          commentary_removed: 3,
+          records_before: 100,
+          records_after: 70,
+          estimated_tokens_before: 9000,
+          estimated_tokens_after: 3000,
+        },
+      });
+    }
+    if (path.startsWith("sessions/") && path.endsWith("/prune")) {
+      const item = model.sessions.find((session) => session.id === path.split("/")[1])!;
+      model.prunes.push(body);
+      const source = item.thread_id;
+      item.thread_id = "pruned-thread";
+      return route.fulfill({
+        json: {
+          session_id: item.id,
+          source_thread_id: source,
+          new_thread_id: "pruned-thread",
+          keep_turns: 10,
+          estimate_method: "response-item chars/4",
+          turns_total: 13,
+          turns_pruned: 3,
+          tool_pairs_removed: 3,
+          reasoning_removed: 3,
+          commentary_removed: 3,
+          records_before: 100,
+          records_after: 70,
+          estimated_tokens_before: 9000,
+          estimated_tokens_after: 3000,
         },
       });
     }
@@ -920,7 +981,7 @@ test("observer reconnect reuses cursor and deduplicates replayed events", async 
   const cursors: number[] = [];
   const row = {
     seq: 1,
-    source: "hook",
+    source: "hook" as const,
     session_id: "fixture-session",
     kind: "SessionStart",
     at: now,
@@ -1258,8 +1319,8 @@ test("agent stages reuse identity and selected providers are preflighted before 
   const plan = model.plans[0];
   expect(plan.agents).toHaveLength(2);
   expect(plan.agents.map((agent) => agent.selection)).toEqual([
-    { provider: "local-a", model: "model-a" },
-    { provider: "local-b", model: "model-b" },
+    { provider: "local-a", model: "model-a", effort: null },
+    { provider: "local-b", model: "model-b", effort: null },
   ]);
   expect(plan.assignments[2].agent_id).toBe(plan.assignments[0].agent_id);
   expect(plan.assignments[1].agent_id).not.toBe(plan.assignments[0].agent_id);
@@ -2484,8 +2545,9 @@ test("stale profile edits never overwrite a newer saved asset", async ({ page })
   expect(model.creations).toHaveLength(0);
 });
 
-
-test("mobile Stop events refresh authority and lead to explicit ledger reconciliation", async ({ page }) => {
+test("mobile Stop events refresh authority and lead to explicit ledger reconciliation", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const model = await fixture(page);
   model.interactiveEnabled = true;
@@ -2493,9 +2555,21 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
   await page.routeWebSocket("**/ws/v1/events", (socket) => {
     socket.onMessage(() => {
       socket.send(JSON.stringify({ events: [] }));
-      sendEvent = (kind, seq) => socket.send(JSON.stringify({ events: [{
-        seq, source: "buddy", kind, session_id: "native-cli", turn_id: "native-turn", at: now,
-      }] }));
+      sendEvent = (kind, seq) =>
+        socket.send(
+          JSON.stringify({
+            events: [
+              {
+                seq,
+                source: "buddy",
+                kind,
+                session_id: "native-cli",
+                turn_id: "native-turn",
+                at: now,
+              },
+            ],
+          }),
+        );
     });
   });
   await page.goto("/");
@@ -2514,12 +2588,15 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
     session_id: "native-cli",
     turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
-    observation_id: "live-stop-observation", context_digest: "fixture-digest",
+    observation_id: "live-stop-observation",
+    context_digest: "fixture-digest",
+    source: "hook" as const,
+    chain: 0,
   };
   model.stopInteractions = [target];
   sendEvent?.("interaction.opened", 1);
   await expect(page.getByTestId("stop-target")).toHaveValue(target.id);
-  await expect(page.getByTestId("stop-continue")).toBeDisabled();
+  await expect(page.getByTestId("stop-continue")).toBeEnabled();
   await page.getByTestId("stop-prompt").fill("Run the integration checks");
   await page.getByTestId("stop-continue").click();
   await expect(page.getByTestId("stop-empty")).toBeVisible();
@@ -2533,26 +2610,41 @@ test("mobile Stop events refresh authority and lead to explicit ledger reconcili
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByTestId("review-accept").click();
   await expect(page.getByTestId("stop-reconciliation")).toHaveCount(0);
-  expect(model.reviews).toEqual([{
-    id: "fixture-hook-claim", decision: "accepted", evidence: "Verified the CLI result locally",
-  }]);
+  expect(model.reviews).toEqual([
+    {
+      id: "fixture-hook-claim",
+      decision: "accepted",
+      evidence: "Verified the CLI result locally",
+    },
+  ]);
 });
 
-
-
-test("replayed Stop events cannot restore a closed window; Allow stop sends one decision", async ({ page }) => {
+test("replayed Stop events cannot restore a closed window; Allow stop sends one decision", async ({
+  page,
+}) => {
   const model = await fixture(page);
   model.interactiveEnabled = true;
   let connectionCount = 0;
   let disconnect: (() => void) | undefined;
   const target = {
-    id: "replay-stop", session_id: "native-cli", turn_id: "native-turn",
+    id: "replay-stop",
+    session_id: "native-cli",
+    turn_id: "native-turn",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
-    observation_id: "replay-stop-observation", context_digest: "fixture-digest",
+    observation_id: "replay-stop-observation",
+    context_digest: "fixture-digest",
+    source: "hook" as const,
+    chain: 0,
   };
   model.stopInteractions = [target];
-  const row = { seq: 1, source: "buddy", kind: "interaction.opened",
-    session_id: target.session_id, turn_id: target.turn_id, at: now };
+  const row = {
+    seq: 1,
+    source: "buddy",
+    kind: "interaction.opened",
+    session_id: target.session_id,
+    turn_id: target.turn_id,
+    at: now,
+  };
   await page.routeWebSocket("**/ws/v1/events", (socket) => {
     socket.onMessage(() => {
       connectionCount++;
@@ -2578,21 +2670,56 @@ test("replayed Stop events cannot restore a closed window; Allow stop sends one 
   expect(model.jobs).toHaveLength(0);
 });
 
-
-test("notification navigation requires operator authorization before exposing live controls", async ({ page }) => {
+test("App Server continuation window continues with the default prompt", async ({ page }) => {
   const model = await fixture(page);
   model.interactiveEnabled = true;
-  model.stopInteractions = [{
-    id: "push-stop", session_id: "native-cli", turn_id: "native-turn",
+  const target = {
+    id: "app-server-stop",
+    session_id: "thread-1",
+    turn_id: "turn-1",
     expires_at: new Date(Date.now() + 60_000).toISOString(),
-    observation_id: "push-stop-observation", context_digest: "fixture-digest",
-  }];
+    observation_id: "app-server-observation",
+    context_digest: "fixture-digest",
+    source: "app-server" as const,
+    chain: 1,
+  };
+  model.stopInteractions = [target];
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("nav-tasks").click();
+  await expect(page.getByTestId("stop-target")).toHaveValue(target.id);
+  await expect(page.getByTestId("stop-context-mismatch")).toHaveCount(0);
+  await expect(page.getByTestId("stop-continue")).toBeEnabled();
+  await page.getByTestId("stop-continue").click();
+  await expect(page.getByTestId("stop-empty")).toBeVisible();
+  expect(model.stopDecisions).toEqual([{ id: target.id, action: "continue", prompt: "" }]);
+});
+
+test("notification navigation requires operator authorization before exposing live controls", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.interactiveEnabled = true;
+  model.stopInteractions = [
+    {
+      id: "push-stop",
+      session_id: "native-cli",
+      turn_id: "native-turn",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      observation_id: "push-stop-observation",
+      context_digest: "fixture-digest",
+      source: "hook" as const,
+      chain: 0,
+    },
+  ];
   await page.goto("/");
   await page.getByTestId("nav-observer").click();
   await page.evaluate(() => {
-    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
-      data: { type: "buddy.notification" },
-    }));
+    navigator.serviceWorker.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "buddy.notification" },
+      }),
+    );
   });
   await expect(page.getByTestId("operator-token")).toBeVisible();
   await expect(page.getByTestId("stop-continue")).toHaveCount(0);
@@ -2600,14 +2727,15 @@ test("notification navigation requires operator authorization before exposing li
   await unlock(page);
   await page.getByTestId("nav-observer").click();
   await page.evaluate(() => {
-    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
-      data: { type: "buddy.notification" },
-    }));
+    navigator.serviceWorker.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "buddy.notification" },
+      }),
+    );
   });
   await expect(page.getByTestId("stop-target")).toHaveValue("push-stop");
   expect(model.stopDecisions).toHaveLength(0);
 });
-
 
 test("Stop context shows only the exact verified observation and blocks conflicting text", async ({
   page,
@@ -2640,11 +2768,13 @@ test("Stop context shows only the exact verified observation and blocks conflict
     expires_at: new Date(Date.now() + 60_000).toISOString(),
     observation_id: "verified-observation",
     context_digest: digest,
+    source: "hook" as const,
+    chain: 0,
   };
   const event = {
     seq: 1,
     id: target.observation_id,
-    source: "hook",
+    source: "hook" as const,
     kind: "Stop",
     session_id: target.session_id,
     turn_id: target.turn_id,
@@ -2652,7 +2782,10 @@ test("Stop context shows only the exact verified observation and blocks conflict
     last_assistant_message: text,
   };
   model.stopInteractions = [target];
-  publish?.([event, { ...event, seq: 2, id: "other-observation", last_assistant_message: "Other" }]);
+  publish?.([
+    event,
+    { ...event, seq: 2, id: "other-observation", last_assistant_message: "Other" },
+  ]);
   await expect(page.getByTestId("stop-context")).toBeVisible();
   // Exact runtime evidence, not cosmetic UI copy.
   expect((await page.getByTestId("stop-context").textContent())?.trim()).toBe(text);
@@ -2804,4 +2937,93 @@ test("failed turn shows bounded native error reason in conversation and task det
   const taskReason = page.getByTestId("task-failure-reason");
   await expect(taskReason).toBeVisible();
   await expect(taskReason).toContainText("Usage limit exceeded");
+});
+
+test("conversation composer switches model effort per turn and survives polling", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.modelsEnabled = true;
+  model.sessions.push({
+    ...chatSession(),
+    selection: { model: "model-a", provider: "local-a", effort: "low" },
+  });
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("open-conversation").click();
+  const composer = page.getByTestId("conversation-composer");
+  // Seeded once from the session default.
+  await expect(composer.getByTestId("model-provider")).toHaveValue("local-a");
+  await expect(composer.getByTestId("runtime-model")).toHaveValue("model-a");
+  await expect(composer.getByTestId("reasoning-effort")).toHaveValue("low");
+  await composer.getByTestId("reasoning-effort").selectOption("high");
+  // More than two operator poll cycles (2.5s) must not clobber the choice.
+  await page.waitForTimeout(5600);
+  await expect(composer.getByTestId("reasoning-effort")).toHaveValue("high");
+  await expect(composer.getByTestId("runtime-model")).toHaveValue("model-a");
+  await page.getByTestId("conversation-instruction").fill("Think harder this turn");
+  await page.getByTestId("conversation-send").click();
+  await expect.poll(() => model.submissions.length).toBe(1);
+  expect(model.submissions[0].selection).toEqual({
+    model: "model-a",
+    provider: "local-a",
+    effort: "high",
+  });
+  // The ledger entry shows what actually ran for that turn.
+  await page.getByTestId("history-refresh").click();
+  await expect(page.getByTestId("message-selection")).toContainText("model-a");
+  await expect(page.getByTestId("message-selection")).toContainText("high");
+  // Clearing runs one turn on native defaults.
+  await composer.getByTestId("reset-model-selection").click();
+  await page.getByTestId("conversation-instruction").fill("Native defaults this turn");
+  await page.getByTestId("conversation-send").click();
+  await expect.poll(() => model.submissions.length).toBe(2);
+  expect(model.submissions[1].selection).toEqual({});
+});
+
+test("pruning previews statistics, confirms with the previewed source and rebinds", async ({
+  page,
+}) => {
+  const model = await fixture(page);
+  model.sessions.push(chatSession());
+  await page.goto("/");
+  await page.getByTestId("operator-token").fill(credential);
+  await page.getByTestId("operator-unlock").click();
+  await page.getByTestId("nav-conversations").click();
+  await page.getByTestId("managed-thread-chat").getByTestId("open-conversation").click();
+  await page.getByTestId("prune-history").click();
+  await expect(page.getByTestId("prune-preview")).toBeVisible();
+  await expect(page.getByTestId("prune-stats")).toContainText("3");
+  await expect(page.getByTestId("prune-estimate")).toContainText("9000");
+  await page.getByTestId("prune-cancel").click();
+  await expect(page.getByTestId("prune-preview")).toHaveCount(0);
+  expect(model.prunes).toEqual([]);
+  await page.getByTestId("prune-history").click();
+  await expect(page.getByTestId("prune-preview")).toBeVisible();
+  await page.getByTestId("prune-confirm").click();
+  await expect(page.getByTestId("prune-preview")).toHaveCount(0);
+  expect(model.prunes).toEqual([{ source_thread_id: "primary-thread" }]);
+  await expect(page.getByTestId("conversation-workspace")).toContainText("pruned-thr");
+});
+
+test("settings shows codex version lock verdict and warns when unverified", async ({ page }) => {
+  const model = await fixture(page);
+  model.codexHealth = { version: "0.180.0", platform_os: "linux", verified: false, level: null };
+  await page.goto("/");
+  await page.getByTestId("connections").click();
+  const row = page.getByTestId("codex-version");
+  await expect(row).toBeVisible();
+  await expect(row).toContainText("0.180.0");
+  await expect(row).toContainText("unverified");
+  model.codexHealth = {
+    version: "0.164.0-alpha.9",
+    platform_os: "linux",
+    verified: true,
+    level: "live",
+  };
+  await page.getByTestId("check-backend").click();
+  await expect(row).toContainText("0.164.0-alpha.9");
+  await expect(row).toContainText("verified");
+  await expect(row).not.toContainText("unverified");
 });

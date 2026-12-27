@@ -8,6 +8,7 @@ from uuid import UUID
 from codex_buddy.clock import utcnow
 from codex_buddy.domain.composition import AssignmentMetadata, FailurePolicy
 from codex_buddy.domain.errors import InputError, JobConflict
+from codex_buddy.domain.events import TurnUsage
 from codex_buddy.domain.jobs import (
     EvidenceReader,
     HandoffRecord,
@@ -89,6 +90,9 @@ class Jobs:
                     old.completion_policy,
                     old.kind,
                     old.assignment,
+                    old.selection,
+                    old.continuation_of,
+                    old.continuation_chain,
                 ) != (
                     request.session,
                     request.transport,
@@ -100,6 +104,9 @@ class Jobs:
                     request.effective_completion_policy,
                     request.kind,
                     request.assignment,
+                    request.selection,
+                    request.continuation_of,
+                    request.continuation_chain,
                 ) or (request.due is not None and old.due != request.due.isoformat()):
                     raise JobConflict("Idempotency conflict")
                 result = project(old)
@@ -271,6 +278,14 @@ class Jobs:
         if not self.job_repository.revise(key, session, prompt, dependencies, assignment):
             raise JobConflict("Queued job changed during revision")
 
+    def job_for_turn(self, session: str, turn: str) -> JobRecord | None:
+        """Return the ledger job bound to one exact runtime turn."""
+        return self.job_repository.job_for_turn(session, turn)
+
+    def has_queued(self, session: str, transport: JobTransport) -> bool:
+        """Whether authorized work already waits for this session/channel."""
+        return self.job_repository.has_queued(session, transport)
+
     def hook_available(self, session: str, turn: str) -> bool:
         """Whether the ledger permits a new exact-predecessor Hook claim."""
         return not self.job_repository.session_busy(
@@ -363,6 +378,18 @@ class Jobs:
         with self.transaction():
             self.job_repository.record_error(session, turn, error_message, error_info)
 
+    def record_usage(self, session: str, turn: str, usage: TurnUsage) -> bool:
+        """Persist per-turn token usage; False when no turn result exists yet."""
+        with self.transaction():
+            return self.job_repository.record_usage(
+                session,
+                turn,
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.total_tokens,
+                usage.context_window,
+            )
+
     def completed(
         self,
         session: str,
@@ -370,6 +397,7 @@ class Jobs:
         status: str,
         error_message: str | None = None,
         error_info: str | None = None,
+        usage: TurnUsage | None = None,
     ) -> None:
         """Apply the first durable terminal notification under its completion policy."""
         with self.transaction():
@@ -380,6 +408,15 @@ class Jobs:
                 error_message,
                 error_info,
             )
+            if usage is not None:
+                self.job_repository.record_usage(
+                    session,
+                    turn,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.total_tokens,
+                    usage.context_window,
+                )
             self._finish(session, turn, *observed)
 
     def review(self, key: str, decision: JobState | str, evidence: str) -> dict[str, object]:

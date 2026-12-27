@@ -24,7 +24,7 @@ from codex_buddy.config import Config
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.errors import PolicyAuthorityError
-from codex_buddy.domain.events import Event, EventSource, TurnError
+from codex_buddy.domain.events import Event, EventSource, TurnError, TurnUsage
 from codex_buddy.domain.models import ModelSelection, runtime_params
 from codex_buddy.runtime.errors import (
     RpcError,
@@ -41,6 +41,7 @@ from codex_buddy.runtime.protocol import (
     verify_native_thread,
     verify_readonly_thread,
 )
+from codex_buddy.runtime.version_lock import parse_server_info
 from codex_buddy.wire import encode, project
 
 
@@ -80,6 +81,7 @@ class ThreadNotification:
     capture_text: bool
     error: TurnError | None = None
     will_retry: bool | None = None
+    usage: TurnUsage | None = None
 
 
 class NotificationSink(Protocol):
@@ -305,6 +307,11 @@ class Rpc:
                 if method == "error":
                     raw_error = p.get("error")
                 turn_error = TurnError.from_payload(raw_error)
+                usage = (
+                    TurnUsage.from_payload(p.get("tokenUsage"))
+                    if method == "thread/tokenUsage/updated"
+                    else None
+                )
                 will_retry = p.get("willRetry") if method == "error" else None
                 if will_retry not in (True, False):
                     will_retry = None
@@ -348,6 +355,7 @@ class Rpc:
                             capture_text=self.capture_text,
                             error=turn_error,
                             will_retry=will_retry,
+                            usage=usage,
                         )
                     )
                 if method == "turn/completed" and isinstance(turn_id, str):
@@ -389,18 +397,45 @@ class Rpc:
                 raise flush_failure
 
 
-async def initialize_connection(rpc: Rpc) -> None:
-    """Initialize a connection without requesting experimental capabilities."""
-    await rpc.request(
+async def initialize_connection(rpc: Rpc, cfg: Config) -> None:
+    """Initialize a connection without requesting experimental capabilities.
+
+    The response carries no version field; the Codex version embedded
+    in ``userAgent`` is parsed into the deployment version lock
+    (ADR-0009). Outside the verified set the connection still proceeds
+    — the lock warns, it does not block — but the warning is logged
+    once per distinct version and surfaced on the health payload.
+    """
+    result = await rpc.request(
         "initialize",
         {
             "clientInfo": {
                 "name": "codex_buddy",
                 "title": "Codex Buddy",
-                "version": "0.7.4",
+                "version": "0.7.9",
             }
         },
     )
+    state = getattr(cfg, "codex_version_state", None)
+    if state is None:
+        await rpc.notify("initialized", {})
+        return
+    assessment, warn = state.observe(
+        parse_server_info(result), getattr(cfg, "codex_verified_versions", ())
+    )
+    if warn:
+        log.warning(
+            "codex.version_unverified version=%s detail=%s",
+            assessment.info.version or "unknown",
+            "App Server version is outside the verified set; "
+            "run scripts/e2e_live.py, then extend codex_verified_versions",
+        )
+    else:
+        log.info(
+            "codex.version version=%s level=%s",
+            assessment.info.version,
+            assessment.level,
+        )
     await rpc.notify("initialized", {})
 
 
@@ -449,7 +484,7 @@ class RpcConnection:
                 request_timeout=self.cfg.request_timeout,
             )
             self.reader = asyncio.create_task(self.rpc.read())
-            await initialize_connection(self.rpc)
+            await initialize_connection(self.rpc, self.cfg)
         except BaseException:
             await self.close()
             raise
@@ -542,3 +577,21 @@ async def create_workspace_thread(
     finally:
         if not retained or not ready:
             await connection.close()
+
+
+async def verify_thread_resume(cfg: Config, thread_id: str) -> None:
+    """Prove the App Server can load one thread, without dispatching.
+
+    Used by rollout pruning before rebinding a session: the synthesized
+    rollout must resume under its new identity, or pruning fails closed
+    with the original binding untouched.
+    """
+    connection = RpcConnection(cfg, write_enabled=False)
+    try:
+        await connection.open()
+        result = await connection.rpc.request("thread/resume", {"threadId": thread_id})
+        thread = result.get("thread") if isinstance(result, dict) else None
+        if not isinstance(thread, dict) or thread.get("id") != thread_id:
+            raise RuntimeProtocolError("Resumed thread identity does not match")
+    finally:
+        await connection.close()

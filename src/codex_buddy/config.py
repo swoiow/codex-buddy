@@ -22,6 +22,7 @@ from codex_buddy.domain.workspaces import (
     decode_workspace_specs,
 )
 from codex_buddy.network import STOP_WAIT, LocalPorts, default_origins
+from codex_buddy.runtime.version_lock import CodexVersionState, validate_version_specs
 
 
 log = logging.getLogger(__name__)
@@ -68,6 +69,22 @@ class Config:
     # replace(); Config.load never reads this from TOML or the environment.
     execution_root: str = ""
     stop_wait_seconds: int = 0
+    # Terminal ledger rows older than this many days are pruned; 0 keeps
+    # everything. Open, verifying and uncertain rows are never pruned.
+    retention_days: int = 90
+    # Codex home holding sessions/ rollouts; empty resolves CODEX_HOME
+    # then ~/.codex. Only rollout pruning reads it (ADR-0007).
+    codex_home: str = ""
+    # Operator-declared verified Codex version prefixes, extending the
+    # built-in lock set (ADR-0009) after a local e2e pass.
+    codex_verified_versions: tuple[str, ...] = ()
+    # @AI/HUMAN: internal observed state, not a loadable setting (load()
+    # never sets it). Every App Server connection records its initialize
+    # version here; the health payload reads it. Must stay init=True:
+    # supervision binds execution_root via replace(), and an init=False
+    # field would be rebuilt fresh on the copy, so dispatch-path
+    # observations would never reach the health payload.
+    codex_version_state: CodexVersionState = field(repr=False, default_factory=CodexVersionState)
     drain_outbox: bool = False
     push_key_file: str = ""
     push_subject: str = ""
@@ -116,6 +133,15 @@ class Config:
             raise ConfigurationError(str(exc)) from exc
         override = os.getenv("BUDDY_MODEL_PROVIDERS")
         providers = declared if override is None else (override.split(",") if override else [])
+        declared_versions = settings.get("codex_verified_versions", [])
+        if not isinstance(declared_versions, list):
+            raise ConfigurationError("codex_verified_versions must be an array of version prefixes")
+        versions_override = os.getenv("BUDDY_CODEX_VERIFIED_VERSIONS")
+        verified_versions = (
+            declared_versions
+            if versions_override is None
+            else (versions_override.split(",") if versions_override else [])
+        )
         cfg = cls(
             database=str(setting("database", "data/buddy.sqlite3")),
             hook_token=str(setting("hook_token", "")),
@@ -140,6 +166,9 @@ class Config:
             model_providers=tuple(providers),
             role_prompts=load_role_prompts(doc.get("roles")),
             stop_wait_seconds=STOP_WAIT.convert(setting("stop_wait_seconds", 0)),
+            retention_days=int(setting("retention_days", 90)),
+            codex_home=str(setting("codex_home", "")),
+            codex_verified_versions=tuple(verified_versions),
             drain_outbox=parse_bool(setting("drain_outbox", False)),
             push_key_file=str(setting("push_key_file", "")),
             push_subject=str(setting("push_subject", "")),
@@ -206,6 +235,10 @@ class Config:
         validate_stop_wait(self.stop_wait_seconds)
         if self.stop_wait_seconds and not self.enable_write:
             raise ConfigurationError("Interactive Stop requires write mode")
+        if type(self.retention_days) is not int or not (
+            self.retention_days == 0 or 7 <= self.retention_days <= 3650
+        ):
+            raise ConfigurationError("Retention days must be 0 (keep all) or 7-3650")
         if bool(self.push_key_file) != bool(self.push_subject):
             raise ConfigurationError("Configure both Web Push key file and subject")
         if self.push_key_file and (
@@ -223,6 +256,10 @@ class Config:
             # deployment must not grow a second write surface via Slack.
             raise ConfigurationError("Slack decisions require write mode")
         validate_providers(self.model_providers)
+        try:
+            validate_version_specs(self.codex_verified_versions)
+        except ValueError as exc:
+            raise ConfigurationError(str(exc)) from exc
         catalog = self.workspace_catalog
         if catalog and (not self.enable_write or not self.app_server_url):
             raise ConfigurationError("Dynamic teams need explicit local workspaces and write mode")

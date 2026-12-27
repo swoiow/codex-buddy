@@ -91,6 +91,7 @@ class ManagedSessions:
             can_pause=state == "ready" and idle,
             can_resume=state == "paused" and recoverable and idle,
             can_retire=state in ("queued", "ready", "paused") and idle,
+            can_prune=state == "ready" and idle and recoverable and thread is not None,
         )
 
     def view(self, key: str, live: LiveThread | None = None) -> SessionView | None:
@@ -127,6 +128,13 @@ class ManagedSessions:
             and not row.recovery_error
             and self._allowed(row)
         )
+
+    def selection_for_thread(self, thread: str) -> ModelSelection | None:
+        """Read one eligible session's default selection for job inheritance."""
+        row = self.repository.by_thread(thread)
+        if row is None or row.state != "ready" or row.recovery_error:
+            raise SessionConflict("Session binding unavailable")
+        return self._resolve_selection(row)
 
     def binding_for_thread(self, thread: str) -> RuntimeBinding | None:
         """Read a reusable session binding without exposing credentials or paths to clients."""

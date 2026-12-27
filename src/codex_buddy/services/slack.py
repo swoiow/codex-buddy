@@ -198,8 +198,9 @@ class SlackNotifications:
             InteractionStatus.EXPIRED: "The window expired without a decision.",
             InteractionStatus.DISCONNECTED: "The native session disconnected.",
             InteractionStatus.FAILED: "The interaction window failed.",
+            InteractionStatus.CAPPED: "The continuation chain cap was reached.",
         }.get(status, "The interaction window closed.")
-        if await self._update(posted, "Codex Stop window closed", detail):
+        if await self._update(posted, "Codex continuation window closed", detail):
             self.interaction_posts.pop(interaction_id, None)
 
     def approval_requested(self, item: PendingApproval) -> None:

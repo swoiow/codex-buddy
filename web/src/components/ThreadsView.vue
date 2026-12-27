@@ -8,7 +8,7 @@ import ThreadControls from "./ThreadControls.vue";
 import { useOperatorStore } from "../stores/operator";
 import { useDraftStore } from "../stores/drafts";
 import { formatTime, shortId } from "../domain/jobs";
-import type { ManagedSession } from "../types/operator";
+import type { ManagedSession, PrunePreview } from "../types/operator";
 import StatusPill from "./StatusPill.vue";
 
 const props = defineProps<{ selected: string }>();
@@ -20,6 +20,8 @@ const draft = computed(() => drafts.threadCreate);
 const selectionReady = ref(!draft.value.selection);
 const showRetired = ref(false);
 const creating = ref(false);
+const pruneState = ref<PrunePreview | null>(null);
+const pruning = ref(false);
 const mobileList = ref(!props.selected);
 const workspaces = computed(() => operator.capabilities?.workspaces ?? []);
 const visible = computed(() =>
@@ -89,6 +91,33 @@ async function create(): Promise<void> {
   if (result && drafts.epoch === sentEpoch) {
     if (draft.value.name === sentName) draft.value.name = "";
     open(result.id);
+  }
+}
+async function previewPrune(item: ManagedSession): Promise<void> {
+  if (!operator.canMutate || !item.can_prune || pruning.value) return;
+  pruning.value = true;
+  try {
+    pruneState.value = await operator.prunePreview(item.id);
+  } catch {
+    pruneState.value = null;
+  } finally {
+    pruning.value = false;
+  }
+}
+async function confirmPrune(item: ManagedSession): Promise<void> {
+  const preview = pruneState.value;
+  if (!preview || preview.session_id !== item.id || pruning.value) return;
+  pruning.value = true;
+  try {
+    const result = await operator.mutate<PrunePreview>(
+      "sessions/" + encodeURIComponent(item.id) + "/prune",
+      { source_thread_id: preview.source_thread_id },
+      t("conversations.threads.prunedNotice"),
+      t("conversations.threads.threadReference", { id: item.id }),
+    );
+    if (result) pruneState.value = null;
+  } finally {
+    pruning.value = false;
   }
 }
 async function lifecycle(
@@ -301,6 +330,64 @@ async function lifecycle(
         <p v-if="current.state === 'uncertain'" class="alert">
           {{ $t("conversations.threads.creationUncertain") }}
         </p>
+        <div v-if="current.can_prune" class="flex flex-wrap gap-2">
+          <button
+            class="btn text-xs"
+            data-testid="prune-history"
+            :disabled="!operator.canMutate || pruning"
+            @click="previewPrune(current)"
+          >
+            {{ $t("conversations.threads.pruneHistory") }}
+          </button>
+        </div>
+        <section
+          v-if="pruneState && pruneState.session_id === current.id"
+          class="panel grid gap-2"
+          data-testid="prune-preview"
+        >
+          <h4 class="font-semibold">{{ $t("conversations.threads.pruneTitle") }}</h4>
+          <p class="help">
+            {{ $t("conversations.threads.pruneHelp", { keep: pruneState.keep_turns }) }}
+          </p>
+          <p class="help" data-testid="prune-stats">
+            {{
+              $t("conversations.threads.pruneStats", {
+                pruned: pruneState.turns_pruned,
+                total: pruneState.turns_total,
+                tools: pruneState.tool_pairs_removed,
+                reasoning: pruneState.reasoning_removed,
+                commentary: pruneState.commentary_removed,
+              })
+            }}
+          </p>
+          <p class="help" data-testid="prune-estimate">
+            {{
+              $t("conversations.threads.pruneEstimate", {
+                before: pruneState.estimated_tokens_before,
+                after: pruneState.estimated_tokens_after,
+                method: pruneState.estimate_method,
+              })
+            }}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              class="btn btn-primary text-xs"
+              data-testid="prune-confirm"
+              :disabled="!operator.canMutate || pruning"
+              @click="confirmPrune(current)"
+            >
+              {{ $t("conversations.threads.pruneConfirm") }}
+            </button>
+            <button
+              class="btn text-xs"
+              data-testid="prune-cancel"
+              :disabled="pruning"
+              @click="pruneState = null"
+            >
+              {{ $t("conversations.threads.pruneCancel") }}
+            </button>
+          </div>
+        </section>
         <p v-if="!current.thread_id" class="help" data-testid="conversation-preparing">
           {{ $t("conversations.threads.preparing") }}
         </p>

@@ -9,21 +9,27 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5, uuid7
 
 import pytest
 
+from codex_buddy.domain.composition import CompletionPolicy
 from codex_buddy.domain.errors import InteractionError
 from codex_buddy.domain.events import Event, EventSource
 from codex_buddy.domain.interaction import (
+    DEFAULT_CONTINUATION_PROMPT,
     InteractionAction,
     InteractionConflict,
     InteractionDecision,
     InteractionEvent,
+    InteractionSource,
     InteractionStatus,
 )
-from codex_buddy.domain.jobs import JobRequest, JobState, JobTransport
+from codex_buddy.domain.jobs import JobRecord, JobRequest, JobState, JobTransport
+from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.push import notice_for
 from codex_buddy.domain.roles import DEFAULT_ROLE_PROMPTS
-from codex_buddy.domain.stop import StopDisposition, StopSignal
+from codex_buddy.domain.stop import MAX_CONTINUATION_CHAIN, StopDisposition, StopSignal
+from codex_buddy.runtime.rpc import ThreadNotification
 from codex_buddy.services.interaction import MAX_ACTIVE_WINDOWS, LiveStop, StopInteractions
 from codex_buddy.services.jobs import Jobs
+from codex_buddy.services.supervision import ThreadNotificationSink
 from codex_buddy.storage.database import Database
 from codex_buddy.storage.errors import StorageConstraintError, StorageError
 
@@ -667,5 +673,213 @@ def test_failing_enqueue_listener_never_fails_the_enqueue() -> None:
             JobRequest(id=uuid4(), session="cli", prompt="Durable despite observer")
         )
         assert jobs.get_record(UUID(queued["id"])) is not None
+    finally:
+        store.close()
+
+
+def completed_app_server_job(
+    store: Database,
+    jobs: Jobs,
+    *,
+    session: str = "thread",
+    turn: str = "turn-1",
+    status: str = "completed",
+    policy: CompletionPolicy = CompletionPolicy.RUNTIME_COMPLETED,
+    chain: int = 0,
+) -> tuple[JobRecord, Event]:
+    """Ledger one Buddy-dispatched turn at its terminal state."""
+    request = JobRequest(
+        id=uuid7(),
+        session=session,
+        prompt="Do the work",
+        completion_policy=policy,
+        selection=ModelSelection(model="m1", provider="p1", effort="low"),
+        continuation_of=uuid7() if chain else None,
+        continuation_chain=chain,
+    )
+    jobs.enqueue(request)
+    claimed = jobs.claim(session, JobTransport.APP_SERVER)
+    assert claimed is not None and claimed.id == request.id
+    jobs.bind(str(request.id), turn)
+    jobs.completed(session, turn, status)
+    event = Event(
+        id=uuid7(),
+        source=EventSource.APP_SERVER,
+        kind="turn/completed",
+        session_id=session,
+        turn_id=turn,
+        at=datetime.now(UTC).isoformat(),
+        status=status,
+    )
+    store.events.append(event)
+    parent = jobs.get_record(request.id)
+    assert parent is not None
+    return parent, event
+
+
+def test_app_server_window_continue_enqueues_linked_job():
+    asyncio.run(run_app_server_continue())
+
+
+async def run_app_server_continue():
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS, stop_wait_seconds=60)
+        parent, event = completed_app_server_job(store, jobs)
+        assert parent.state is JobState.ACCEPTED
+        waiting = asyncio.create_task(service.wait_app_server(event, 5))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        assert window.source is InteractionSource.APP_SERVER
+        assert window.chain == 0
+        # Empty prompt sends the canonical default, like a Slack button.
+        service.decide(InteractionDecision(id=window.id, action=InteractionAction.CONTINUE))
+        assert await waiting is True
+        rows = [jobs.get_record(UUID(row["id"])) for row in jobs.list()]
+        (child,) = [row for row in rows if row is not None and row.id != parent.id]
+        assert child.transport is JobTransport.APP_SERVER
+        assert child.state is JobState.QUEUED
+        assert child.prompt == DEFAULT_CONTINUATION_PROMPT
+        assert child.continuation_of == parent.id
+        assert child.continuation_chain == 1
+        assert child.selection == parent.selection
+        assert child.completion_policy is parent.completion_policy
+        assert not service.pending()
+        assert store.events.read_records()[-1].event.status == InteractionStatus.CLAIMED
+        # The same turn never opens a second window.
+        assert await service.wait_app_server(event, 1) is False
+    finally:
+        store.close()
+
+
+def test_app_server_window_timeout_and_stop_create_no_job():
+    asyncio.run(run_app_server_timeout_stop())
+
+
+async def run_app_server_timeout_stop():
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        _parent, event = completed_app_server_job(store, jobs)
+        assert await service.wait_app_server(event, 0.05) is True
+        assert len(jobs.list()) == 1
+        assert store.events.read_records()[-1].event.status == InteractionStatus.EXPIRED
+
+        _parent2, event2 = completed_app_server_job(store, jobs, turn="turn-2")
+        waiting = asyncio.create_task(service.wait_app_server(event2, 5))
+        await asyncio.sleep(0)
+        (window,) = service.pending()
+        service.decide(InteractionDecision(id=window.id, action=InteractionAction.STOP))
+        assert await waiting is True
+        assert len(jobs.list()) == 2
+        assert store.events.read_records()[-1].event.status == InteractionStatus.STOPPED
+    finally:
+        store.close()
+
+
+def test_app_server_window_rejects_ineligible_turns():
+    asyncio.run(run_app_server_ineligible())
+
+
+async def run_app_server_ineligible():
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        # Failed and interrupted turns keep their error surface.
+        for turn, status in (("turn-f", "failed"), ("turn-i", "interrupted")):
+            _p, event = completed_app_server_job(
+                store, jobs, session=f"s-{turn}", turn=turn, status=status
+            )
+            assert await service.wait_app_server(event, 1) is False
+        # Manual-review turns are verifying: review is the operator gate.
+        parent, event = completed_app_server_job(
+            store, jobs, session="s-manual", turn="turn-m", policy=CompletionPolicy.MANUAL
+        )
+        assert parent.state is JobState.VERIFYING
+        assert await service.wait_app_server(event, 1) is False
+        # Already-queued authorized work wins without a window.
+        _p, event = completed_app_server_job(store, jobs, session="s-queued", turn="turn-q")
+        jobs.enqueue(JobRequest(id=uuid7(), session="s-queued", prompt="Next already"))
+        assert await service.wait_app_server(event, 1) is False
+        assert not service.pending()
+    finally:
+        store.close()
+
+
+def test_app_server_chain_cap_closes_with_reason():
+    asyncio.run(run_app_server_cap())
+
+
+async def run_app_server_cap():
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        _parent, event = completed_app_server_job(store, jobs, chain=MAX_CONTINUATION_CHAIN)
+        assert await service.wait_app_server(event, 1) is False
+        assert not service.pending()
+        assert len(jobs.list()) == 1
+        closed = store.events.read_records()[-1].event
+        assert closed.kind == InteractionEvent.CLOSED
+        assert closed.status == InteractionStatus.CAPPED
+    finally:
+        store.close()
+
+
+def test_no_double_window_across_transports():
+    asyncio.run(run_no_double_window())
+
+
+async def run_no_double_window():
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        seed_prior(store, "thread")
+        service = StopInteractions(jobs, store.events, DEFAULT_ROLE_PROMPTS)
+        _parent, event = completed_app_server_job(store, jobs)
+        waiting = asyncio.create_task(service.wait_app_server(event, 5))
+        await asyncio.sleep(0)
+        assert len(service.pending()) == 1
+        # A native Stop for the same exact turn gets no second window.
+        signal = StopSignal(session_id="thread", turn_id="turn-1", already_continued=False)
+        reply = await service.wait(signal, 1, observation=stop_observation(signal))
+        assert reply.disposition is StopDisposition.ALLOW
+        assert len(service.pending()) == 1
+        (window,) = service.pending()
+        service.decide(InteractionDecision(id=window.id, action=InteractionAction.STOP))
+        assert await waiting is True
+    finally:
+        store.close()
+
+
+def test_sink_signals_only_completed_turns():
+    store = Database(":memory:")
+    try:
+        jobs = Jobs(store)
+        seen: list[Event] = []
+        sink = ThreadNotificationSink(store.events, jobs, None, seen.append)
+        for status in ("completed", "failed", "interrupted", "unknown"):
+            event = Event(
+                id=uuid7(),
+                source=EventSource.APP_SERVER,
+                kind="turn/completed",
+                session_id="thread",
+                turn_id=f"turn-{status}",
+                at=datetime.now(UTC).isoformat(),
+                status=status,
+            )
+            sink(
+                ThreadNotification(
+                    method="turn/completed",
+                    event=event,
+                    turn_id=event.turn_id,
+                    status=status,
+                    capture_text=False,
+                )
+            )
+        assert [event.status for event in seen] == ["completed"]
     finally:
         store.close()

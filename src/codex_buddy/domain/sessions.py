@@ -120,6 +120,7 @@ class SessionView:
     can_pause: bool
     can_resume: bool
     can_retire: bool
+    can_prune: bool = False
 
     def permits(self, action: SessionAction) -> bool:
         """Resolve lifecycle authority without deriving dynamic field names."""

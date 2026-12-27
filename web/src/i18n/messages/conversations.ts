@@ -46,6 +46,16 @@ export const en = {
         "Preparing the conversation. Sending becomes available once the thread is allocated.",
       controlActiveTurn: "Control the active turn",
       selectOrCreate: "Select a conversation or create one to begin.",
+      pruneHistory: "Prune history",
+      pruneTitle: "Prune conversation history",
+      pruneHelp:
+        "Keeps the latest {keep} turns untouched. In older turns, tool calls and outputs, reasoning and commentary are removed; your messages and final replies stay. A new thread is created and the original is preserved.",
+      pruneStats:
+        "{pruned} of {total} turns pruned · {tools} tool pairs, {reasoning} reasoning, {commentary} commentary removed",
+      pruneEstimate: "Estimated context {before} → {after} tokens ({method}; estimate only)",
+      pruneConfirm: "Prune and switch thread",
+      pruneCancel: "Cancel",
+      prunedNotice: "History pruned; conversation now runs on the new thread.",
     },
     composer: {
       messageLabel: "Message",
@@ -132,6 +142,13 @@ export const en = {
       clearSelection: "Clear explicit selection",
       explicitHelp:
         "Explicit selections are retained for the new thread. Catalog membership does not prove inference access.",
+      effort: "Reasoning effort",
+      effortInherit: "Inherit configured default",
+      effortDefault: "Inherit default ({effort})",
+      perTurnHelp:
+        "Applies to the next message only; the conversation default is unchanged. Clear the selection to run one turn on native defaults.",
+      turnSelection: "{model} · effort {effort}",
+      turnModel: "{model}",
     },
     facts: {
       reference: "MCP fact · {provider}/{tool} · {retrievedAt} · SHA-256 {sha256}",
@@ -257,6 +274,16 @@ export const zhCN: typeof en = {
       preparing: "正在准备对话。thread 分配完成后即可发送。",
       controlActiveTurn: "控制当前活跃的 turn",
       selectOrCreate: "选择一个对话或创建一个新对话以开始。",
+      pruneHistory: "剪枝历史",
+      pruneTitle: "剪枝对话历史",
+      pruneHelp:
+        "最近 {keep} 轮保持原样；更早的轮次删除工具调用与输出、reasoning 和中间 commentary，保留你的消息与最终回复。将创建新 thread，原 thread 保留。",
+      pruneStats:
+        "剪枝 {pruned}/{total} 轮 · 删除 {tools} 对工具调用、{reasoning} 条 reasoning、{commentary} 条 commentary",
+      pruneEstimate: "估计上下文 {before} → {after} tokens（{method}；仅为估计）",
+      pruneConfirm: "剪枝并切换 thread",
+      pruneCancel: "取消",
+      prunedNotice: "历史已剪枝；对话已切换到新 thread。",
     },
     composer: {
       messageLabel: "消息",
@@ -336,6 +363,12 @@ export const zhCN: typeof en = {
       discover: "发现",
       clearSelection: "清除显式选择",
       explicitHelp: "显式选择将为新 thread 保留。目录中存在该模型并不证明有推理访问权限。",
+      effort: "推理强度",
+      effortInherit: "继承已配置的默认值",
+      effortDefault: "继承默认值（{effort}）",
+      perTurnHelp: "仅应用于下一条消息；对话默认值不变。清除选择可让这一轮使用 native 默认值。",
+      turnSelection: "{model} · 推理强度 {effort}",
+      turnModel: "{model}",
     },
     facts: {
       reference: "MCP 事实 · {provider}/{tool} · {retrievedAt} · SHA-256 {sha256}",

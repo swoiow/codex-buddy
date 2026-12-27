@@ -16,10 +16,11 @@ from uuid import UUID
 
 from codex_buddy.domain.approval import ApprovalDecision, ApprovalMethod, ApprovalRequest
 from codex_buddy.domain.errors import DomainError, ErrorSemantics, FailureKind, RecoveryPolicy
-from codex_buddy.domain.interaction import InteractionAction
+from codex_buddy.domain.interaction import DEFAULT_CONTINUATION_PROMPT, InteractionAction
 
 
-CONTINUE_PROMPT = "Continue with the current task."
+# The button prompt is the canonical default continuation prompt.
+CONTINUE_PROMPT = DEFAULT_CONTINUATION_PROMPT
 MAX_SLACK_USERS = 32
 _CHANNEL = re.compile(r"[CG][A-Z0-9]{2,31}")
 _USER = re.compile(r"[UW][A-Z0-9]{2,31}")
@@ -252,10 +253,7 @@ def decode_callback(payload: object) -> SlackCallback | None:
 
 
 def _binding(
-    kind: SlackDecisionKind,
-    action: str,
-    identity: UUID,
-    digest: str,
+    kind: SlackDecisionKind, action: str, identity: UUID, digest: str
 ) -> SlackDecisionBinding:
     return SlackDecisionBinding(kind=kind, action=action, id=identity, digest=digest)
 
@@ -297,12 +295,12 @@ def interaction_message(
     Continue carries the fixed CONTINUE_PROMPT: a button cannot collect a
     free-text prompt, so the message states exactly what Continue sends.
     """
-    text = f"[{node_name}] Codex is waiting at Stop."
+    text = f"[{node_name}] Codex is waiting for a continuation decision."
     return SlackMessage(
         text=text,
         blocks=(
             _section(
-                f"*[{_escape(node_name)}] Codex is waiting at Stop*\n"
+                f"*[{_escape(node_name)}] Codex is waiting for a continuation decision*\n"
                 f"Session `{_escape(session_id[:64])}` · expires {expires_at}\n"
                 f"Continue sends: “{CONTINUE_PROMPT}”"
             ),

@@ -105,6 +105,49 @@ class TurnError:
         return cls(message=message, info=_safe_error_info(value.get("codexErrorInfo")))
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TurnUsage:
+    """Per-turn token usage from thread/tokenUsage/updated.
+
+    ``input_tokens``/``output_tokens`` describe the turn's last model
+    response, so input against ``context_window`` is context occupancy;
+    ``total_tokens`` is cumulative thread usage at that point. Recorded
+    now so a future context-threshold compaction trigger has its signal;
+    nothing acts on it yet.
+    """
+
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    context_window: int | None = None
+
+    @classmethod
+    def from_payload(cls, value: object) -> "TurnUsage | None":
+        """Decode tokenUsage defensively; malformed shapes yield None."""
+        if not isinstance(value, dict):
+            return None
+        last, total = value.get("last"), value.get("total")
+        if not isinstance(last, dict) or not isinstance(total, dict):
+            return None
+
+        def count(source: dict, key: str) -> int | None:
+            number = source.get(key)
+            return number if type(number) is int and 0 <= number <= 10**12 else None
+
+        input_tokens = count(last, "inputTokens")
+        output_tokens = count(last, "outputTokens")
+        total_tokens = count(total, "totalTokens")
+        if input_tokens is None or output_tokens is None or total_tokens is None:
+            return None
+        window = value.get("modelContextWindow")
+        return cls(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+            context_window=window if type(window) is int and 0 < window <= 10**9 else None,
+        )
+
+
 class EventSource(StrEnum):
     """Origin of an observed event."""
 

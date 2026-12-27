@@ -4,10 +4,10 @@
     "pinia": "^4.1",
     "tailwindcss": "^4.3",
     "vue": "^3.5",
-    "vue-i18n": "^11.4"
+    "vue-i18n": "^11.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66",
     "@types/node": "^24",
     "@vitejs/plugin-vue": "^6.1",
     "prettier": "^3",
@@ -23,8 +23,8 @@
   "scripts": {
     "build": "npm run typecheck && vite build",
     "dev": "vite",
-    "format": "prettier --write \"src/**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
+    "format": "prettier --write \"../**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
+    "format:check": "prettier --check \"../**/*.{ts,vue,css}\" \"*.{ts,json,html}\"",
     "preview": "vite preview",
     "test:browser": "playwright test",
     "test:browser:integration": "playwright test --config playwright.integration.config.ts",

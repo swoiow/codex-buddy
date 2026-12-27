@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from cells import json
@@ -312,3 +312,231 @@ def test_role_prompt_override_errors_are_plain_value_errors():
     with pytest.raises(ValueError) as caught:
         load_role_prompts({"operator": "  "})
     assert not isinstance(caught.value, CompositionError)
+
+
+def test_catalog_effort_projection_and_authorization():
+    async def scenario():
+        async def request(_method, _params):
+            return {
+                "data": [
+                    {
+                        "model": "reasoner",
+                        "supportedReasoningEfforts": [
+                            {"reasoningEffort": "low", "description": "fast"},
+                            {"reasoningEffort": "high"},
+                            {"reasoningEffort": "high"},
+                            {"reasoningEffort": "not a token!"},
+                            {"unexpected": True},
+                            42,
+                        ],
+                        "defaultReasoningEffort": "high",
+                    },
+                    {"model": "plain"},
+                    {
+                        "model": "malformed",
+                        "supportedReasoningEfforts": "high",
+                        "defaultReasoningEffort": {"level": "high"},
+                    },
+                ],
+                "nextCursor": None,
+            }
+
+        entries = {item.model: item for item in await read_models(request, None)}
+        assert entries["reasoner"].efforts == ("low", "high")
+        assert entries["reasoner"].default_effort == "high"
+        assert entries["plain"].efforts == ()
+        assert entries["plain"].default_effort is None
+        assert entries["malformed"].efforts == ()
+        assert entries["malformed"].default_effort is None
+
+        async def discover(_provider):
+            return tuple(entries.values())
+
+        catalog = ModelCatalog((), discover, ttl=60)
+        await catalog.list(None)
+        catalog.authorize(ModelSelection(model="reasoner", provider=None, effort="low"))
+        catalog.authorize(ModelSelection(model="reasoner", provider=None))
+        with pytest.raises(ValueError):
+            catalog.authorize(ModelSelection(model="reasoner", provider=None, effort="xhigh"))
+        with pytest.raises(ValueError):
+            catalog.authorize(ModelSelection(model="plain", provider=None, effort="low"))
+
+    asyncio.run(scenario())
+
+
+def test_selection_payload_effort_roundtrip_and_legacy_decode():
+    selected = ModelSelection(model="m", provider="p", effort="high")
+    assert ModelSelection.from_payload(project(selected)) == selected
+    legacy = ModelSelection.from_payload({"model": "m", "provider": "p"})
+    assert legacy == ModelSelection(model="m", provider="p", effort=None)
+    assert selected.turn_params() == {"model": "m", "effort": "high"}
+    assert legacy.turn_params() == {"model": "m"}
+    # Effort never leaks into thread-level params or its confirmation.
+    assert "effort" not in selected.runtime_params()
+    with pytest.raises(ValueError):
+        ModelSelection.from_payload({"model": "m", "provider": "p", "effort": "not a token!"})
+    with pytest.raises(ValueError):
+        ModelSelection.from_payload({"model": "m", "provider": "p", "effort": "high", "x": 1})
+
+
+def test_job_selection_persistence_and_standalone_inheritance(tmp_path):
+    root = str(tmp_path.resolve())
+    catalog = {"p": WorkspaceSpec(id="p", path=root, label="Project")}
+    url = "ws://127.0.0.1:32008"
+    session_selection = ModelSelection(model="model-a", provider="a", effort="low")
+    store = Database(str(tmp_path / "jobs.db"))
+    try:
+        jobs = Jobs(store)
+        TurnEvidence(store)
+        provision = ThreadProvisioning(store, jobs, (), catalog, url, ("a",))
+        session_id = str(uuid4())
+        provision.enqueue_session(
+            SessionCreateRequest.from_payload(
+                {
+                    "id": session_id,
+                    "name": "chat",
+                    "workspace_id": "p",
+                    "selection": project(session_selection),
+                }
+            )
+        )
+
+        async def create(_path, _selection):
+            return "thread-chat"
+
+        asyncio.run(provision.advance({root}, create))
+
+        def submit(payload):
+            return provision.enqueue_standalone(
+                JobRequest.from_payload(payload),
+                workflow_declared=False,
+                managed_threads=(),
+                role_threads={},
+            )
+
+        inherited = submit({"id": str(uuid4()), "session": "thread-chat", "prompt": "inherit"})
+        assert inherited["selection"] == {
+            "model": "model-a",
+            "provider": "a",
+            "effort": "low",
+        }
+        override = submit(
+            {
+                "id": str(uuid4()),
+                "session": "thread-chat",
+                "prompt": "override",
+                "selection": {"model": "model-b", "provider": "a", "effort": "high"},
+            }
+        )
+        assert override["selection"]["effort"] == "high"
+        native = submit(
+            {
+                "id": str(uuid4()),
+                "session": "thread-chat",
+                "prompt": "native",
+                "selection": {},
+            }
+        )
+        assert native["selection"] == {}
+        # Idempotent replay of the same override is accepted; a changed
+        # selection under the same identity conflicts.
+        replay = {
+            "id": override["id"],
+            "session": "thread-chat",
+            "prompt": "override",
+            "selection": {"model": "model-b", "provider": "a", "effort": "high"},
+        }
+        assert submit(replay)["id"] == override["id"]
+        with pytest.raises(ValueError):
+            submit({**replay, "selection": {}})
+        record = jobs.get_record(UUID(override["id"]))
+        assert record.selection == ModelSelection(model="model-b", provider="a", effort="high")
+        assert record.effective_selection(session_selection) == record.selection
+        assert jobs.get_record(UUID(native["id"])).effective_selection(session_selection) is None
+    finally:
+        store.close()
+
+
+def test_dispatch_sends_job_model_and_effort(tmp_path):
+    async def scenario():
+        responses = []
+
+        async def handler(ws):
+            async for raw in ws:
+                frame = json.loads(raw)
+                if "id" not in frame:
+                    continue
+                method, params = frame["method"], frame["params"]
+                responses.append((method, params))
+                result = {}
+                if method in ("thread/start", "thread/resume"):
+                    result = {
+                        "thread": {"id": "owned", "status": {"type": "idle"}},
+                        "model": params.get("model", "native"),
+                        "modelProvider": params.get("modelProvider", "native"),
+                        "approvalPolicy": "never",
+                        "sandbox": {"type": "readOnly", "networkAccess": False},
+                    }
+                if method == "turn/start":
+                    result = {"turn": {"id": "turn-1"}}
+                await ws.send(encode({"id": frame["id"], "result": result}))
+
+        async with serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = SimpleNamespace(
+                app_server_url=f"ws://127.0.0.1:{port}",
+                request_timeout=2,
+                runtime_root=str(tmp_path),
+                thread_id="owned",
+                capture_text=False,
+                enable_write=True,
+                role_prompts={"operator": "Operate."},
+            )
+            store = Database(":memory:")
+            try:
+                jobs = Jobs(store)
+                jobs.enqueue(
+                    JobRequest.from_payload(
+                        {
+                            "id": str(uuid4()),
+                            "session": "owned",
+                            "prompt": "think harder",
+                            "selection": {
+                                "model": "model-b",
+                                "provider": "a",
+                                "effort": "high",
+                            },
+                        }
+                    )
+                )
+
+                class Context:
+                    stopping = False
+
+                    async def wait_or_stop(self, delay):
+                        await asyncio.sleep(min(delay, 0.01))
+
+                task = asyncio.create_task(
+                    run_connection(
+                        Context(),
+                        cfg,
+                        store.events,
+                        jobs,
+                        mode=ExecutionMode.READ_ONLY,
+                        selection=ModelSelection(model="model-a", provider="a", effort="low"),
+                    )
+                )
+                for _ in range(100):
+                    if any(method == "turn/start" for method, _ in responses):
+                        break
+                    await asyncio.sleep(0.05)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                turn = next(params for method, params in responses if method == "turn/start")
+                assert turn["model"] == "model-b"
+                assert turn["effort"] == "high"
+            finally:
+                store.close()
+
+    asyncio.run(scenario())

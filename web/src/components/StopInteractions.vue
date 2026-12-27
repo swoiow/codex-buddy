@@ -41,7 +41,8 @@ watch(
     onCleanup(() => (current = false));
     response.value = "";
     contextState.value = "unavailable";
-    if (!window || !event || capture !== true || status !== "ready") return;
+    if (!window || window.source !== "hook" || !event || capture !== true || status !== "ready")
+      return;
     if (
       event.source !== "hook" ||
       event.kind !== "Stop" ||
@@ -87,11 +88,7 @@ onUnmounted(() => clearInterval(timer));
 
 async function decide(item: StopInteraction, action: "continue" | "stop") {
   if (!allowed.value || target.value?.id !== item.id) return;
-  if (
-    action === "continue" &&
-    (!canContinue.value || !prompt.value.trim() || prompt.value.trim().length > 16000)
-  )
-    return;
+  if (action === "continue" && (!canContinue.value || prompt.value.trim().length > 16000)) return;
   const result = await operator.mutate(
     "stop/decide",
     { id: item.id, action, ...(action === "continue" ? { prompt: prompt.value.trim() } : {}) },
@@ -130,7 +127,8 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
         {{ $t("tasks.stop.sessionTurn") }}
         <select v-model="selected" data-testid="stop-target" :disabled="!operator.canMutate">
           <option v-for="item in active" :key="item.id" :value="item.id">
-            {{ item.session_id.slice(0, 12) }} / {{ item.turn_id.slice(0, 12) }}
+            {{ item.source }} · {{ item.session_id.slice(0, 12) }} /
+            {{ item.turn_id.slice(0, 12) }}
           </option>
         </select>
       </label>
@@ -159,7 +157,7 @@ async function decide(item: StopInteraction, action: "continue" | "stop") {
         <button
           class="btn btn-primary"
           data-testid="stop-continue"
-          :disabled="!canContinue || !prompt.trim()"
+          :disabled="!canContinue"
           @click="decide(target, 'continue')"
         >
           {{ $t("tasks.stop.continue") }}

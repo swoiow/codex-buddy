@@ -11,14 +11,16 @@ from codex_buddy.runtime.errors import RuntimeProtocolError
 # Source: supplied Codex WebSocket API inventory, 2026-12-02.
 # A stable protocol method is not automatically an authorized Buddy capability.
 SESSION_REQUESTS = frozenset({"initialize", "thread/resume"})
-READ_REQUESTS = frozenset({"thread/items/list", "model/list"})
+# thread/read is authorized for orphan reconciliation only: proving an
+# allocated-but-unowned thread still exists or is gone. It is read-only
+# and never used to adopt a thread into a binding.
+READ_REQUESTS = frozenset({"thread/items/list", "model/list", "thread/read"})
 WRITE_REQUESTS = frozenset({"thread/start", "turn/start", "turn/steer", "turn/interrupt"})
 READ_CANDIDATES = frozenset(
     {
         "server/diagnostics",
         "thread/list",
         "thread/loaded/list",
-        "thread/read",
         "thread/turns/list",
         "thread/goal/get",
         "hooks/list",

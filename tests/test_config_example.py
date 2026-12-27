@@ -19,7 +19,7 @@ CONFIG_DOC = ROOT / "docs" / "configuration.md"
 # the classification test until it is declared loadable, table-backed or
 # internal; a new load() setting fails the documentation test until the
 # example mentions it.
-INTERNAL_FIELDS = {"execution_root", "workspace_catalog"}
+INTERNAL_FIELDS = {"execution_root", "workspace_catalog", "codex_version_state"}
 TABLE_FIELDS = {
     "schedules": "schedules",
     "role_threads": "role_threads",

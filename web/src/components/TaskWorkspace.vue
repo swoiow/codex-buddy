@@ -134,7 +134,7 @@ const counts = computed(() => ({
 }));
 </script>
 <template>
-  <section class="grid gap-4 min-w-0">
+  <section class="grid gap-4 min-w-0 content-start">
     <div class="grid grid-cols-3 gap-2 sm:gap-3">
       <div
         v-for="item in [

@@ -15,6 +15,7 @@ import type {
   ModelSelection,
   Provider,
   Profile,
+  PrunePreview,
   RevisionSnapshot,
   TeamWorkflow,
   StopInteraction,
@@ -199,7 +200,9 @@ export const useOperatorStore = defineStore("operator", () => {
       ];
       const catalogs = new Map<string | null, ModelCatalog>();
       for (const selection of selections) {
-        if (!selection) continue;
+        // An empty selection object is an explicit native-default
+        // choice, not a catalog lookup.
+        if (!selection?.model) continue;
         let catalog = catalogs.get(selection.provider);
         if (!catalog) {
           catalog = await operatorRequest<ModelCatalog>(credential, "models/discover", {
@@ -208,9 +211,11 @@ export const useOperatorStore = defineStore("operator", () => {
           if (current !== generation || !connection.writeEnabled) return;
           catalogs.set(selection.provider, catalog);
         }
+        const entry = catalog.models.find((model) => model.model === selection.model);
         if (
           catalog.provider !== selection.provider ||
-          !catalog.models.some((model) => model.model === selection.model)
+          !entry ||
+          (selection.effort && !(entry.efforts ?? []).includes(selection.effort))
         ) {
           error.value = t("stores.operator.modelNotInCatalog");
           return;
@@ -359,6 +364,15 @@ export const useOperatorStore = defineStore("operator", () => {
       throw new Error(t("stores.operator.invalidConversationIdentity"));
     return value;
   }
+  async function prunePreview(sessionId: string) {
+    const value = await readProtected<PrunePreview>(
+      "sessions/" + encodeURIComponent(sessionId) + "/prune/preview",
+      {},
+    );
+    if (value && value.session_id !== sessionId)
+      throw new Error(t("stores.operator.invalidConversationIdentity"));
+    return value;
+  }
   async function readEvidence(job: Job, signal?: AbortSignal) {
     if (!snapshot.value?.capture_text || !job.turn) return null;
     const value = await readProtected<TurnEvidence>(
@@ -438,6 +452,7 @@ export const useOperatorStore = defineStore("operator", () => {
     readModels,
     readEvidence,
     readConversationHistory,
+    prunePreview,
     readFact,
     reconcile,
   };

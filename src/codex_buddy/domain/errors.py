@@ -158,6 +158,17 @@ class TurnConflict(DomainError):
     semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
+class PruningError(DomainError):
+    """Rollout pruning refused: invariant, state or nothing-to-prune.
+
+    Exposable: the message names why pruning refused (busy session,
+    inconsistent rollout, kept window covers everything), which is the
+    operator's next action, and carries no transcript content.
+    """
+
+    semantics = ErrorSemantics(FailureKind.CONFLICT, 409, True, RecoveryPolicy.OPERATOR_ACTION)
+
+
 class PushError(DomainError):
     """Malformed browser Push subscription or endpoint."""
 

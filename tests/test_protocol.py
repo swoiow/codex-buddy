@@ -15,6 +15,8 @@ def test_request_policy():
     require_request("turn/start", write_enabled=True)
     require_request("turn/steer", write_enabled=True)
     require_request("turn/interrupt", write_enabled=True)
+    # Read-only orphan reconciliation probe; never a write capability.
+    require_request("thread/read", write_enabled=False)
     with pytest.raises(ValueError):
         require_request("turn/start", write_enabled=False)
     for method in (
@@ -24,7 +26,6 @@ def test_request_policy():
         "account/logout",
         "thread/queue/add",
         "mcpServer/tool/call",
-        "thread/read",
     ):
         with pytest.raises(ValueError):
             require_request(method, write_enabled=True)

@@ -1,10 +1,11 @@
 """Dynamic workflow preparation and allocation policy."""
 
 from collections.abc import Collection, Mapping
+from dataclasses import replace
 from functools import partial
 
 from codex_buddy.domain.binding import BindingOwner, ExecutionMode, OwnerKind, RuntimeBinding
-from codex_buddy.domain.composition import SuperTeam
+from codex_buddy.domain.composition import ModelChoice, SuperTeam
 from codex_buddy.domain.errors import (
     DomainError,
     InputError,
@@ -140,8 +141,19 @@ class ThreadProvisioning:
                 role_thread = role_threads.get(command.role)
                 if role_thread and command.session != role_thread:
                     raise InputError("Role binding changed")
-            elif not self.sessions.eligible(command.session):
+                inherited: ModelSelection | ModelChoice = ModelChoice.NATIVE_DEFAULT
+            elif self.sessions.eligible(command.session):
+                inherited = (
+                    self.sessions.selection_for_thread(command.session)
+                    or ModelChoice.NATIVE_DEFAULT
+                )
+            else:
                 raise InputError("Session not available")
+            if command.selection is ModelChoice.INHERIT:
+                # Resolve now, not at dispatch: the ledger records the
+                # model and effort this turn actually runs under, even
+                # if the session default changes before it is claimed.
+                command = replace(command, selection=inherited)
         elif command.session in managed_threads or self.owns(command.session):
             raise InputError("Hook cannot target a managed thread")
         return self.jobs.enqueue(command)

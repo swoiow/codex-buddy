@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from time import monotonic
 
 from codex_buddy.domain.errors import PolicyAuthorityError
-from codex_buddy.domain.models import ModelSelection, validate_providers
+from codex_buddy.domain.models import ModelSelection, valid_effort, validate_providers
 from codex_buddy.runtime.errors import (
     CatalogPreconditionError,
     RuntimeProtocolError,
@@ -21,6 +21,27 @@ class ModelEntry:
     model: str
     label: str
     default: bool = False
+    efforts: tuple[str, ...] = ()
+    default_effort: str | None = None
+
+
+def _efforts(item: dict) -> tuple[tuple[str, ...], str | None]:
+    """Project supported reasoning levels defensively.
+
+    Effort metadata is advisory discovery data: absent or malformed
+    shapes degrade to no published levels instead of failing the whole
+    catalog, and an explicit effort choice then fails closed at
+    authorization because no level is published for the model.
+    """
+    raw = item.get("supportedReasoningEfforts")
+    levels: list[str] = []
+    if isinstance(raw, list):
+        for entry in raw[:16]:
+            value = entry.get("reasoningEffort") if isinstance(entry, dict) else entry
+            if valid_effort(value) and value not in levels:
+                levels.append(value)
+    default = item.get("defaultReasoningEffort")
+    return tuple(levels), default if valid_effort(default) else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -67,6 +88,7 @@ async def read_models(request: ModelRequest, provider: str | None) -> tuple[Mode
             if not isinstance(model, str) or not 0 < len(model) <= 200:
                 raise RuntimeProtocolError("Invalid model identity")
             label = item.get("displayName")
+            efforts, default_effort = _efforts(item)
             result[model] = ModelEntry(
                 model=model,
                 label=label[:200] if isinstance(label, str) and label else model,
@@ -74,6 +96,8 @@ async def read_models(request: ModelRequest, provider: str | None) -> tuple[Mode
                 # default is an affirmative choice, so only a real boolean
                 # true may do it; a truthy encoding must not.
                 default=item.get("isDefault") is True,
+                efforts=efforts,
+                default_effort=default_effort,
             )
         cursor = page.get("nextCursor")
         if cursor is None:
@@ -140,8 +164,13 @@ class ModelCatalog:
             return
         selection.authorize(self.providers)
         models = self._fresh(selection.provider)
-        if models is None or not any(m.model == selection.model for m in models):
+        entry = next((m for m in models or () if m.model == selection.model), None)
+        if entry is None:
             raise CatalogPreconditionError("Discover the selected provider/model before submitting")
+        if selection.effort is not None and selection.effort not in entry.efforts:
+            raise CatalogPreconditionError(
+                "Selected reasoning effort is not published for this model"
+            )
 
     async def ensure_authorized(self, selection: ModelSelection | None) -> None:
         """Authorize a creation-path selection, discovering once on a cold cache.

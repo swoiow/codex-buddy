@@ -122,6 +122,20 @@ class SessionRepository:
             (thread, utcnow(), key),
         )
 
+    def rebind(self, key: str, old_thread: str, new_thread: str) -> None:
+        """Move a ready session to its pruned thread, atomically predicated.
+
+        The old-thread predicate folds into the UPDATE so a binding that
+        moved since preview raises instead of being silently replaced.
+        """
+        result = self.db.execute(
+            "UPDATE managed_sessions SET thread_id=?,updated=? "
+            "WHERE id=? AND thread_id=? AND state='ready'",
+            (new_thread, utcnow(), key, old_thread),
+        )
+        if result.rowcount != 1:
+            raise SessionConflict("Session binding changed before pruning applied")
+
     def block(self, thread: str, reason: str) -> None:
         """Persist recovery unavailability without changing thread identity."""
         self.db.execute(

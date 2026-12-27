@@ -18,9 +18,12 @@ from codex_buddy.storage.approval import ApprovalAuditRepository
 from codex_buddy.storage.events import EventRepository
 from codex_buddy.storage.evidence import EvidenceRepository
 from codex_buddy.storage.jobs import JobRepository
+from codex_buddy.storage.orphans import OrphanRepository
 from codex_buddy.storage.planning import PlanningRepository
 from codex_buddy.storage.profiles import ProfileRepository
+from codex_buddy.storage.pruning import PruningRepository
 from codex_buddy.storage.push import PushRepository
+from codex_buddy.storage.retention import RetentionRepository
 from codex_buddy.storage.revisions import RevisionRepository
 from codex_buddy.storage.sessions import SessionRepository
 from codex_buddy.storage.workflows import WorkflowRepository
@@ -47,6 +50,9 @@ class Database:
         self.revisions = RevisionRepository(self.db)
         self.profiles = ProfileRepository(self.db)
         self.planning = PlanningRepository(self.db)
+        self.retention = RetentionRepository(self.db, self.transaction)
+        self.orphans = OrphanRepository(self.db, self.transaction)
+        self.pruning = PruningRepository(self.db)
         self._initialized = False
         self.initialize()
 
@@ -104,11 +110,64 @@ class Database:
             db.execute("ALTER TABLE jobs ADD COLUMN error_message TEXT")
         if "error_info" not in job_columns:
             db.execute("ALTER TABLE jobs ADD COLUMN error_info TEXT")
+        if "selection" not in job_columns:
+            # NULL inherits the thread selection, '{}' is an explicit
+            # native-default turn, otherwise the model/effort override.
+            db.execute("ALTER TABLE jobs ADD COLUMN selection TEXT")
+        if "continuation_of" not in job_columns:
+            # Continuation lineage (ADR-0008): parent job + chain depth.
+            db.execute("ALTER TABLE jobs ADD COLUMN continuation_of TEXT")
+            db.execute("ALTER TABLE jobs ADD COLUMN continuation_chain INTEGER NOT NULL DEFAULT 0")
         turn_columns = {r["name"] for r in db.execute("PRAGMA table_info(turn_results)")}
         if "error_message" not in turn_columns:
             db.execute("ALTER TABLE turn_results ADD COLUMN error_message TEXT")
         if "error_info" not in turn_columns:
             db.execute("ALTER TABLE turn_results ADD COLUMN error_info TEXT")
+        if "recorded_at" not in turn_columns:
+            db.execute("ALTER TABLE turn_results ADD COLUMN recorded_at TEXT")
+        # Rows recorded before recorded_at existed have unknown age; stamp
+        # them at migration time so retention gives them a full window
+        # from upgrade instead of treating unknown age as infinitely old.
+        db.execute(
+            "UPDATE turn_results SET recorded_at=? WHERE recorded_at IS NULL",
+            (utcnow(),),
+        )
+        # Per-turn token usage from thread/tokenUsage/updated: the last
+        # response's input size against the model context window is the
+        # occupancy signal a future compaction trigger reads; totals are
+        # cumulative thread usage at that turn.
+        for column in (
+            "usage_input_tokens",
+            "usage_output_tokens",
+            "usage_total_tokens",
+            "context_window",
+        ):
+            if column not in turn_columns:
+                db.execute(f"ALTER TABLE turn_results ADD COLUMN {column} INTEGER")
+        # Prune events link each synthesized thread to its source so the
+        # audit ledger can walk a conversation across prunes (ADR-0007).
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS prune_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+                source_thread_id TEXT NOT NULL, new_thread_id TEXT NOT NULL,
+                turns_total INTEGER NOT NULL, turns_pruned INTEGER NOT NULL,
+                tool_pairs_removed INTEGER NOT NULL,
+                reasoning_removed INTEGER NOT NULL,
+                commentary_removed INTEGER NOT NULL,
+                estimated_tokens_before INTEGER NOT NULL,
+                estimated_tokens_after INTEGER NOT NULL,
+                created TEXT NOT NULL
+            )
+        """)
+        # Native threads allocated server-side but rejected for duplicate
+        # ownership; durable so a restart does not forget they exist.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS orphaned_threads (
+                thread_id TEXT PRIMARY KEY, workspace TEXT NOT NULL,
+                runtime_url TEXT NOT NULL, state TEXT NOT NULL,
+                first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
+            )
+        """)
         db.execute("CREATE INDEX IF NOT EXISTS jobs_workflow_idx ON jobs(workflow,kind,created,id)")
         db.execute(
             "CREATE INDEX IF NOT EXISTS jobs_session_state_idx ON jobs(session,state,due,created)"

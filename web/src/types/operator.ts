@@ -83,6 +83,8 @@ export interface Job {
   evidence: string | null;
   error_message?: string | null;
   error_info?: string | null;
+  /** Per-turn model choice: absent/null inherits, {} is native default. */
+  selection?: Partial<ModelSelection> | null;
   workflow: string | null;
   dependencies: string;
   due: string;
@@ -100,6 +102,8 @@ export interface NewJob {
   due?: string;
   after_turn?: string;
   completion_policy?: Job["completion_policy"];
+  /** Absent inherits the session selection; {} clears to native defaults. */
+  selection?: ModelSelection | Record<string, never>;
 }
 export interface Step {
   id: string;
@@ -140,6 +144,13 @@ export interface Health {
   managed_threads: string[];
   /** Count only; which threads are blocked stays on the authenticated threads projection. */
   blocked_threads?: number;
+  /** App Server version lock verdict; null until first connection initializes. */
+  codex?: {
+    version: string | null;
+    platform_os: string | null;
+    verified: boolean | null;
+    level: string | null;
+  } | null;
 }
 export interface EventRow {
   seq: number;
@@ -213,16 +224,21 @@ export interface ManagedSession {
   can_pause: boolean;
   can_resume: boolean;
   can_retire: boolean;
+  can_prune?: boolean;
 }
 
 export interface ModelSelection {
   model: string;
   provider: string | null;
+  /** Reasoning level for turns under this selection; null inherits Codex config. */
+  effort?: string | null;
 }
 export interface RuntimeModel {
   model: string;
   label: string;
   default: boolean;
+  efforts?: string[];
+  default_effort?: string | null;
 }
 export interface ModelCatalog {
   provider: string | null;
@@ -369,4 +385,25 @@ export interface StopInteraction {
   /** Exact observation event this window is bound to; match its text by id only. */
   observation_id: string;
   context_digest: string;
+  /** Dispatch path that completed the turn: native hook or App Server. */
+  source: "hook" | "app-server";
+  /** Continuation chain depth of the completed job. */
+  chain: number;
+}
+
+export interface PrunePreview {
+  session_id: string;
+  source_thread_id: string;
+  new_thread_id?: string;
+  keep_turns: number;
+  estimate_method: string;
+  turns_total: number;
+  turns_pruned: number;
+  tool_pairs_removed: number;
+  reasoning_removed: number;
+  commentary_removed: number;
+  records_before: number;
+  records_after: number;
+  estimated_tokens_before: number;
+  estimated_tokens_after: number;
 }

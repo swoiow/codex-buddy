@@ -45,6 +45,31 @@ function connect() {
           :label="$t('settings.blockedCount', { count: connection.health.blocked_threads })"
         />
       </div>
+      <div class="flex justify-between items-center" data-testid="codex-version">
+        <span>{{ $t("settings.codexVersion") }}</span><StatusPill
+          :state="
+            !connection.health?.codex
+              ? 'idle'
+              : connection.health.codex.verified
+                ? 'ready'
+                : 'blocked'
+          "
+          :label="
+            !connection.health?.codex
+              ? $t('settings.codexNotObserved')
+              : connection.health.codex.verified
+                ? $t('settings.codexVerified', {
+                    version: connection.health.codex.version ?? $t('app.unknown'),
+                  })
+                : $t('settings.codexUnverified', {
+                    version: connection.health.codex.version ?? $t('app.unknown'),
+                  })
+          "
+        />
+      </div>
+      <p v-if="connection.health?.codex && !connection.health.codex.verified" class="help">
+        {{ $t("settings.codexUnverifiedHelp") }}
+      </p>
       <p class="help">
         {{ $t("settings.tokensHelp") }}
       </p>

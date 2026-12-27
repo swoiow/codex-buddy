@@ -122,7 +122,20 @@ onBeforeUnmount(() => {
       >
         <div class="flex flex-wrap justify-between gap-2">
           <span class="help"
-            >{{ jobRoleLabel(entry.job) }} · {{ formatTime(entry.job.created) }}</span
+            >{{ jobRoleLabel(entry.job) }} · {{ formatTime(entry.job.created)
+            }}<template v-if="entry.job.selection?.model">
+              ·
+              <span data-testid="message-selection">{{
+                entry.job.selection.effort
+                  ? $t("conversations.model.turnSelection", {
+                      model: entry.job.selection.model,
+                      effort: entry.job.selection.effort,
+                    })
+                  : $t("conversations.model.turnModel", {
+                      model: entry.job.selection.model,
+                    })
+              }}</span></template
+            ></span
           >
           <StatusPill :state="entry.job.state" />
         </div>

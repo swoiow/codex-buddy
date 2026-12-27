@@ -65,6 +65,12 @@ export const en = {
     serverMode: "Server mode",
     blockedThreads: "Recovery-blocked threads",
     blockedCount: "{count} blocked",
+    codexVersion: "Codex App Server",
+    codexNotObserved: "not observed yet",
+    codexVerified: "{version} · verified",
+    codexUnverified: "{version} · unverified",
+    codexUnverifiedHelp:
+      "This Codex version is outside the verified set. Run the live e2e script, then extend codex_verified_versions in the server config.",
     tokensHelp:
       "Same-origin API and WebSocket. Tokens remain in browser memory, not local storage.",
     checkBackend: "Check backend",
@@ -164,6 +170,12 @@ export const zhCN: typeof en = {
     serverMode: "服务器模式",
     blockedThreads: "恢复受阻的线程",
     blockedCount: "{count} 个受阻",
+    codexVersion: "Codex App Server",
+    codexNotObserved: "尚未观测到",
+    codexVerified: "{version} · 已验证",
+    codexUnverified: "{version} · 未验证",
+    codexUnverifiedHelp:
+      "此 Codex 版本不在已验证集合内。先跑 live e2e 脚本，再在服务器配置中扩展 codex_verified_versions。",
     tokensHelp: "同源 API 与 WebSocket。令牌只保存在浏览器内存中，不存入本地存储。",
     checkBackend: "检查后端",
     observer: "观测器",

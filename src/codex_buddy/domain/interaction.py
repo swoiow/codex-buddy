@@ -20,6 +20,18 @@ class InteractionConflict(InteractionError):
     semantics = ErrorSemantics(FailureKind.CONFLICT, 409, False, RecoveryPolicy.OPERATOR_ACTION)
 
 
+# Sent when Continue carries no operator prompt (Slack buttons, or an
+# empty Web prompt). One canonical text so both surfaces mean the same.
+DEFAULT_CONTINUATION_PROMPT = "Continue with the current task."
+
+
+class InteractionSource(StrEnum):
+    """Which dispatch path completed the turn a window answers."""
+
+    HOOK = "hook"
+    APP_SERVER = "app-server"
+
+
 class InteractionAction(StrEnum):
     """A remote operator may continue or allow native Stop."""
 
@@ -44,6 +56,7 @@ class InteractionStatus(StrEnum):
     DISCONNECTED = "disconnected"
     FAILED = "failed"
     DUPLICATE = "duplicate"
+    CAPPED = "capped"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -64,8 +77,10 @@ class InteractionDecision:
             if self.prompt:
                 raise InteractionError("Stop cannot carry a prompt")
         else:
+            # Empty means the canonical default prompt; the decide path
+            # substitutes it so the ledger records what actually ran.
             prompt = self.prompt.strip()
-            if not 0 < len(prompt) <= MAX_PROMPT:
+            if len(prompt) > MAX_PROMPT:
                 raise InteractionError("Invalid continuation prompt")
             object.__setattr__(self, "prompt", prompt)
 
@@ -76,9 +91,10 @@ class InteractionDecision:
             match data:
                 case {"id": str(key), "action": "stop", **extra} if not extra:
                     return cls(id=UUID(key), action=InteractionAction.STOP)
-                case {"id": str(key), "action": "continue", "prompt": str(prompt), **extra} if (
-                    not extra
-                ):
+                case {"id": str(key), "action": "continue", **extra} if set(extra) <= {"prompt"}:
+                    prompt = extra.get("prompt", "")
+                    if not isinstance(prompt, str):
+                        raise InteractionError("Invalid interaction decision")
                     return cls(id=UUID(key), action=InteractionAction.CONTINUE, prompt=prompt)
                 case _:
                     raise InteractionError("Invalid interaction decision")

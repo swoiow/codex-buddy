@@ -105,21 +105,26 @@ def test_duplicate_owner_conflict_records_orphaned_native_thread(monkeypatch):
 
         monkeypatch.setattr(supervision, "RpcConnection", lambda *a, **k: Connection())
         monkeypatch.setattr(supervision, "create_workspace_thread", allocate)
+        store = Database(":memory:")
         owners = RuntimeOwners(
             Config(database=":memory:", hook_token="h" * 32, read_token="r" * 32, origins=()),
             None,
             None,
             None,
             Provisioning(),
+            store.orphans,
             None,
         )
         with pytest.raises(SessionConflict):
             await owners.create("/workspace")
         # The local connection is closed, and the server-side thread that
-        # closing cannot delete is recorded for later reaping.
+        # closing cannot delete is recorded durably for later reaping.
         assert closed == [True]
         assert owners.orphaned_threads == ["thread-duplicate"]
         assert not owners.runtimes
+        (record,) = store.orphans.all()
+        assert record.state == "orphaned"
+        assert record.workspace == "/workspace"
 
     asyncio.run(scenario())
 

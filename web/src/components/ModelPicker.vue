@@ -7,6 +7,7 @@ import type { ModelSelection, RuntimeModel } from "../types/operator";
 
 const selected = defineModel<ModelSelection | undefined>({ required: true });
 const ready = defineModel<boolean>("ready", { required: true });
+const props = defineProps<{ help?: string }>();
 const { t } = useI18n();
 const operator = useOperatorStore();
 const provider = computed({
@@ -18,10 +19,23 @@ const provider = computed({
 const model = computed({
   get: () => selected.value?.model ?? "",
   set: (value: string) => {
+    // Effort levels are published per model; changing model resets the
+    // level to inherit rather than carrying a possibly unsupported one.
     selected.value =
-      value || provider.value ? { model: value, provider: provider.value || null } : undefined;
+      value || provider.value
+        ? { model: value, provider: provider.value || null, effort: null }
+        : undefined;
   },
 });
+const effort = computed({
+  get: () => selected.value?.effort ?? "",
+  set: (value: string) => {
+    if (!selected.value?.model) return;
+    selected.value = { ...selected.value, effort: value || null };
+  },
+});
+const selectedEntry = computed(() => models.value.find((item) => item.model === model.value));
+const effortOptions = computed(() => selectedEntry.value?.efforts ?? []);
 const models = ref<RuntimeModel[]>([]);
 const loading = ref(false);
 const error = ref("");
@@ -36,14 +50,18 @@ const invalidated = computed(() =>
 );
 
 watch(
-  [provider, model, models, loading, providerAvailable, selectionEnabled],
+  [provider, model, effort, models, loading, providerAvailable, selectionEnabled],
   () => {
     ready.value =
       !loading.value &&
       ((!provider.value && !model.value) ||
         (selectionEnabled.value &&
           providerAvailable.value &&
-          Boolean(model.value && models.value.some((item) => item.model === model.value))));
+          Boolean(
+            model.value &&
+            selectedEntry.value &&
+            (!effort.value || effortOptions.value.includes(effort.value)),
+          )));
   },
   { flush: "sync", immediate: true },
 );
@@ -164,6 +182,31 @@ onUnmounted(() => {
         {{ loading ? $t("common.loading") : $t("conversations.model.discover") }}
       </button>
     </div>
+    <label v-if="model && effortOptions.length" class="field">
+      {{ $t("conversations.model.effort") }}
+      <select
+        v-model="effort"
+        data-testid="reasoning-effort"
+        :disabled="loading || !operator.canMutate || !selectionEnabled"
+      >
+        <option value="">
+          {{
+            selectedEntry?.default_effort
+              ? $t("conversations.model.effortDefault", {
+                  effort: selectedEntry.default_effort,
+                })
+              : $t("conversations.model.effortInherit")
+          }}
+        </option>
+        <option v-for="item in effortOptions" :key="item" :value="item">
+          {{
+            item === selectedEntry?.default_effort
+              ? $t("conversations.model.defaultOption", { label: item })
+              : item
+          }}
+        </option>
+      </select>
+    </label>
     <button
       v-if="selected"
       type="button"
@@ -177,6 +220,6 @@ onUnmounted(() => {
     <p v-if="error" data-testid="model-discovery-error" class="error" role="alert">
       {{ error }}
     </p>
-    <p class="help">{{ $t("conversations.model.explicitHelp") }}</p>
+    <p class="help">{{ props.help ?? $t("conversations.model.explicitHelp") }}</p>
   </div>
 </template>

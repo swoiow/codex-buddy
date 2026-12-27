@@ -71,6 +71,9 @@ export interface ConversationDraft {
   text: string;
   completionPolicy: Job["completion_policy"];
   revision: number;
+  /** Per-turn model/effort override; undefined after init means native defaults. */
+  selection: ModelSelection | undefined;
+  selectionInitialized: boolean;
 }
 
 export interface TextDraft {
@@ -151,6 +154,8 @@ export const useDraftStore = defineStore("drafts", () => {
       text: "",
       completionPolicy: "runtime_completed",
       revision: 0,
+      selection: undefined,
+      selectionInitialized: false,
     };
     return conversations.value[threadId];
   }
@@ -160,6 +165,27 @@ export const useDraftStore = defineStore("drafts", () => {
     if (draft.text === text) return;
     draft.text = text;
     draft.revision++;
+  }
+
+  /**
+   * Seed the per-turn picker from the session default exactly once.
+   * Later operator polls must never overwrite a choice the operator
+   * already made in the composer (same guard as TeamBuilder mode).
+   */
+  function initializeConversationSelection(
+    threadId: string,
+    selection: ModelSelection | undefined,
+  ): void {
+    const draft = conversation(threadId);
+    if (draft.selectionInitialized) return;
+    draft.selectionInitialized = true;
+    draft.selection = selection ? { ...selection } : undefined;
+  }
+
+  function setConversationSelection(threadId: string, selection: ModelSelection | undefined): void {
+    const draft = conversation(threadId);
+    draft.selectionInitialized = true;
+    draft.selection = selection;
   }
 
   function setConversationPolicy(threadId: string, policy: Job["completion_policy"]): void {
@@ -208,6 +234,8 @@ export const useDraftStore = defineStore("drafts", () => {
     epoch,
     conversation,
     setConversationText,
+    initializeConversationSelection,
+    setConversationSelection,
     setConversationPolicy,
     completeConversation,
     review,

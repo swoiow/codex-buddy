@@ -6,6 +6,11 @@ from typing import Self
 
 
 MAX_STOP_WAIT_SECONDS = 120
+# Consecutive operator-decided continuations per chain, on either
+# transport. The cap is fixed policy, not configuration: it bounds how
+# far one completed turn can cascade before a fresh operator dispatch
+# must start a new chain (ADR-0008).
+MAX_CONTINUATION_CHAIN = 8
 
 
 def validate_stop_wait(seconds: int) -> None:

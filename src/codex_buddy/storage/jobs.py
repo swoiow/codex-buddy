@@ -6,10 +6,16 @@ from uuid import UUID
 from cells import json
 
 from codex_buddy.clock import utcnow
-from codex_buddy.domain.composition import AssignmentMetadata, CompletionPolicy, FailurePolicy
+from codex_buddy.domain.composition import (
+    AssignmentMetadata,
+    CompletionPolicy,
+    FailurePolicy,
+    ModelChoice,
+)
 from codex_buddy.domain.conversations import ConversationCursor
 from codex_buddy.domain.errors import JobConflict
 from codex_buddy.domain.jobs import JobKind, JobRecord, JobRequest, JobState, JobTransport
+from codex_buddy.domain.models import ModelSelection
 from codex_buddy.wire import encode
 
 
@@ -53,8 +59,16 @@ class JobRepository:
             completion_policy=CompletionPolicy(row["completion_policy"]),
             kind=JobKind(row["kind"]),
             assignment=assignment,
+            selection=(
+                ModelChoice.INHERIT
+                if row["selection"] is None
+                else ModelSelection.from_payload(json.loads(row["selection"]))
+                or ModelChoice.NATIVE_DEFAULT
+            ),
             error_message=row["error_message"],
             error_info=row["error_info"],
+            continuation_of=UUID(row["continuation_of"]) if row["continuation_of"] else None,
+            continuation_chain=row["continuation_chain"],
         )
 
     def get(self, key: UUID) -> JobRecord | None:
@@ -123,8 +137,9 @@ class JobRepository:
         """Insert the validated creation record inside the caller's transaction."""
         self.db.execute(
             "INSERT INTO jobs(id,session,transport,role,prompt,due,dependencies,"
-            "after_turn,state,turn,evidence,created,workflow,completion_policy,kind,assignment) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "after_turn,state,turn,evidence,created,workflow,completion_policy,kind,assignment,"
+            "selection,continuation_of,continuation_chain) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 str(request.id),
                 request.session,
@@ -142,6 +157,13 @@ class JobRepository:
                 request.effective_completion_policy.value,
                 request.kind.value,
                 encode(request.assignment) if request.assignment is not None else None,
+                None
+                if request.selection is ModelChoice.INHERIT
+                else "{}"
+                if request.selection is ModelChoice.NATIVE_DEFAULT
+                else encode(request.selection),
+                str(request.continuation_of) if request.continuation_of is not None else None,
+                request.continuation_chain,
             ),
         )
         record = self.get(request.id)
@@ -252,6 +274,24 @@ class JobRepository:
             is not None
         )
 
+    def job_for_turn(self, session: str, turn: str) -> JobRecord | None:
+        """Restore the job bound to one exact runtime turn, when ledgered."""
+        row = self.db.execute(
+            "SELECT * FROM jobs WHERE session=? AND turn=? ORDER BY created,id LIMIT 1",
+            (session, turn),
+        ).fetchone()
+        return self.restore(row) if row is not None else None
+
+    def has_queued(self, session: str, transport: JobTransport) -> bool:
+        """Whether authorized work already waits for this session/channel."""
+        return (
+            self.db.execute(
+                "SELECT 1 FROM jobs WHERE session=? AND transport=? AND state='queued' LIMIT 1",
+                (session, transport.value),
+            ).fetchone()
+            is not None
+        )
+
     def candidates(
         self,
         session: str,
@@ -326,9 +366,9 @@ class JobRepository:
         never replaces the first status or an already recorded reason.
         """
         self.db.execute(
-            "INSERT OR IGNORE INTO turn_results(session,turn,status,error_message,error_info) "
-            "VALUES(?,?,?,?,?)",
-            (session, turn, status, error_message, error_info),
+            "INSERT OR IGNORE INTO turn_results(session,turn,status,error_message,error_info,"
+            "recorded_at) VALUES(?,?,?,?,?,?)",
+            (session, turn, status, error_message, error_info, utcnow()),
         )
         if error_message is not None or error_info is not None:
             self.db.execute(
@@ -354,6 +394,24 @@ class JobRepository:
             "WHERE session=? AND turn=? AND state='running'",
             (error_message, error_info, session, turn),
         )
+
+    def record_usage(
+        self,
+        session: str,
+        turn: str,
+        input_tokens: int,
+        output_tokens: int,
+        total_tokens: int,
+        context_window: int | None,
+    ) -> bool:
+        """Attach token usage to an existing turn result; False if none yet."""
+        result = self.db.execute(
+            "UPDATE turn_results SET usage_input_tokens=?,usage_output_tokens=?,"
+            "usage_total_tokens=?,context_window=COALESCE(?,context_window) "
+            "WHERE session=? AND turn=?",
+            (input_tokens, output_tokens, total_tokens, context_window, session, turn),
+        )
+        return result.rowcount == 1
 
     def accept_runtime(self, session: str, turn: str, evidence: str) -> None:
         """Apply acceptance only to running jobs with explicit runtime-only authority."""

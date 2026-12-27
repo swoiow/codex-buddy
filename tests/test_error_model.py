@@ -108,10 +108,11 @@ def test_recovery_policies_match_the_classified_kinds():
 
 def test_exposable_failures_carry_operator_actionable_messages():
     # An exposable surface is a promise that str(exc) is safe and useful for
-    # an operator; only the authority pair (catalog precondition and policy
-    # refusal) makes that promise, and both keep the same 409 surface.
+    # an operator; the authority pair (catalog precondition and policy
+    # refusal) and pruning refusals make that promise, all at 409. Pruning
+    # messages name the refusal reason and carry no transcript content.
     exposable = sorted(cls.__name__ for cls in _all_error_classes() if cls.semantics.exposable)
-    assert exposable == ["CatalogPreconditionError", "PolicyAuthorityError"]
+    assert exposable == ["CatalogPreconditionError", "PolicyAuthorityError", "PruningError"]
 
 
 def test_kind_names_match_declared_semantics():
