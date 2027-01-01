@@ -1,0 +1,45 @@
+# Declarative profile policies. Enforced overlay is applied after profile config.
+[policies.native-memory]
+provider = "native"
+catalog = "forbidden"
+required_agents = ["memory"]
+required_mcp = ["gad-mem"]
+
+[policies.native-memory.enforce.features]
+memories = true
+
+[policies.native-memory.enforce.memories]
+use_memories = true
+generate_memories = true
+
+[policies.native-memory.enforce.mcp_servers.gad-mem]
+enabled = true
+
+[policies.third-party]
+provider = "custom"
+catalog = "required"
+permission = "named"
+required_agents = ["privacy", "session_continuity"]
+required_mcp = ["gad-mem", "gad-exec", "gad-filesystem"]
+
+[policies.third-party.enforce]
+allow_login_shell = false
+
+[policies.third-party.enforce.features]
+memories = false
+apps = false
+skill_mcp_dependency_install = false
+shell_snapshot = false
+
+[policies.third-party.enforce.memories]
+use_memories = false
+generate_memories = false
+
+[policies.third-party.enforce.mcp_servers.gad-mem]
+enabled = false
+
+[policies.third-party.enforce.mcp_servers.gad-exec.env]
+POKAEMON_EXEC_SANDBOX = "true"
+
+[policies.third-party.enforce.mcp_servers.gad-filesystem.env]
+MCP_FILESYSTEM_SANDBOX = "true"
