@@ -153,6 +153,12 @@ optional full replacement fallback, not extra text appended to profile
 instructions; normally keep it empty if each model has its own base.
 Avoid maintaining the same engineering rule in both layers.
 
+Instructions describe how an agent should work; they do not grant, revoke,
+or enforce capabilities. Native configuration and the effective policy
+overlay determine the configured access, subject to the runtime, host and
+any managed restrictions. Describe the current access boundary in guidance
+without turning a configurable default into an unconditional instruction.
+
 Native project instructions continue to apply. A nonempty native
 `AGENTS.override.md` is rejected rather than silently overwritten.
 
@@ -222,7 +228,14 @@ legacy `sandbox_mode` or built-in permission presets cannot substitute for
 it. Provider policy does not choose the platform filesystem policy; the enforce overlay
 rejects platform permission, legacy sandbox, and Windows backend selectors.
 Generic defaults demonstrate native memory access and third-party memory
-restrictions; the operator reviews actual tool and host permissions.
+restrictions; these are editable policy choices, not immutable model
+behavior. The selected policy's `enforce` overlay is applied after the
+profile's native overrides. To intentionally change an enforced setting,
+review and edit the selected policy rather than adding a conflicting
+profile value or instruction. MCP server availability and native memory
+generation are independent settings. Rebuild, check, and review the
+effective configuration; native runtime behavior must be verified where
+it matters. The builder does not implement a separate access-control system.
 
 Model catalog **references** are independent of base instruction replacement.
 A required catalog must exist and contain the selected model exactly once.

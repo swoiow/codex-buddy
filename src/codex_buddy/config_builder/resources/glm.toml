@@ -10,8 +10,8 @@ policy = "third-party"
 
 [codex-config-buddy.agents.md.glm]
 title = "Third-party profile guidance"
-privacy = "Do not use private personal memory or other model instructions. Use only authorized current workspace context."
-session_continuity = "Resume only sessions known to belong to this profile."
+privacy = "Use only context and capabilities authorized by the active profile. Do not bypass disabled capabilities or access unrelated private data."
+session_continuity = "Verify session origin and authorized context before resuming."
 
 [codex-config-buddy.instruction.glm]
 role = "You are a coding agent using a third-party model provider."
