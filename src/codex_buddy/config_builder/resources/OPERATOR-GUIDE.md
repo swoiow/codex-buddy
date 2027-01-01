@@ -156,6 +156,62 @@ Avoid maintaining the same engineering rule in both layers.
 Native project instructions continue to apply. A nonempty native
 `AGENTS.override.md` is rejected rather than silently overwritten.
 
+## MCP tool approvals
+
+Use the MCP server as the default unit of trust and individual tools as
+exceptions. Do not require users to approve every tool separately when they
+have deliberately authorized a trusted server for routine work. Preserve
+existing native approval settings on import; do not replace them with a
+blanket policy. Adding a server, enabling its tools, and approving calls
+are separate decisions.
+
+In `shared.toml`, add the native key to each existing server table (do not
+declare the same TOML table twice). Use a profile's `[config.mcp_servers]`
+tables instead when its trust boundary differs. For example, assuming these
+servers and tool names have already been configured and verified:
+
+```toml
+# Trusted server: allow routine calls without individual Codex tool prompts.
+[config.mcp_servers.example-trusted]
+default_tools_approval_mode = "approve"
+
+# One sensitive operation on that server still requires approval.
+[config.mcp_servers.example-trusted.tools.delete_record]
+approval_mode = "prompt"
+
+# Another server: prompt for tools not annotated as read-only.
+[config.mcp_servers.example-mixed]
+default_tools_approval_mode = "writes"
+```
+
+Codex supports these native modes:
+
+- `auto`: retain native automatic approval behavior; not unconditional allow.
+- `approve`: allow calls under this tool approval policy without individual
+  prompts. Use only for servers or tools the user has explicitly trusted.
+- `writes`: ask for approval when a tool is not marked read-only; verify
+  that the server's annotations are accurate before relying on them.
+- `prompt`: require approval for the tool; reserve for actions needing
+  individual review.
+
+An explicit `tools.<tool>.approval_mode` takes precedence over the server's
+default. `enabled_tools` and `disabled_tools` control which tools are
+exposed, not their approval modes. Never infer unrestricted trust from an
+installed server, a tool name, or its annotations alone. Review data access
+and execution capabilities, especially for filesystem and shell MCPs and
+third-party model profiles; client sandbox rules do not necessarily restrict
+a server's own process or remote service.
+
+Keep native `approval_policy` (for example, `"on-request"`) and filesystem
+permissions separate from MCP tool approval settings. Do not set
+`approval_policy = "never"` or widen the sandbox just to avoid routine MCP
+prompts. Server-level approval does not override managed policy, server
+authentication, or separate input/authorization requests. Buddy passes
+native configuration through; it does not implement an additional
+per-tool approval layer or authorize every newly added server.
+
+Reference: [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp).
+
 ## Policies, catalog, and target platform
 
 `policies.toml` declares provider mode (`native`, `custom`, or `any`),
