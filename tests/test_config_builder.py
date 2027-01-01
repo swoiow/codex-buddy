@@ -511,6 +511,34 @@ class BuilderTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_help_reads_bundled_contract_without_touching_home(self):
+        command = [sys.executable, "-B", "-m", "codex_buddy.config_builder"]
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "CODEX_HOME": str(self.home)}
+        before = set(self.root.iterdir())
+        result = subprocess.run(
+            command + ["help"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, (RESOURCE / "OPERATOR-GUIDE.md").read_text("utf-8"))
+        self.assertEqual(set(self.root.iterdir()), before)
+        self.assertFalse(self.home.exists())
+        short = subprocess.run(
+            command + ["--help"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(short.returncode, 0, short.stderr)
+        self.assertNotEqual(short.stdout, result.stdout)
+        self.assertFalse(self.home.exists())
+
     def test_cli_end_to_end(self):
         command = [sys.executable, "-B", "-m", "codex_buddy.config_builder"]
         env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}

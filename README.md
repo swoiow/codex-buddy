@@ -83,7 +83,9 @@ and trusted TLS for remote access; do not expose App Server directly.
 
 ## Local Codex configuration builder
 
-Use `buddy-config init`, `import`, `build`, `check`, and `apply` to
+Run `buddy-config help` for the complete AI operator guide (available offline
+from the installed package). Use `buddy-config init`, `import`, `build`,
+`check`, and `apply` to
 compose native Codex profiles, section-based AGENTS and model instructions
 without running the Buddy server. See the
 [configuration builder contract](docs/contracts/CONFIG-BUILDER-CONTRACT.md)

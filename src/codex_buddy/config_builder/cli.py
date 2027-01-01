@@ -1,4 +1,4 @@
-"""Local-only config builder: init/import, build, check, apply."""
+"""Local-only config builder: help, init/import, build, check, apply."""
 
 import argparse
 import os
@@ -79,8 +79,11 @@ def catalog_args(items: list[str]) -> dict[str, Path]:
 
 def main() -> None:
     """Parse and dispatch the local builder commands."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="Run buddy-config help for the complete operator guide."
+    )
     commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("help", help="Print the bundled AI operator guide")
     generator = commands.add_parser("build")
     generator.add_argument("--source", type=Path, required=True)
     generator.add_argument(
@@ -99,7 +102,9 @@ def main() -> None:
             sub.add_argument("--home", type=Path, required=True)
     args = parser.parse_args()
     try:
-        if args.action == "build":
+        if args.action == "help":
+            print((RESOURCE / "OPERATOR-GUIDE.md").read_text(encoding="utf-8"), end="")
+        elif args.action == "build":
             build(
                 args.source.resolve(),
                 args.home.resolve(),
