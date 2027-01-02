@@ -48,7 +48,7 @@ native CLI hooks, installed Codex or real MCP acceptance.
 
 ## Live acceptance
 
-Use an authorized Bee-ASGI 0.5 wheel, Python 3.14 and the installed Codex CLI.
+Use an authorized Bee-ASGI wheel matching [the dependency declaration](../pyproject.toml), Python 3.14 and the installed Codex CLI.
 Run the unit suite before enabling write mode. Record observed outcomes and installed versions in Plan-X rather than in this procedure.
 Before App Server testing, record `codex --version` and run
 `codex app-server generate-json-schema --out schemas` to check the installed protocol.

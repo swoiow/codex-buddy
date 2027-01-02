@@ -20,7 +20,7 @@ not.
 - Python 3.14
 - Node.js `>=24.19.0 <25` for the frontend
 - Muse, for the App Server and native CLI hooks
-- An authorized Bee-ASGI 0.5 wheel or package index (Buddy dependency)
+- An authorized Bee-ASGI wheel or package index matching [the dependency declaration](../pyproject.toml)
 
 ## Install
 

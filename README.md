@@ -6,7 +6,7 @@ schedule work, coordinate independent agent threads and review their results.
 
 ## Quick start
 
-Use Python 3.14 and an authorized Bee-ASGI 0.5 wheel or package index.
+Use Python 3.14 and an authorized Bee-ASGI wheel or package index matching [the dependency declaration](pyproject.toml).
 Install the application from this checkout:
 
 ```sh
