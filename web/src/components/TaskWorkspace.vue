@@ -12,6 +12,7 @@ import {
 } from "../domain/jobs";
 import type { Job, TeamWorkflow } from "../types/operator";
 import StatusPill from "./StatusPill.vue";
+import PermissionProvenance from "./PermissionProvenance.vue";
 import TaskDetail from "./TaskDetail.vue";
 import WorkflowReport from "./WorkflowReport.vue";
 import RevisionPanel from "./RevisionPanel.vue";
@@ -239,7 +240,10 @@ const counts = computed(() => ({
             </h3>
             <p v-if="group.preparation.selection?.model" class="help">
               {{ group.preparation.selection.provider || $t("tasks.workspace.runtimeDefault") }} ·
-              {{ group.preparation.selection.model }}
+              {{ group.preparation.selection.model
+              }}<template v-if="group.preparation.selection.effort">
+                · {{ group.preparation.selection.effort }}</template
+              >
             </p>
             <p v-if="group.preparation.workspace_id" class="help">
               {{
@@ -279,7 +283,13 @@ const counts = computed(() => ({
                 model: thread.selection?.model || $t("tasks.workspace.runtimeDefault"),
               })
             }}</span></span
-          ><StatusPill :state="thread.recovery_error ? 'blocked' : thread.state" /><span
+          ><StatusPill :state="thread.recovery_error ? 'blocked' : thread.state" />
+          <PermissionProvenance
+            v-if="operator.status === 'ready'"
+            class="basis-full"
+            :thread="operator.snapshot?.threads.find((item) => item.thread_id === thread.thread_id)"
+          />
+          <span
             v-if="thread.recovery_error"
             :data-testid="'runtime-recovery-' + thread.step"
             class="help basis-full"

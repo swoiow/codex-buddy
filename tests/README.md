@@ -116,8 +116,8 @@ Before App Server testing, record `codex --version` and run
     is used with its prior context after independent acceptance. Confirm
     pause/retire are blocked during queued, running, verifying, uncertain
     or evidence-pending work. Pause, restart Buddy, resume, and verify
-    thread/resume uses the same ID, cwd and read-only policy without another
-    thread/start. Retire locally, confirm new jobs and Hook dispatch are
+    thread/resume uses the same ID, cwd and read-only policy with
+    `excludeTurns=true`, without another thread/start or full-history hydration. Retire locally, confirm new jobs and Hook dispatch are
     rejected and native Codex history remains. Change the workspace root
     or App Server URL, and confirm reuse is blocked. Simulate lost creation
     response; no duplicate allocation may be attempted.
@@ -127,7 +127,10 @@ Before App Server testing, record `codex --version` and run
     and modelProvider. Configure two authorized provider IDs in Buddy that
     already exist in Codex. Discover and select a model, create a named thread,
     queue a benign task and check actual inference completion. Restart Buddy,
-    resume and dispatch another task with the same selection. Repeat for a
+    resume and dispatch another task with the same selection. If the catalog
+    advertises reasoning efforts, choose an explicit option and check
+    `turn/start.effort` on both dispatches; an omitted option leaves the runtime
+    default untouched. Reject an option absent from the selected catalog. Repeat for a
     fresh task and dynamic team; test unknown provider, unavailable model,
     missing/mismatched response and changed allowlist. Discovery alone is not
     a successful inference test. No credentials or raw provider config should
@@ -183,6 +186,10 @@ Before App Server testing, record `codex --version` and run
     Authorize a plan with independent agents, a runtime-completed stage,
     a manual decision gate and an explicitly selected failure policy. Confirm
     thread/start, thread/resume and turn/start do not override native permissions;
+    when testing optional native permission provenance, enable the setting
+    and compare the live operator snapshot with the returned profile ID and
+    optional parent on create and resume. Missing provenance is unknown,
+    not a permission change; disconnect removes the live observation.
     trigger a benign approval, verify it waits for the authenticated operator,
     and verify independent work can continue. Repeat with each failure policy,
     preserving running work and reporting only accepted results with omitted

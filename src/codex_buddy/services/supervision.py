@@ -38,6 +38,7 @@ from codex_buddy.runtime.errors import (
 )
 from codex_buddy.runtime.protocol import (
     ThreadSnapshot,
+    read_permission_profile,
     verify_native_thread,
     verify_readonly_thread,
 )
@@ -208,8 +209,12 @@ async def run_connection(
         and mode is not ExecutionMode.NATIVE
     ):
         raise ValueError("Invalid thread execution mode")
+    observe_profile = mode is ExecutionMode.NATIVE and cfg.observe_native_permission_profile
     connection = initial_connection or RpcConnection(
-        cfg, ThreadNotificationSink(events, jobs, evidence), approvals
+        cfg,
+        ThreadNotificationSink(events, jobs, evidence),
+        approvals,
+        permission_provenance=observe_profile,
     )
     rpc = None
     projector = None
@@ -235,7 +240,7 @@ async def run_connection(
             projector = sink.start_projector(rpc, capture_text=cfg.capture_text)
         if initial_connection is None:
             # Opt-in dedicated thread only; never resume an independently active TUI.
-            params = {"threadId": cfg.thread_id}
+            params = {"threadId": cfg.thread_id, "excludeTurns": True}
             if mode is ExecutionMode.READ_ONLY:
                 params.update(
                     {
@@ -258,13 +263,22 @@ async def run_connection(
                 thread = verify_readonly_thread(resumed)
             elif mode is ExecutionMode.NATIVE:
                 thread = verify_native_thread(resumed, cfg.runtime_root)
+                if observe_profile:
+                    rpc.native_permission_profile = read_permission_profile(resumed)
             else:
                 thread = ThreadSnapshot.from_response(resumed)
             if thread.id != cfg.thread_id:
                 raise RuntimeProtocolError("Unexpected native thread")
             rpc.busy = thread.busy
         if connections is not None:
-            connections.attach(cfg.thread_id, rpc)
+            connections.attach(
+                cfg.thread_id,
+                rpc,
+                native_permission_profile=rpc.native_permission_profile
+                if observe_profile
+                else None,
+                permission_provenance_requested=observe_profile,
+            )
         while not ctx.stopping:
             if projector is not None and projector.done():
                 await projector
@@ -308,6 +322,8 @@ async def run_connection(
                             )
                         if selection is not None:
                             params["model"] = selection.model
+                            if selection.effort is not None:
+                                params["effort"] = selection.effort
                         result = await rpc.request("turn/start", params)
                         match result:
                             case {"turn": {"id": str(turn_id)}} if turn_id:
@@ -492,6 +508,9 @@ class RuntimeOwners:
             ThreadNotificationSink(self.events, self.jobs, self.evidence),
             self.approvals if mode is ExecutionMode.NATIVE else None,
             write_enabled=True,
+            permission_provenance=(
+                mode is ExecutionMode.NATIVE and owned.observe_native_permission_profile
+            ),
         )
         thread_id = await create_workspace_thread(
             owned, selection, mode=mode, connection=connection

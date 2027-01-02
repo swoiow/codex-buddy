@@ -147,7 +147,7 @@ def test_selected_session_and_workflow_bindings_survive_restart(tmp_path):
         db = str(tmp_path / "models.db")
         catalog = {"p": WorkspaceSpec(id="p", path=root, label="Project")}
         url = "ws://127.0.0.1:32008"
-        selected = ModelSelection(model="model-a", provider="a")
+        selected = ModelSelection(model="model-a", provider="a", effort="custom-high")
         other = ModelSelection(model="model-b", provider="b")
         session = {"id": str(uuid4()), "name": "review", "workspace_id": "p"}
         workflow = {
@@ -312,3 +312,58 @@ def test_role_prompt_override_errors_are_plain_value_errors():
     with pytest.raises(ValueError) as caught:
         load_role_prompts({"operator": "  "})
     assert not isinstance(caught.value, CompositionError)
+
+
+def test_catalog_reasoning_effort_is_model_scoped_and_revalidated():
+    async def scenario():
+        records = [
+            {
+                "model": "a",
+                "supportedReasoningEfforts": [
+                    {"reasoningEffort": "custom-high", "description": "More reasoning"},
+                    {"reasoningEffort": "medium", "description": "Default"},
+                ],
+                "defaultReasoningEffort": "medium",
+            },
+            {"model": "b", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]},
+            {"model": "legacy"},
+        ]
+
+        async def request(_method, _params):
+            return {"data": records, "nextCursor": None}
+
+        async def discover(provider):
+            return await read_models(request, provider)
+
+        now = [0]
+        catalog = ModelCatalog(("provider",), discover, ttl=1, clock=lambda: now[0])
+        snapshot = await catalog.list("provider")
+        entries = {model.model: model for model in snapshot.models}
+        assert entries["a"].supported_efforts == ("custom-high", "medium")
+        assert entries["a"].default_effort == "medium"
+        assert entries["legacy"].supported_efforts == ()
+        chosen = ModelSelection.from_payload(
+            {"model": "a", "provider": "provider", "effort": "custom-high"}
+        )
+        catalog.authorize(chosen)
+        for model in ("b", "legacy"):
+            with pytest.raises(ValueError):
+                catalog.authorize(
+                    ModelSelection(model=model, provider="provider", effort="custom-high")
+                )
+        # A previously saved selection cannot silently fall back when the
+        # available model changes at the next catalog refresh.
+        records[0]["supportedReasoningEfforts"] = [{"reasoningEffort": "medium"}]
+        now[0] = 2
+        await catalog.list("provider")
+        with pytest.raises(ValueError):
+            catalog.authorize(chosen)
+        catalog.authorize(ModelSelection.from_payload({"model": "a", "provider": "provider"}))
+        records[0]["supportedReasoningEfforts"] = [{"reasoningEffort": 1}]
+        now[0] = 4
+        with pytest.raises(ValueError):
+            await catalog.list("provider")
+        with pytest.raises(ValueError):
+            catalog.authorize(chosen)
+
+    asyncio.run(scenario())

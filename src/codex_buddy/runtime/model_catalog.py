@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from time import monotonic
 
 from codex_buddy.domain.errors import PolicyAuthorityError
-from codex_buddy.domain.models import ModelSelection, validate_providers
+from codex_buddy.domain.models import ModelSelection, valid_effort, validate_providers
 from codex_buddy.runtime.errors import (
     CatalogPreconditionError,
     RuntimeProtocolError,
@@ -21,6 +21,8 @@ class ModelEntry:
     model: str
     label: str
     default: bool = False
+    supported_efforts: tuple[str, ...] = ()
+    default_effort: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -41,6 +43,25 @@ class ProviderCatalog:
 
 type ModelRequest = Callable[[str, dict[str, object]], Awaitable[object]]
 type DiscoverModels = Callable[[str | None], Awaitable[tuple[ModelEntry, ...]]]
+
+
+def model_efforts(item: dict[str, object]) -> tuple[tuple[str, ...], str | None]:
+    """Decode advertised choices; older catalogs can omit effort metadata."""
+    options = item.get("supportedReasoningEfforts", [])
+    if not isinstance(options, list) or len(options) > 64:
+        raise RuntimeProtocolError("Invalid reasoning effort catalog")
+    efforts = []
+    for option in options:
+        if not isinstance(option, dict) or not valid_effort(option.get("reasoningEffort")):
+            raise RuntimeProtocolError("Invalid reasoning effort option")
+        effort = option["reasoningEffort"]
+        if effort not in efforts:
+            efforts.append(effort)
+    default = item.get("defaultReasoningEffort")
+    if default is not None and not valid_effort(default):
+        raise RuntimeProtocolError("Invalid default reasoning effort")
+    # Only an explicitly advertised option may be selected.
+    return tuple(efforts), default if default in efforts else None
 
 
 async def read_models(request: ModelRequest, provider: str | None) -> tuple[ModelEntry, ...]:
@@ -66,6 +87,7 @@ async def read_models(request: ModelRequest, provider: str | None) -> tuple[Mode
             model = item.get("model")
             if not isinstance(model, str) or not 0 < len(model) <= 200:
                 raise RuntimeProtocolError("Invalid model identity")
+            efforts, default_effort = model_efforts(item)
             label = item.get("displayName")
             result[model] = ModelEntry(
                 model=model,
@@ -74,6 +96,8 @@ async def read_models(request: ModelRequest, provider: str | None) -> tuple[Mode
                 # default is an affirmative choice, so only a real boolean
                 # true may do it; a truthy encoding must not.
                 default=item.get("isDefault") is True,
+                supported_efforts=efforts,
+                default_effort=default_effort,
             )
         cursor = page.get("nextCursor")
         if cursor is None:
@@ -140,8 +164,13 @@ class ModelCatalog:
             return
         selection.authorize(self.providers)
         models = self._fresh(selection.provider)
-        if models is None or not any(m.model == selection.model for m in models):
+        entry = next((m for m in models or () if m.model == selection.model), None)
+        if entry is None:
             raise CatalogPreconditionError("Discover the selected provider/model before submitting")
+        if selection.effort is not None and selection.effort not in entry.supported_efforts:
+            raise CatalogPreconditionError(
+                "Reasoning effort is not advertised by the selected model"
+            )
 
     async def ensure_authorized(self, selection: ModelSelection | None) -> None:
         """Authorize a creation-path selection, discovering once on a cold cache.

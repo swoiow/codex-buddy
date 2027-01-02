@@ -8,10 +8,17 @@ from websockets.asyncio.server import serve
 from codex_buddy.config import Config
 from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.errors import SessionConflict
+from codex_buddy.domain.jobs import JobRequest
+from codex_buddy.domain.models import ModelSelection
 from codex_buddy.domain.team import WorkflowManifest
 from codex_buddy.domain.workspaces import WorkspaceSpec
 from codex_buddy.runtime.errors import RuntimeProtocolError, RuntimeTransportError
-from codex_buddy.runtime.rpc import RpcConnection, ThreadRuntime, create_workspace_thread
+from codex_buddy.runtime.rpc import (
+    RpcConnection,
+    ThreadRuntime,
+    create_workspace_thread,
+    discover_models,
+)
 from codex_buddy.runtime.turns import ThreadConnections
 from codex_buddy.services import supervision
 from codex_buddy.services.evidence import TurnEvidence
@@ -19,7 +26,7 @@ from codex_buddy.services.jobs import Jobs
 from codex_buddy.services.provisioning import ThreadProvisioning
 from codex_buddy.services.supervision import RuntimeOwners, run_connection, supervise_connection
 from codex_buddy.storage.database import Database
-from codex_buddy.wire import encode
+from codex_buddy.wire import encode, project
 
 
 class Context:
@@ -388,5 +395,174 @@ def test_clean_native_close_is_classified_as_transport_loss():
                     )
             finally:
                 store.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("mode", "observe_profile", "reported_profile", "effort", "observed"),
+    [
+        (ExecutionMode.READ_ONLY, True, None, None, None),
+        (ExecutionMode.NATIVE, False, None, None, None),
+        (
+            ExecutionMode.NATIVE,
+            True,
+            {"id": "custom", "extends": ":workspace"},
+            "custom-high",
+            {"id": "custom", "extends": ":workspace"},
+        ),
+        (ExecutionMode.NATIVE, True, None, "custom-high", None),
+        (ExecutionMode.NATIVE, True, {"id": 42}, "custom-high", None),
+    ],
+)
+def test_native_resume_and_dispatch_contract(
+    tmp_path, mode, observe_profile, reported_profile, effort, observed
+):
+    async def scenario():
+        root = str(tmp_path.resolve())
+        thread_id = str(uuid4())
+        turn_id = str(uuid4())
+        requests = []
+        dispatched = asyncio.Event()
+        expected_opt_in = bool(observe_profile and mode is ExecutionMode.NATIVE)
+
+        async def runtime(ws):
+            experimental = False
+            async for raw in ws:
+                frame = json.loads(raw)
+                if "id" not in frame:
+                    continue
+                method, params = frame["method"], frame["params"]
+                requests.append((method, params))
+                result = {}
+                if method == "initialize":
+                    experimental = params.get("capabilities", {}).get("experimentalApi", False)
+                elif method == "model/list":
+                    result = {"data": [{"model": "selected"}], "nextCursor": None}
+                elif method in ("thread/start", "thread/resume"):
+                    # A server that hydrates the old history would exceed
+                    # Buddy's 4 MiB receive limit. Resume returns only metadata
+                    # when excludeTurns is requested.
+                    turns = []
+                    if method == "thread/resume" and not params.get("excludeTurns"):
+                        turns = [{"id": "old", "items": [{"text": "x" * (5 * 1024 * 1024)}]}]
+                    result = {
+                        "thread": {"id": thread_id, "status": {"type": "idle"}, "turns": turns},
+                        "cwd": root,
+                        "model": "selected",
+                        "modelProvider": "provider",
+                        "approvalPolicy": "never"
+                        if mode is ExecutionMode.READ_ONLY
+                        else "on-request",
+                        "sandbox": {
+                            "type": "readOnly"
+                            if mode is ExecutionMode.READ_ONLY
+                            else "workspaceWrite",
+                            "networkAccess": False,
+                        },
+                    }
+                    if experimental:
+                        result["activePermissionProfile"] = reported_profile
+                elif method == "turn/start":
+                    result = {"turn": {"id": turn_id}}
+                    dispatched.set()
+                await ws.send(encode({"id": frame["id"], "result": result}))
+
+        async with serve(runtime, "127.0.0.1", 0) as server:
+            cfg = Config(
+                database=":memory:",
+                hook_token="h" * 32,
+                read_token="r" * 32,
+                origins=(),
+                app_server_url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}",
+                dynamic_workspace=root,
+                thread_id=thread_id,
+                enable_write=True,
+                observe_native_permission_profile=observe_profile,
+            )
+            selection = ModelSelection(model="selected", provider="provider", effort=effort)
+            # Discovery never negotiates experimental fields, even when the
+            # operator has explicitly enabled native provenance observation.
+            await discover_models(cfg, "provider")
+            assert "capabilities" not in requests[0][1]
+            requests.clear()
+            creator = RpcConnection(cfg, write_enabled=True, permission_provenance=expected_opt_in)
+            try:
+                assert (
+                    await create_workspace_thread(cfg, selection, mode=mode, connection=creator)
+                    == thread_id
+                )
+                profile = creator.rpc.native_permission_profile
+                assert (project(profile) if profile else None) == observed
+            finally:
+                await creator.close()
+            assert (
+                requests[0][1].get("capabilities", {}).get("experimentalApi", False)
+                is expected_opt_in
+            )
+            start = requests[1][1]
+            assert "effort" not in start
+            assert "config" not in start
+            assert ("sandbox" in start) is (mode is ExecutionMode.READ_ONLY)
+
+            requests.clear()
+            state = Database(":memory:")
+            try:
+                jobs = Jobs(state)
+                job = jobs.enqueue(
+                    JobRequest.from_payload(
+                        {"id": str(uuid4()), "session": thread_id, "prompt": "Review"}
+                    )
+                )
+                ctx = Context()
+                registry = ThreadConnections()
+
+                async def stop_on_dispatch():
+                    await dispatched.wait()
+                    # Wait for the dispatch loop to bind the returned turn.
+                    while jobs.get(job["id"])["turn"] != turn_id:
+                        await asyncio.sleep(0.001)
+                    try:
+                        snapshot = registry.list()[0]
+                        assert snapshot["native_permission_profile"] == observed
+                        assert snapshot["permission_provenance_requested"] is expected_opt_in
+                    finally:
+                        ctx.stopping = True
+
+                stopper = asyncio.create_task(stop_on_dispatch())
+                try:
+                    await asyncio.wait_for(
+                        supervise_connection(
+                            ctx,
+                            cfg,
+                            state.events,
+                            jobs,
+                            connections=registry,
+                            mode=mode,
+                            selection=selection,
+                        ),
+                        5,
+                    )
+                    await stopper
+                finally:
+                    if not stopper.done():
+                        stopper.cancel()
+                    await asyncio.gather(stopper, return_exceptions=True)
+                assert (
+                    requests[0][1].get("capabilities", {}).get("experimentalApi", False)
+                    is expected_opt_in
+                )
+                resume = requests[1][1]
+                assert resume["excludeTurns"] is True
+                assert "effort" not in resume
+                assert ("sandbox" in resume) is (mode is ExecutionMode.READ_ONLY)
+                turns = [params for method, params in requests if method == "turn/start"]
+                assert len(turns) == 1
+                assert turns[0].get("effort") == effort
+                assert ("sandboxPolicy" in turns[0]) is (mode is ExecutionMode.READ_ONLY)
+                assert jobs.get(job["id"])["turn"] == turn_id
+                assert registry.list() == []
+            finally:
+                state.close()
 
     asyncio.run(scenario())

@@ -2,6 +2,8 @@ export interface ThreadState {
   thread_id: string;
   busy: boolean;
   active_turn: string | null;
+  native_permission_profile?: { id: string; extends: string | null } | null;
+  permission_provenance_requested?: boolean;
 }
 export interface ApprovalRequest {
   id: string;
@@ -218,11 +220,14 @@ export interface ManagedSession {
 export interface ModelSelection {
   model: string;
   provider: string | null;
+  effort?: string | null;
 }
 export interface RuntimeModel {
   model: string;
   label: string;
   default: boolean;
+  supported_efforts?: string[];
+  default_effort?: string | null;
 }
 export interface ModelCatalog {
   provider: string | null;
