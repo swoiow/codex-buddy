@@ -148,6 +148,49 @@ class BuilderTests(unittest.TestCase):
             )
             self.assertNotIn(NS, cfg)
 
+    def test_native_profile_materializes_only_overridden_mcp_servers(self):
+        self.edit(
+            "shared.toml",
+            lambda d: d["config"]["mcp_servers"].update(
+                local={
+                    "command": "local-tool",
+                    "args": ["serve"],
+                    "enabled": True,
+                    "env": {"ROOT": "workspace", "MODE": "default"},
+                },
+                remote={"url": "https://example.invalid/mcp", "enabled": True},
+                inherited={"command": "unchanged-tool"},
+            ),
+        )
+        self.edit(
+            "glm.toml",
+            lambda d: d["config"].update(
+                mcp_servers={
+                    "local": {"env": {"MODE": "restricted"}},
+                    "remote": {"enabled": False},
+                }
+            ),
+        )
+        blueprint = Blueprint.read(self.source)
+        expected = {}
+        for profile in blueprint.profiles:
+            overlay = merge(profile.config, profile.policy.enforce)
+            effective = merge(blueprint.shared, overlay)
+            expected[profile.id] = effective["mcp_servers"]
+
+        self.generate()
+        transaction.check(self.out)
+        transaction.apply(self.out)
+        common = self.native("config.toml")
+        for profile in blueprint.profiles:
+            native = self.native(f"{profile.id}.config.toml")
+            overridden = merge(profile.config, profile.policy.enforce)["mcp_servers"]
+            self.assertEqual(
+                native["mcp_servers"],
+                {name: expected[profile.id][name] for name in overridden},
+            )
+            self.assertEqual(merge(common, native)["mcp_servers"], expected[profile.id])
+
     def test_missing_security_section_fails(self):
         self.edit("glm.toml", lambda d: d[NS]["agents"]["md"]["glm"].pop("privacy"))
         with self.assertRaisesRegex(ValueError, "required section missing: privacy"):

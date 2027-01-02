@@ -70,6 +70,9 @@ No auth files, private prompt files, or session history are imported.
 `<profile>.toml` provides native overrides and selects a declarative policy.
 Native tables merge recursively; scalars and arrays replace. The
 `codex-config-buddy` namespace is not passed through to Codex.
+An overridden MCP server is emitted as a complete effective native server
+definition (including its transport); unchanged servers remain inherited.
+This allows Codex to validate the writable profile independently during edits.
 
 Example of shared source KV:
 

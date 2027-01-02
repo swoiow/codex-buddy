@@ -110,6 +110,12 @@ def compile_blueprint(blueprint: Blueprint, home: Path, overrides: dict[str, Pat
         effective = merge(blueprint.shared, layer)
         validate_effective(profile, effective)
         validate_platform(effective, target, id)
+        # Codex validates the writable profile before merging the shared layer.
+        # Materialize only overridden MCP objects so each has its native transport.
+        if "mcp_servers" in layer:
+            layer["mcp_servers"] = {
+                name: effective["mcp_servers"][name] for name in table(layer, "mcp_servers")
+            }
         agents = render(blueprint.templates.agents, profile.agents, profile.policy.required_agents)
         doc(f"AGENTS.{key}.md", agents)
         if agents.text:
