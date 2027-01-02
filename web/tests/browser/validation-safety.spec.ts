@@ -143,7 +143,7 @@ async function unlock(page: Page): Promise<void> {
   await page.goto("/");
   await page.getByTestId("operator-token").fill(credential);
   await page.getByTestId("operator-unlock").click();
-  await expect(page.getByTestId("open-conversation").first()).toBeVisible();
+  await expect(page.getByTestId("operator-unlock")).toBeHidden();
 }
 
 async function composition(page: Page): Promise<void> {
@@ -212,6 +212,7 @@ test("composition Enter and Shift Enter never send a message, ordinary Enter que
 }) => {
   const model = await fixture(page);
   await unlock(page);
+  await page.getByTestId("nav-conversations").click();
   await page.getByTestId("managed-thread-a").getByTestId("open-conversation").click();
   const input = page.getByTestId("conversation-instruction");
   await input.fill("Draft a reply");
@@ -236,6 +237,7 @@ test("composition Enter and Shift Enter never send a message, ordinary Enter que
 test("a delayed response cannot clear newer drafts in either conversation", async ({ page }) => {
   const model = await fixture(page);
   await unlock(page);
+  await page.getByTestId("nav-conversations").click();
   await page.getByTestId("managed-thread-a").getByTestId("open-conversation").click();
   const input = page.getByTestId("conversation-instruction");
   await input.fill("First authorized message");
