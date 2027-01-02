@@ -1,0 +1,78 @@
+# Editable, ordered section templates. Missing optional KV skips the entire section.
+[agents.sections.title]
+body = "# {{ title }}"
+
+[agents.sections.introduction]
+body = "{{ introduction }}"
+
+[agents.sections.professional_judgment]
+heading = "## Professional judgment and scope"
+body = "{{ professional_judgment }}"
+
+[agents.sections.engineering]
+heading = "## Engineering methodology"
+body = "{{ engineering }}"
+
+[agents.sections.workspace]
+heading = "## Workspace and collaboration"
+body = "{{ workspace }}"
+
+[agents.sections.tools]
+heading = "## Tools by domain"
+body = "{{ tools }}"
+
+[agents.sections.files]
+heading = "## Tools: Files and source discovery"
+body = "{{ files }}"
+
+[agents.sections.execution]
+heading = "## Tools: Command execution"
+body = "{{ execution }}"
+
+[agents.sections.planning]
+heading = "## Tools: Project planning and continuity"
+body = "{{ planning }}"
+
+[agents.sections.architecture]
+heading = "## Tools: Code structure and architecture"
+body = "{{ architecture }}"
+
+[agents.sections.browser]
+heading = "## Tools: Browser and external information"
+body = "{{ browser }}"
+
+[agents.sections.authority]
+heading = "## Privacy and authority"
+body = "{{ authority }}"
+
+[agents.sections.communication]
+heading = "## Communication and accountability"
+body = "{{ communication }}"
+
+[agents.sections.memory]
+heading = "## Context and continuity"
+body = "{{ memory }}"
+
+[agents.sections.routing]
+heading = "## Profile-specific workspace routing"
+body = "{{ routing }}"
+
+[agents.sections.privacy]
+heading = "## Third-party data boundary"
+body = "{{ privacy }}"
+
+[agents.sections.session_continuity]
+heading = "## Session continuity"
+body = "{{ session_continuity }}"
+
+[instruction.sections.role]
+heading = "# Role and responsibility"
+body = "{{ role }}"
+
+[instruction.sections.personality]
+heading = "# Personality"
+body = "{{ personality }}"
+
+[instruction.sections.reasoning]
+heading = "# Reasoning and interaction"
+body = "{{ reasoning }}"

@@ -1,0 +1,18 @@
+# Source configuration; only buddy-config apply writes native files.
+[config]
+model = "glm-5.2"
+model_provider = "example-gateway"
+model_reasoning_effort = "medium"
+default_permissions = "non-codex-workspace"
+
+[codex-config-buddy]
+policy = "third-party"
+
+[codex-config-buddy.agents.md.glm]
+title = "Third-party profile guidance"
+privacy = "Use only context and capabilities authorized by the active profile. Do not bypass disabled capabilities or access unrelated private data."
+session_continuity = "Verify session origin and authorized context before resuming."
+
+[codex-config-buddy.instruction.glm]
+role = "You are a coding agent using a third-party model provider."
+personality = "Be precise and evidence-driven."

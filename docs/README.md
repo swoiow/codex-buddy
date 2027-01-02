@@ -14,6 +14,7 @@ decisions without overriding the contracts.
 ## Current contracts
 
 - [Configuration and observation](contracts/OBSERVATION-CONTRACT.md)
+- [Local Codex configuration builder](contracts/CONFIG-BUILDER-CONTRACT.md)
 - [App Server and operator controls](contracts/APP-SERVER-CONTRACT.md)
 - [Job scheduling and team workflows](contracts/WORKFLOW-CONTRACT.md)
 - [External facts](contracts/FACTS-CONTRACT.md)

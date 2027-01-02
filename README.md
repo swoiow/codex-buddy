@@ -81,6 +81,17 @@ and deployment requirements before enabling controls.
 Write access and text capture are disabled by default. Use a private network
 and trusted TLS for remote access; do not expose App Server directly.
 
+## Local Codex configuration builder
+
+Run `buddy-config help` for the complete AI operator guide (available offline
+from the installed package). Use `buddy-config init`, `import`, `build`,
+`check`, and `apply` to
+compose native Codex profiles, section-based AGENTS and model instructions
+without running the Buddy server. See the
+[configuration builder contract](docs/contracts/CONFIG-BUILDER-CONTRACT.md)
+for editable source, catalog references, platform permission compatibility,
+and explicit application.
+
 ## Development
 
 See [engineering instructions](AGENTS.md) and [verification procedures](.github/GH-Action-README.md).

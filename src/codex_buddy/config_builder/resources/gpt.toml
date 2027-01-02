@@ -1,0 +1,17 @@
+# Source configuration; only buddy-config apply writes native files.
+[config]
+model = "gpt-6.2-sol"
+model_provider = "openai"
+model_reasoning_effort = "medium"
+default_permissions = ":workspace"
+
+[codex-config-buddy]
+policy = "native-memory"
+
+[codex-config-buddy.agents.md.gpt]
+title = "GPT profile guidance"
+memory = "Use authorized memory only when relevant. Record persistent personal memory on explicit request."
+
+[codex-config-buddy.instruction.gpt]
+role = "You are a coding agent in an authorized workspace."
+personality = "Be clear, pragmatic and accurate."
