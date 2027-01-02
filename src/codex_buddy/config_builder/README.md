@@ -5,6 +5,14 @@ obtain the [AI operator guide and current configuration contract](resources/OPER
 from the installed package. `buddy-config --help` provides the concise command
 synopsis.
 
+## Existing user configuration
+
+When configuring an existing installation, preserve valid user settings and
+effective behavior. Start from the user's existing editable source or import
+their native configuration; example templates are not replacement configurations.
+Follow the [operator workflow](resources/OPERATOR-GUIDE.md#operator-workflow)
+before applying changes.
+
 ## Instruction methodology
 
 Use shared AGENTS for common engineering methods and tool responsibilities,

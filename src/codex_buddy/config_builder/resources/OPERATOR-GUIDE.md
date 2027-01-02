@@ -20,14 +20,21 @@ to read this entire guide, even from an installed wheel without a checkout.
    choose `import` to preserve named native TOML settings, or `init` if
    starting fresh. A custom scaffold can supply the user's reviewed section
    values and profile list. Use a new source directory for init/import.
-3. Edit only the requested native configuration KV, section values, templates,
-   and selected policy. Retain user-specific guidance. Resolve an unknown
-   value from authorized evidence or ask the user if it materially affects
-   the configuration. Keep inline credentials and private prompts local.
+3. Preserve valid existing user settings and guidance, including unrelated
+   native options, providers, MCP servers, permissions, profiles, catalogs,
+   and custom instructions. Treat defaults as examples or gap-fillers,
+   not replacements for valid settings. Change only what the user requests
+   or what is necessary for the target runtime, and explain any necessary
+   migration, removal, or behavioral change before applying it. Resolve an
+   unknown value from authorized evidence or ask the user if it materially
+   affects the configuration. Keep inline credentials and private prompts local.
 4. Run build and check, inspect the JSON plan for expected native paths,
    profile selection, included/omitted sections, catalog references, and
-   permission changes. A failed check is not permission to widen access or
-   bypass the builder. Correct the source and build a fresh review plan.
+   permission changes. For an existing installation, compare the intended
+   effective shared and profile configurations with the current settings,
+   including policy overrides; review unexpected differences before apply.
+   A failed check is not permission to widen access or bypass the builder.
+   Correct the source and build a fresh review plan.
 5. Apply only after checking the plan and obtaining or retaining the user's
    explicit authorization to install it. Close Codex first. Recheck
    the actual native session on the local device after application; a
@@ -66,8 +73,11 @@ Import deliberately removes native instruction/catalog selectors controlled by
 the builder. Copy desired custom instruction text into the local source KV.
 No auth files, private prompt files, or session history are imported.
 
-`shared.toml` lists profiles and common native `[config]` values. Each named
-`<profile>.toml` provides native overrides and selects a declarative policy.
+`shared.toml` is the single common native `[config]` baseline and also
+defines the unprofiled native defaults. Each named `<profile>.toml` provides
+only profile-specific overrides and selects a declarative policy. Keep
+common values in shared; do not duplicate inherited settings in the editable
+profile merely because the generated native file materializes them.
 Native tables merge recursively; scalars and arrays replace. The
 `codex-config-buddy` namespace is not passed through to Codex.
 An overridden MCP server is emitted as a complete effective native server
