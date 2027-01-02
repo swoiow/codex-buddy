@@ -26,6 +26,7 @@ from codex_buddy.domain.binding import ExecutionMode
 from codex_buddy.domain.errors import PolicyAuthorityError
 from codex_buddy.domain.events import Event, EventSource, TurnError
 from codex_buddy.domain.models import ModelSelection, runtime_params
+from codex_buddy.domain.turns import NativePermissionProfile
 from codex_buddy.runtime.errors import (
     RpcError,
     RuntimeProtocolError,
@@ -37,6 +38,7 @@ from codex_buddy.runtime.protocol import (
     RpcResponse,
     RpcServerRequest,
     decode_envelope,
+    read_permission_profile,
     require_request,
     verify_native_thread,
     verify_readonly_thread,
@@ -157,6 +159,7 @@ class Rpc:
         self.next_id = 0
         self.busy = True
         self.thread: str | None = None
+        self.native_permission_profile: NativePermissionProfile | None = None
         self.active_turn: str | None = None
         self.approval_broker = approval_broker
         self.request_timeout = request_timeout
@@ -389,18 +392,18 @@ class Rpc:
                 raise flush_failure
 
 
-async def initialize_connection(rpc: Rpc) -> None:
-    """Initialize a connection without requesting experimental capabilities."""
-    await rpc.request(
-        "initialize",
-        {
-            "clientInfo": {
-                "name": "codex_buddy",
-                "title": "Codex Buddy",
-                "version": "0.7.4",
-            }
-        },
-    )
+async def initialize_connection(rpc: Rpc, *, permission_provenance: bool = False) -> None:
+    """Opt into experimental fields only for native permission provenance."""
+    params = {
+        "clientInfo": {
+            "name": "codex_buddy",
+            "title": "Codex Buddy",
+            "version": "0.7.4",
+        }
+    }
+    if permission_provenance:
+        params["capabilities"] = {"experimentalApi": True}
+    await rpc.request("initialize", params)
     await rpc.notify("initialized", {})
 
 
@@ -414,12 +417,14 @@ class RpcConnection:
         approvals: ApprovalBrokerPort | None = None,
         *,
         write_enabled: bool | None = None,
+        permission_provenance: bool = False,
     ) -> None:
         """Retain deployment dependencies, not a live connection until open."""
         self.cfg = cfg
         self.notifications = notifications
         self.approvals = approvals
         self.write_enabled = cfg.enable_write if write_enabled is None else write_enabled
+        self.permission_provenance = permission_provenance
         self.context = None
         self.rpc: Rpc | None = None
         self.reader: asyncio.Task[None] | None = None
@@ -449,7 +454,7 @@ class RpcConnection:
                 request_timeout=self.cfg.request_timeout,
             )
             self.reader = asyncio.create_task(self.rpc.read())
-            await initialize_connection(self.rpc)
+            await initialize_connection(self.rpc, permission_provenance=self.permission_provenance)
         except BaseException:
             await self.close()
             raise
@@ -516,7 +521,10 @@ async def create_workspace_thread(
     if mode is not ExecutionMode.READ_ONLY and mode is not ExecutionMode.NATIVE:
         raise ValueError("Invalid managed thread execution mode")
     retained = connection is not None
-    connection = connection or RpcConnection(cfg, write_enabled=True)
+    observe_profile = mode is ExecutionMode.NATIVE and cfg.observe_native_permission_profile
+    connection = connection or RpcConnection(
+        cfg, write_enabled=True, permission_provenance=observe_profile
+    )
     ready = False
     try:
         await connection.open()
@@ -537,6 +545,8 @@ async def create_workspace_thread(
         )
         rpc.thread = thread.id
         rpc.busy = thread.busy
+        if observe_profile:
+            rpc.native_permission_profile = read_permission_profile(result)
         ready = True
         return thread.id
     finally:

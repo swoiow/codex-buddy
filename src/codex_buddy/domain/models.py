@@ -26,12 +26,18 @@ def validate_providers(providers):
         raise ValueError("Invalid model provider allowlist")
 
 
+def valid_effort(value: object) -> bool:
+    """Accept bounded, nonempty catalog identifiers rather than a hard-coded enum."""
+    return isinstance(value, str) and 0 < len(value) <= 80 and value == value.strip()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelSelection:
     """An explicit model/provider choice, independent of deployment authority."""
 
     model: str
     provider: str | None
+    effort: str | None = None
 
     def __post_init__(self) -> None:
         """Require valid structural identity without consulting the deployment."""
@@ -46,8 +52,9 @@ class ModelSelection:
                     or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", self.provider)
                 )
             )
+            or (self.effort is not None and not valid_effort(self.effort))
         ):
-            raise ValueError("Invalid model or provider")
+            raise ValueError("Invalid model, provider or reasoning effort")
 
     @classmethod
     def from_payload(cls, data: object) -> Self | None:
@@ -56,9 +63,9 @@ class ModelSelection:
             raise ValueError("Invalid model selection")
         if not data:
             return None
-        if set(data) != {"model", "provider"}:
+        if set(data) not in ({"model", "provider"}, {"model", "provider", "effort"}):
             raise ValueError("Invalid model selection")
-        return cls(model=data["model"], provider=data["provider"])
+        return cls(model=data["model"], provider=data["provider"], effort=data.get("effort"))
 
     def authorize(self, providers: Collection[str]) -> None:
         """Check the current deployment independently of snapshot parsing."""

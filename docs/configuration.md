@@ -65,6 +65,7 @@ Secret keys are `hook_token`, `read_token` and `operator_token` in
 | `app_server_url` | string | `""` | `BUDDY_APP_SERVER_URL` | Local WebSocket endpoint, for example `ws://127.0.0.1:32101`. Host must be loopback; credentials in the URL are rejected. Requires `thread_id` or a workspace catalog. |
 | `thread_id` | string | `""` | `BUDDY_THREAD_ID` | Existing dedicated App Server thread. Requires `app_server_url`. |
 | `dynamic_workspace` | string | `""` | `BUDDY_DYNAMIC_WORKSPACE` | Legacy single workspace root; becomes catalog entry `default`. Prefer `[workspaces.<id>]`. |
+| `observe_native_permission_profile` | bool | `false` | `BUDDY_OBSERVE_NATIVE_PERMISSION_PROFILE` | Opt managed native connections into reporting permission profile provenance in operator thread snapshots. Does not change Codex authorization. |
 | `model_providers` | array of string | `[]` | `BUDDY_MODEL_PROVIDERS` | Allowlist of Codex-configured provider IDs for explicit selection in Buddy, at most 16. Environment form is comma-separated. Omit for the native model; unset means threads inherit App Server defaults. |
 | `stop_wait_seconds` | integer | `0` | `BUDDY_STOP_WAIT_SECONDS` | Interactive Stop wait, 0–120. `0` disables the live wait. A positive value requires `enable_write`. |
 | `drain_outbox` | boolean | `false` | `BUDDY_DRAIN_OUTBOX` | Recover hook observations from the outbox. Recovery never replays a continuation decision. |

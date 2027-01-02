@@ -19,6 +19,9 @@
 # IDs already configured in Codex, not provider URLs or credentials.
 # model_providers = ["openai", "custom_provider"]
 # BUDDY_MODEL_PROVIDERS overrides with comma-separated IDs.
+# Optional: observe native permission-profile provenance (Codex experimental field).
+# Applies only to managed native execution; no permission override.
+observe_native_permission_profile = false
 database = "data/buddy.sqlite3"
 # Local ports: App Server 32101, Buddy API 32102, frontend 32103.
 # Override Buddy ports in both launch environments: BUDDY_API_PORT, BUDDY_WEB_PORT.

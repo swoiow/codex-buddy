@@ -61,6 +61,8 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
     stopInteractions: [] as StopInteraction[],
     stopDecisions: [] as { id: string; action: string; prompt?: string }[],
     activeTurn: null as string | null,
+    permissionProvenance: false,
+    permissionProfile: null as { id: string; extends: string | null } | null,
     controls: [] as object[],
     rejectControl: false,
     rejectApproval: false,
@@ -158,7 +160,15 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
       return route.fulfill({
         json: {
           provider: body.provider,
-          models: [{ model: id, label: id, default: true }],
+          models: [
+            {
+              model: id,
+              label: id,
+              default: true,
+              supported_efforts: body.provider === "local-b" ? ["low", "high"] : ["medium"],
+              default_effort: body.provider === "local-b" ? "low" : "medium",
+            },
+          ],
         },
       });
     }
@@ -260,6 +270,8 @@ async function fixture(page: Page, mode: "read-only" | "write-enabled" = "write-
               thread_id: "primary-thread",
               busy: Boolean(model.activeTurn),
               active_turn: model.activeTurn,
+              permission_provenance_requested: model.permissionProvenance,
+              native_permission_profile: model.permissionProfile,
             },
           ],
           configured_threads: [
@@ -1070,11 +1082,15 @@ test("provider-scoped model selection cannot silently fall back or bypass discov
   await expect(picker.locator('option[value="model-a"]')).toHaveCount(1);
   await expect(page.getByTestId("create-thread")).toBeDisabled();
   await picker.selectOption("model-a");
+  await page.getByTestId("runtime-effort").selectOption("medium");
   await provider.selectOption("local-b");
   await expect(picker.locator('option[value="model-b"]')).toHaveCount(1);
   await expect(picker.locator('option[value="model-a"]')).toHaveCount(0);
   await expect(page.getByTestId("create-thread")).toBeDisabled();
   await picker.selectOption("model-b");
+  await expect(page.getByTestId("runtime-effort")).toHaveValue("");
+  await expect(page.getByTestId("runtime-effort").locator('option[value="medium"]')).toHaveCount(0);
+  await page.getByTestId("runtime-effort").selectOption("high");
   model.rejectDiscovery = true;
   await page.getByTestId("create-thread").click();
   await expect(page.getByTestId("operator-error")).toBeVisible();
@@ -1084,7 +1100,7 @@ test("provider-scoped model selection cannot silently fall back or bypass discov
   await page.getByTestId("create-thread").click();
   await expect.poll(() => model.creations.length).toBe(1);
   expect(model.creations[0]).toMatchObject({
-    selection: { provider: "local-b", model: "model-b" },
+    selection: { provider: "local-b", model: "model-b", effort: "high" },
   });
   await expect(page.getByTestId("managed-thread-" + model.sessions[0].id)).toBeVisible();
 });
@@ -1232,6 +1248,7 @@ test("agent stages reuse identity and selected providers are preflighted before 
       agent.getByTestId("runtime-model").locator('option[value="' + modelId + '"]'),
     ).toHaveCount(1);
     await agent.getByTestId("runtime-model").selectOption(modelId);
+    await agent.getByTestId("runtime-effort").selectOption(i === 0 ? "medium" : "high");
   }
   await agents.nth(0).getByTestId("plan-add-stage").click();
   const items = page.getByTestId("plan-assignment");
@@ -1258,8 +1275,8 @@ test("agent stages reuse identity and selected providers are preflighted before 
   const plan = model.plans[0];
   expect(plan.agents).toHaveLength(2);
   expect(plan.agents.map((agent) => agent.selection)).toEqual([
-    { provider: "local-a", model: "model-a" },
-    { provider: "local-b", model: "model-b" },
+    { provider: "local-a", model: "model-a", effort: "medium" },
+    { provider: "local-b", model: "model-b", effort: "high" },
   ]);
   expect(plan.assignments[2].agent_id).toBe(plan.assignments[0].agent_id);
   expect(plan.assignments[1].agent_id).not.toBe(plan.assignments[0].agent_id);
@@ -2804,4 +2821,28 @@ test("failed turn shows bounded native error reason in conversation and task det
   const taskReason = page.getByTestId("task-failure-reason");
   await expect(taskReason).toBeVisible();
   await expect(taskReason).toContainText("Usage limit exceeded");
+});
+
+
+test("native permission provenance appears only for a live opted-in connection", async ({ page }) => {
+  const model = await fixture(page);
+  model.permissionProvenance = true;
+  model.permissionProfile = { id: "custom-profile", extends: ":workspace" };
+  await page.goto("/");
+  await unlock(page);
+  await page.getByTestId("connections").click();
+  const profile = page.getByTestId("native-permission-profile");
+  await expect(profile).toContainText("custom-profile");
+  await expect(profile).toContainText(":workspace");
+  model.staticThreads = false;
+  await expect(profile).toHaveCount(0, { timeout: 10000 });
+  model.permissionProfile = { id: "replacement-profile", extends: null };
+  model.staticThreads = true;
+  await expect(profile).toContainText("replacement-profile", { timeout: 10000 });
+  await expect(profile).not.toContainText("custom-profile");
+  model.permissionProfile = null;
+  await expect(profile).toBeVisible();
+  await expect(profile).not.toContainText("replacement-profile", { timeout: 10000 });
+  model.permissionProvenance = false;
+  await expect(profile).toHaveCount(0, { timeout: 10000 });
 });

@@ -4,7 +4,9 @@ Buddy uses a single RPC receive loop per owned thread. A dedicated thread
 must not have an independent competing writer. Method availability in
 Codex is not authorization in Buddy. The current allowlist is defined in
 [`protocol.py`](../../src/codex_buddy/runtime/protocol.py); there is no generic
-RPC forwarding endpoint.
+RPC forwarding endpoint. Dedicated resume requests set `excludeTurns=true`:
+the runtime returns metadata and live state, while exact-turn evidence is
+retrieved separately. Buddy does not hydrate the full conversation on reconnect.
 
 | Method                     | Purpose                                         |
 | -------------------------- | ----------------------------------------------- |
@@ -55,19 +57,22 @@ runtime default). Named IDs must be declared in server.model_providers
 or BUDDY_MODEL_PROVIDERS. Buddy does not configure provider URLs, credentials
 or arbitrary RPC parameters. The endpoint initializes a discovery-only
 connection, reads model/list pages (64 entries, at most 8 pages), excludes
-hidden models and projects model IDs, labels and default flags. A complete
+hidden models and projects model IDs, labels, default flags and advertised
+reasoning efforts (including the catalog default when selectable). A complete
 catalog is cached per provider for 120 seconds; timeout or invalid pagination
 does not publish partial results. Discovery is not entitlement verification.
 
 New managed sessions and dynamic workflows optionally carry
-`selection = {"model": "...", "provider": "..."}` (provider may be null).
+`selection = {"model": "...", "provider": "...", "effort": "..."}`
+(provider and optional effort may be null). Explicit effort must be among
+the selected model's advertised options; no fixed enumeration is assumed.
 The model must belong to the fresh provider-specific catalog. Omission
 preserves configured runtime defaults. The selection is persisted with
-the allocation intent, cannot be changed under the same ID, and is supplied
-to thread/start and thread/resume. Explicit values must be confirmed by the
-runtime before a thread is attached or dispatched; turn/start reasserts the
-selected model. Provider removal prevents reuse; ambiguous creation remains
-uncertain. Catalog membership and echoed configuration do not prove which
+the allocation intent and cannot be changed under the same ID. The explicit
+model/provider must be confirmed by thread/start and thread/resume before
+attachment or dispatch. Turn/start reasserts the selected model and optional
+reasoning effort via `turn/start.effort`. An omitted effort leaves the runtime
+in control. Provider removal prevents reuse; ambiguous creation remains uncertain. Catalog membership and echoed configuration do not prove which
 model ultimately served a turn. Codex safety rerouting and provider behavior
 remain external. Existing dedicated/CLI threads cannot be overridden.
 Legacy dynamic workflows share one selection across their independent steps.
@@ -126,6 +131,20 @@ thread-scoped, retained in browser memory across navigation and cleared on
 operator lock; a successful submission clears only the submitted draft
 revision. See the [Workflow Contract](WORKFLOW-CONTRACT.md) for execution
 and reconciliation semantics.
+
+## Native permission provenance
+
+By default Buddy requests only stable protocol fields. With
+`server.observe_native_permission_profile=true`, managed native thread
+creation and resume connections opt into `experimentalApi` and project
+`activePermissionProfile.id` and optional `extends` into the authenticated
+`/api/v1/threads` snapshot. The observation belongs to that live connection
+and disappears on detach; it is not persisted or treated as current ACL
+proof after later approvals. The snapshot indicates whether provenance
+was requested. Missing or malformed profile metadata is reported as unknown,
+not inferred from the legacy sandbox. Discovery-only, read-only and unmanaged
+connections do not opt in. The native sandbox and approval policy remain
+authoritative; the read-only checks and RPC allowlist are unchanged.
 
 ## Approval boundary
 

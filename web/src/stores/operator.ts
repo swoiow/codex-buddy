@@ -210,7 +210,11 @@ export const useOperatorStore = defineStore("operator", () => {
         }
         if (
           catalog.provider !== selection.provider ||
-          !catalog.models.some((model) => model.model === selection.model)
+          !catalog.models.some(
+            (model) =>
+              model.model === selection.model &&
+              (!selection.effort || model.supported_efforts?.includes(selection.effort)),
+          )
         ) {
           error.value = t("stores.operator.modelNotInCatalog");
           return;

@@ -290,7 +290,8 @@ async function lifecycle(
         </p>
         <p v-if="current.selection?.model" class="help">
           {{ current.selection.provider || $t("conversations.threads.runtimeDefault") }} ·
-          {{ current.selection.model }}
+          {{ current.selection.model
+          }}<template v-if="current.selection.effort"> · {{ current.selection.effort }}</template>
         </p>
         <p v-if="current.recovery_error" class="alert" data-testid="conversation-recovery-blocked">
           {{ recoveryText(current.recovery_error) }}

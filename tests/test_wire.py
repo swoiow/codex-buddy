@@ -33,5 +33,5 @@ def test_cells_serializes_nested_slots_without_handwritten_field_projection():
     assert json.loads(encode(data)) == {
         "id": str(key),
         "role": {"name": "Developer", "base_prompt": "Implement the feature."},
-        "models": [{"model": "model-a", "provider": None}],
+        "models": [{"model": "model-a", "provider": None, "effort": None}],
     }

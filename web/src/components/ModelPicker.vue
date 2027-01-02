@@ -23,6 +23,23 @@ const model = computed({
   },
 });
 const models = ref<RuntimeModel[]>([]);
+const effortOptions = computed(
+  () => models.value.find((item) => item.model === model.value)?.supported_efforts ?? [],
+);
+const defaultEffort = computed(
+  () => models.value.find((item) => item.model === model.value)?.default_effort,
+);
+const effort = computed({
+  get: () => selected.value?.effort ?? "",
+  set: (value: string) => {
+    if (selected.value?.model) {
+      selected.value = { ...selected.value, effort: value || null };
+    }
+  },
+});
+const effortUnavailable = computed(() =>
+  Boolean(effort.value && !effortOptions.value.includes(effort.value)),
+);
 const loading = ref(false);
 const error = ref("");
 let request: AbortController | undefined;
@@ -36,13 +53,14 @@ const invalidated = computed(() =>
 );
 
 watch(
-  [provider, model, models, loading, providerAvailable, selectionEnabled],
+  [provider, model, effort, models, loading, providerAvailable, selectionEnabled],
   () => {
     ready.value =
       !loading.value &&
       ((!provider.value && !model.value) ||
         (selectionEnabled.value &&
           providerAvailable.value &&
+          !effortUnavailable.value &&
           Boolean(model.value && models.value.some((item) => item.model === model.value))));
   },
   { flush: "sync", immediate: true },
@@ -164,6 +182,26 @@ onUnmounted(() => {
         {{ loading ? $t("common.loading") : $t("conversations.model.discover") }}
       </button>
     </div>
+    <label v-if="model && (effortOptions.length || effort)" class="field">
+      {{ $t("conversations.model.reasoningEffort") }}
+      <select
+        v-model="effort"
+        data-testid="runtime-effort"
+        :disabled="loading || !operator.canMutate || !selectionEnabled || !providerAvailable"
+      >
+        <option value="">
+          {{
+            defaultEffort
+              ? $t("conversations.model.effortDefault", { effort: defaultEffort })
+              : $t("conversations.model.runtimeDefault")
+          }}
+        </option>
+        <option v-if="effortUnavailable" :value="effort" disabled>
+          {{ $t("conversations.model.effortUnavailable", { effort }) }}
+        </option>
+        <option v-for="item in effortOptions" :key="item" :value="item">{{ item }}</option>
+      </select>
+    </label>
     <button
       v-if="selected"
       type="button"

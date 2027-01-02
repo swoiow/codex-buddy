@@ -56,9 +56,19 @@ class TurnCommand:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class NativePermissionProfile:
+    """Named profile provenance reported by Codex, not effective ACLs."""
+
+    id: str
+    extends: str | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class LiveThread:
     """An immutable observation of one owned runtime connection."""
 
     thread_id: str
     busy: bool
     active_turn: str | None
+    native_permission_profile: NativePermissionProfile | None = None
+    permission_provenance_requested: bool = False

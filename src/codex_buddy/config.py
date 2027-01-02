@@ -61,6 +61,7 @@ class Config:
     dynamic_workspace: str = ""
     workspaces: tuple[WorkspaceSpec, ...] = ()
     model_providers: tuple[str, ...] = ()
+    observe_native_permission_profile: bool = False
     role_prompts: Mapping[str, str] = field(default_factory=load_role_prompts)
     workspace_catalog: WorkspaceCatalog = field(init=False, repr=False)
     # @AI/HUMAN: internal execution binding, not a loadable setting.
@@ -138,6 +139,7 @@ class Config:
             dynamic_workspace=str(setting("dynamic_workspace", "")),
             workspaces=decode_workspace_specs(doc.get("workspaces", {})),
             model_providers=tuple(providers),
+            observe_native_permission_profile=flag("observe_native_permission_profile"),
             role_prompts=load_role_prompts(doc.get("roles")),
             stop_wait_seconds=STOP_WAIT.convert(setting("stop_wait_seconds", 0)),
             drain_outbox=parse_bool(setting("drain_outbox", False)),

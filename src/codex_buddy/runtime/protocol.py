@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Self
 
 from codex_buddy.domain.errors import PolicyAuthorityError, WorkspaceError
+from codex_buddy.domain.turns import NativePermissionProfile
 from codex_buddy.domain.workspaces import canonical_root
 from codex_buddy.runtime.errors import RuntimeProtocolError
 
@@ -87,6 +88,31 @@ def verify_native_thread(response: object, workspace: str) -> ThreadSnapshot:
     ):
         raise RuntimeProtocolError("App Server did not confirm the native workspace thread")
     return thread
+
+
+def read_permission_profile(response: object) -> NativePermissionProfile | None:
+    """Decode optional provenance without changing native authorization decisions."""
+    if not isinstance(response, dict):
+        return None
+    profile = response.get("activePermissionProfile")
+    if not isinstance(profile, dict):
+        return None
+    key, parent = profile.get("id"), profile.get("extends")
+    if (
+        not isinstance(key, str)
+        or not 0 < len(key) <= 200
+        or not key.isprintable()
+        or (
+            parent is not None
+            and (
+                not isinstance(parent, str)
+                or not 0 < len(parent) <= 200
+                or not parent.isprintable()
+            )
+        )
+    ):
+        return None
+    return NativePermissionProfile(id=key, extends=parent)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

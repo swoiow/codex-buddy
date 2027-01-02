@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { useOperatorStore } from "../stores/operator";
 import { threadLabel } from "../domain/jobs";
 import StatusPill from "./StatusPill.vue";
+import PermissionProvenance from "./PermissionProvenance.vue";
 import { useDraftStore } from "../stores/drafts";
 const props = defineProps<{ threadId?: string }>();
 const { t } = useI18n();
@@ -95,6 +96,7 @@ async function control(action: "steer" | "interrupt") {
           "
         />
       </div>
+      <PermissionProvenance v-if="operator.status === 'ready'" :thread="target" />
       <template v-if="target?.active_turn && target.busy"
         ><label class="field"
           >{{ $t("conversations.controls.steeringInput")
