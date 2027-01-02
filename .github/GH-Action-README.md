@@ -123,7 +123,7 @@ gh workflow run bee-integration.yml --ref main
 
 No local Bee-ASGI installation is required.
 
-Configure `GH_BEE_ASGI_URI` as a repository secret and optionally `GH_BEE_ASGI_REF` for a compatible revision. The workflow clones the source through OIDC; branch authorization is controlled by the protected `bee-integration` environment. See the [workflow definition](workflows/bee-integration.yml) for broker configuration.
+Configure `GH_BEE_ASGI_URI` as an `owner/repo` repository secret and optionally `GH_BEE_ASGI_REF` for a compatible revision. The workflow clones the source through OIDC; branch authorization is controlled by the protected `bee-integration` environment. See the [workflow definition](workflows/bee-integration.yml) for broker configuration.
 
 ## Workflow Results
 

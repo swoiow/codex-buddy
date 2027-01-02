@@ -32,20 +32,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
-      - name: Adapt configured repository URI for broker-auth
-        id: bee
-        env:
-          GH_BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          # @AI/HUMAN: The operator owns the configured URI. Adapt only to
-          # broker-auth's owner/repo input; validation belongs to the broker.
-          repo="${GH_BEE_ASGI_URI#https://github.com/}"
-          repo="${repo%/}"
-          repo="${repo%.git}"
-          if [[ -n "$repo" ]]; then echo "::add-mask::$repo"; fi
-          printf 'repo=%s\n' "$repo" >> "$GITHUB_OUTPUT"
       - name: Broker auth for private dependency
         id: broker_auth
         uses: pylab-me/broker-auth@v2.1
@@ -54,40 +40,17 @@ jobs:
           project: ${{ secrets.ZHI_PROJECT_ID || github.event.repository.name }}
           broker_audience: ${{ secrets.ZHI_BROKER_AUDIENCE }}
           user_agent: ${{ vars.BROKER_USER_AGENT || 'gh-workflows' }}
-          target_repo: ${{ steps.bee.outputs.repo }}
+          # @AI/HUMAN: Managed secret is owner/repo, shared by both Actions.
+          target_repo: ${{ secrets.GH_BEE_ASGI_URI }}
           setup_python: "false"
-      - name: Clone authorized dependency
-        env:
-          BEE_ASGI_TOKEN: ${{ steps.broker_auth.outputs.repo_read_token }}
-          BEE_ASGI_URI: ${{ secrets.GH_BEE_ASGI_URI }}
-          BEE_ASGI_REF: ${{ secrets.GH_BEE_ASGI_REF }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -z "$BEE_ASGI_TOKEN" ]]; then
-            echo 'Broker auth did not return a repo-read token.' >&2
-            exit 1
-          fi
-          temp="$(mktemp -d "$RUNNER_TEMP/buddy-bee.XXXXXXXX")"
-          echo "BEE_INTEGRATION_TEMP=$temp" >> "$GITHUB_ENV"
-          auth="$(printf 'x-access-token:%s' "$BEE_ASGI_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$auth"
-          # @AI/HUMAN: Never persist a token in a URL, Git config or cache.
-          git_auth() {
-            GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              GIT_CONFIG_COUNT=2 \
-              GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-              GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1= \
-              git "$@"
-          }
-          git_auth clone --quiet --no-tags --depth=1 "$BEE_ASGI_URI" "$temp/bee"
-          if [[ -n "$BEE_ASGI_REF" ]]; then
-            git_auth -C "$temp/bee" fetch --quiet --no-tags --depth=1 origin "$BEE_ASGI_REF"
-            git -C "$temp/bee" checkout --quiet --detach FETCH_HEAD
-          fi
-          unset BEE_ASGI_TOKEN auth
-          echo "PYTHONPATH=$temp/bee/src" >> "$GITHUB_ENV"
+      - name: Checkout authorized private dependency
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.GH_BEE_ASGI_URI }}
+          token: ${{ steps.broker_auth.outputs.repo_read_token }}
+          ref: ${{ secrets.GH_BEE_ASGI_REF }}
+          path: .deps/bee
+          persist-credentials: false
       - name: Prepare public dependencies and Buddy wheel
         shell: bash
         run: |
@@ -95,7 +58,10 @@ jobs:
           export PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
           unset PIP_INDEX_URL PIP_EXTRA_INDEX_URL
           export PIP_CONFIG_FILE=/dev/null PIP_INDEX_URL=https://pypi.org/simple
-          temp="$BEE_INTEGRATION_TEMP"
+          temp="$(mktemp -d "$RUNNER_TEMP/buddy-bee.XXXXXXXX")"
+          echo "BEE_INTEGRATION_TEMP=$temp" >> "$GITHUB_ENV"
+          export PYTHONPATH="$GITHUB_WORKSPACE/.deps/bee/src"
+          echo "PYTHONPATH=$PYTHONPATH" >> "$GITHUB_ENV"
           python -m venv "$temp/venv"
           export PATH="$temp/venv/bin:$PATH"
           echo "$temp/venv/bin" >> "$GITHUB_PATH"
@@ -106,7 +72,7 @@ jobs:
           import os, runpy, subprocess, sys, tomllib
           from pathlib import Path
           from packaging.requirements import Requirement
-          root = Path(os.environ['BEE_INTEGRATION_TEMP']) / 'bee'
+          root = Path('.deps/bee')
           bee = tomllib.loads((root / 'pyproject.toml').read_text())['project']
           buddy = tomllib.loads(Path('pyproject.toml').read_text())['project']
           requirements = [Requirement(dep) for dep in buddy['dependencies']]
@@ -139,7 +105,7 @@ jobs:
           from beeapi.version import __VERSION__
           from pathlib import Path
           import os
-          source = Path(os.environ["BEE_INTEGRATION_TEMP"]) / "bee" / "src"
+          source = Path(os.environ["GITHUB_WORKSPACE"]) / ".deps" / "bee" / "src"
           assert Path(beeapi.__file__).resolve().is_relative_to(source.resolve())
           print("bee-asgi", __VERSION__, "source import OK")
           for package in ("httpx2", "mcp", "codex-buddy"):
@@ -188,6 +154,7 @@ jobs:
         if: always()
         shell: bash
         run: |
+          rm -rf -- "$GITHUB_WORKSPACE/.deps/bee"
           if [[ -n "${BEE_INTEGRATION_TEMP:-}" && "$BEE_INTEGRATION_TEMP" == "$RUNNER_TEMP"/buddy-bee.* ]]; then
             rm -rf -- "$BEE_INTEGRATION_TEMP"
           fi
