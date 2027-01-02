@@ -123,9 +123,11 @@ gh workflow run bee-integration.yml --ref main
 
 No local Bee-ASGI installation is required.
 
-The workflow uses the protected `bee-integration` environment and an authorized Bee wheel URI configured through `GH_BEE_ASGI_URI`. Public dependencies are resolved from PyPI. It builds and installs the Buddy wheel before the full integration suite, so the installed package, entry points and packaged resources are exercised rather than the editable source tree.
+The protected `bee-integration` environment controls which branches may access private integration resources. The workflow accepts manual dispatch on an authorized branch or a push that changes its own definition; it never runs on pull request or tag events.
 
-Execution is restricted to `main` and the explicitly authorized `refactor/super-team-domain` branch and remains subject to environment authorization policies. Private package credentials and integration resources must remain isolated from public pull requests.
+Configure `GH_BEE_ASGI_URI` as a **repository secret** containing the canonical GitHub HTTPS repository URL. The repository identity is derived from this secret and masked before requesting a short-lived repository-read grant through the OIDC broker. Configure `ZHI_BROKER_URL`, and, when required by policy, `ZHI_PROJECT_ID` and `ZHI_BROKER_AUDIENCE`; `BROKER_USER_AGENT` is optional. Do not publish private repository names, URLs, refs or credentials in the workflow or documentation.
+
+The source is cloned into an isolated temporary directory and imported directly via `PYTHONPATH`. Only public dependencies and the Buddy wheel are installed with pip. The cloned framework must satisfy Buddy's declared dependency range; optionally set `GH_BEE_ASGI_REF` as a repository secret to select a compatible revision. The Git credential is scoped to the clone/fetch subprocess; the private checkout and job-local virtual environment are removed at completion. The full Python and browser integration suites exercise the real source and installed Buddy package.
 
 ## Workflow Results
 
